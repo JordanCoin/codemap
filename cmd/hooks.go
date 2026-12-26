@@ -108,13 +108,13 @@ func (w *cappedStringWriter) Truncated() bool {
 // getHubInfo returns hub info from daemon state.
 // If daemon isn't running, falls back to a fresh scan.
 func getHubInfo(root string) *hubInfo {
-	return getHubInfoWithFallback(root, true)
+	return getHubInfoWithFallback(context.Background(), root, true)
 }
 
 // getHubInfoNoFallback returns cached hub information only.
 // It never triggers expensive graph scans.
 func getHubInfoNoFallback(root string) *hubInfo {
-	return getHubInfoWithFallback(root, false)
+	return getHubInfoWithFallback(context.Background(), root, false)
 }
 
 func getValidatedHubInfo(root string) *hubInfo {
@@ -163,7 +163,7 @@ func resolveValidatedHookFiles(root string, mentions []string, cfg config.Projec
 	return files
 }
 
-func getHubInfoWithFallback(root string, allowFallback bool) *hubInfo {
+func getHubInfoWithFallback(ctx context.Context, root string, allowFallback bool) *hubInfo {
 	if state := watch.ReadState(root); state != nil {
 		// State may contain file/event info only (no dependency graph) on very
 		// large repos. Avoid expensive fallback scans in that case.
@@ -188,7 +188,7 @@ func getHubInfoWithFallback(root string, allowFallback bool) *hubInfo {
 	}
 
 	// Fall back to fresh scan only when daemon is not running.
-	fg, err := scanner.BuildFileGraph(context.Background(), root, scanner.ConfiguredFilters(root))
+	fg, err := scanner.BuildFileGraph(ctx, root, scanner.ConfiguredFilters(root))
 	if err != nil {
 		return nil
 	}
@@ -239,8 +239,11 @@ func RunHookWithTimeout(hookName, root string, timeout time.Duration) error {
 		}
 		return err
 	}
+	// session-start stops itself early enough to print what is ready.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout-sessionStartReserve(timeout))
+	defer cancel()
 	return runWithTimeout(hookName, timeout, func() error {
-		return RunHook(hookName, root)
+		return runHook(ctx, hookName, root)
 	})
 }
 
@@ -324,6 +327,11 @@ func runSubagentStart(root string, budget time.Duration) {
 
 // RunHook executes the named hook with the given project root
 func RunHook(hookName, root string) error {
+	return runHook(context.Background(), hookName, root)
+}
+
+// runHook runs the named hook; only session-start uses ctx's deadline.
+func runHook(ctx context.Context, hookName, root string) error {
 	if hookName == "subagent-start" {
 		runSubagentStart(root, subagentStartTimeout)
 		return nil
@@ -344,7 +352,7 @@ func RunHook(hookName, root string) error {
 	var fn func() error
 	switch hookName {
 	case "session-start":
-		fn = func() error { return hookSessionStart(root) }
+		fn = func() error { return hookSessionStartContext(ctx, root) }
 	case "pre-edit":
 		fn = func() error { return hookPreEdit(root) }
 	case "post-edit":
@@ -426,15 +434,21 @@ func runHookWithoutStdout(fn func() error) error {
 	return fn()
 }
 
-// hookSessionStart shows project structure, starts daemon, and shows hub warnings
+// hookSessionStart is hookSessionStartContext without a time limit.
 func hookSessionStart(root string) error {
+	return hookSessionStartContext(context.Background(), root)
+}
+
+// hookSessionStartContext shows project structure, starts daemon, and shows hub
+// warnings. Past ctx's deadline it starts no more work and prints what it has.
+func hookSessionStartContext(ctx context.Context, root string) error {
 	fmt.Print(SessionStartNotice)
 	// Handle meta-repo: parent directory containing child git repos.
 	// Check this before the git guard so that non-repo parent directories
 	// still get multi-repo context.
 	childRepos := findChildRepos(root)
 	if len(childRepos) > 1 {
-		return hookSessionStartMultiRepo(root, childRepos)
+		return hookSessionStartMultiRepo(ctx, root, childRepos)
 	}
 
 	// Guard: require git repo for single-repo analysis
@@ -448,7 +462,8 @@ func hookSessionStart(root string) error {
 	// Check for previous session context before starting new daemon
 	lastSessionEvents := getLastSessionEvents(root)
 
-	ensureSessionDaemon(root, hookSessionIDFromStdin())
+	sessionID, _ := hookSessionIDFromStdinContext(ctx)
+	ensureSessionDaemon(root, sessionID)
 
 	fileCount := 0
 	fileCountKnown := false
@@ -457,6 +472,7 @@ func hookSessionStart(root string) error {
 		state = waitForDaemonState(root, 2*time.Second)
 	}
 	fileCount, fileCountKnown = configuredStateFileCount(root, state)
+	graphPending := state == nil && watch.IsRunning(root)
 	projCfg := config.Load(root)
 	structureBudget := projCfg.SessionStartOutputBytes()
 	maxHubs := projCfg.HubDisplayLimit()
@@ -477,7 +493,9 @@ func hookSessionStart(root string) error {
 
 	hubBlock, err := captureStdout(func() error {
 		// Show hub files (from daemon if running, otherwise fresh scan)
-		info := getHubInfo(root)
+		hubCtx, cancel := partOfRemaining(ctx)
+		defer cancel()
+		info := getHubInfoWithFallback(hubCtx, root, true)
 		if info != nil && len(info.Hubs) > 0 {
 			fmt.Println("⚠️  High-impact files (hubs):")
 			entries := scanner.CollapseGoPackageHubs(info.Hubs, info.Importers)
@@ -494,6 +512,10 @@ func hookSessionStart(root string) error {
 			}
 		} else if shouldSkipHubAnalysis(fileCount, fileCountKnown) {
 			fmt.Printf("ℹ️  Hub analysis skipped for large repo (%d files)\n", fileCount)
+		} else if graphPending {
+			fmt.Println("ℹ️  No hub list: the watch daemon is still building its first index; check with `codemap watch status`")
+		} else if info == nil && hubCtx.Err() != nil {
+			fmt.Println("ℹ️  No hub list: the dependency graph was not ready within the hook's time limit; run `codemap --deps`")
 		}
 		return nil
 	})
@@ -510,7 +532,9 @@ func hookSessionStart(root string) error {
 
 		// Show diff vs main only when we do not already have a recent structured handoff.
 		if !hasRecentHandoffChanges {
-			showDiffVsMain(root, fileCount, fileCountKnown, projCfg)
+			diffCtx, cancel := partOfRemaining(ctx)
+			defer cancel()
+			showDiffVsMain(diffCtx, root, fileCount, fileCountKnown, projCfg)
 		}
 
 		// Show last session context only when recent handoff is unavailable/incomplete.
@@ -531,36 +555,44 @@ func hookSessionStart(root string) error {
 		depth = projCfg.Depth
 	}
 	exe, exeErr := os.Executable()
-	rendered := map[string]string{}
-	renderTreeAt := func(depth int, lean string) string {
-		key := strconv.Itoa(depth) + "/" + lean
-		if out, ok := rendered[key]; ok {
-			return out
-		}
+	tree := newSessionTree(ctx, func(ctx context.Context, depth int, lean string) (string, error) {
 		if exeErr != nil {
-			return ""
+			return "", exeErr
 		}
-		out, _ := renderTreeSubprocess(context.Background(), exe, root, projCfg, depth, lean, os.Stderr)
-		rendered[key] = out + "\n"
-		return rendered[key]
-	}
+		return renderTreeSubprocess(ctx, exe, root, projCfg, depth, lean, os.Stderr)
+	})
 
 	// A tree with its own hub legend already marks every hub with its count;
 	// the hook's hub list would state them twice.
-	if !treeStatesHubs(renderTreeAt(depth, "")) {
-		trailer = hubBlock + trailer
+	diffTrailer := trailer
+	if !treeStatesHubs(tree.at(depth, "")) {
+		trailer = hubBlock + diffTrailer
 	}
 	// Spend the budget on file names first: shed the tree's extras at full
 	// depth before fitSessionStart gives up depth.
 	maxBytes := sessionStartOutputCap()
 	treeBudget := min(structureBudget, maxBytes-len(header)-len(cutAtLine(trailer, maxBytes/2, "... (truncated to fit the hook output cap)\n")))
-	lean := pickTreeLean(func(level string) string { return renderTreeAt(depth, level) }, treeBudget)
-	renderTree := func(depth int) string { return renderTreeAt(depth, lean) }
+	lean := pickTreeLean(func(level string) string { return tree.at(depth, level) }, treeBudget)
+	renderTree := func(depth int) string { return tree.at(depth, lean) }
 
-	fmt.Print(fitSessionStart(header, trailer, depth, structureBudget, maxBytes, renderTree))
+	out := fitSessionStart(header, trailer, depth, structureBudget, maxBytes, renderTree)
+	if tree.short {
+		shallow, notice := tree.shallow(root, projCfg)
+		trailer = diffTrailer
+		if !treeStatesHubs(shallow) {
+			trailer = hubBlock + diffTrailer
+		}
+		// The notice goes with the header so that no cut can drop it.
+		out = fitSessionStart(header+notice, trailer, 1, structureBudget, maxBytes, func(int) string { return shallow })
+	}
+	fmt.Print(out)
 
 	return nil
 }
+
+// killedRenderWait bounds the wait for a child stopped by its context: a
+// process it started can still hold its output open.
+const killedRenderWait = 100 * time.Millisecond
 
 // renderTreeSubprocess renders `codemap --depth N` for root in a child
 // process with the project's filters and the given lean level.
@@ -581,6 +613,7 @@ func renderTreeSubprocess(ctx context.Context, exe, root string, projCfg config.
 	var buf strings.Builder
 	cmd.Stdout = &buf
 	cmd.Stderr = stderr
+	cmd.WaitDelay = killedRenderWait
 	err := cmd.Run()
 	return buf.String(), err
 }
@@ -747,7 +780,7 @@ func cutAtLine(s string, maxBytes int, suffix string) string {
 
 // showDiffVsMain shows files changed on this branch vs main.
 // For large/unknown repos, uses lightweight git output to avoid expensive scans.
-func showDiffVsMain(root string, fileCount int, fileCountKnown bool, projCfg config.ProjectConfig) {
+func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKnown bool, projCfg config.ProjectConfig) {
 	// Check if we're on a branch other than main
 	branchCmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
 	branchCmd.Dir = root
@@ -786,7 +819,8 @@ func showDiffVsMain(root string, fileCount int, fileCountKnown bool, projCfg con
 		args = append(args, "--exclude", strings.Join(projCfg.Exclude, ","))
 	}
 	args = append(args, root)
-	cmd := exec.Command(exe, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.WaitDelay = killedRenderWait
 	captureLimit := diffBudget + diffCaptureSlackBytes
 	if captureLimit < diffBudget {
 		captureLimit = diffBudget
@@ -795,6 +829,11 @@ func showDiffVsMain(root string, fileCount int, fileCountKnown bool, projCfg con
 	cmd.Stdout = buf
 	cmd.Stderr = os.Stderr
 	cmd.Run()
+	if ctx.Err() != nil {
+		fmt.Println("   (impact analysis not ready within the hook's time limit; run `codemap --diff` for it)")
+		showLightweightDiffVsMain(root)
+		return
+	}
 
 	output := buf.String()
 	if len(output) > diffBudget || buf.Truncated() {
@@ -1935,11 +1974,6 @@ func gitSymbolicRefContext(ctx context.Context, root, ref string) (string, bool)
 	return value, true
 }
 
-func hookSessionIDFromStdin() string {
-	sessionID, _ := hookSessionIDFromStdinContext(context.Background())
-	return sessionID
-}
-
 func hookSessionIDFromStdinContext(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -2472,7 +2506,7 @@ func findChildRepos(root string) []string {
 
 // hookSessionStartMultiRepo handles meta-repos containing multiple child repos.
 // Every emitted byte counts against sessionStartOutputCap, the host hook limit.
-func hookSessionStartMultiRepo(root string, childRepos []string) error {
+func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []string) error {
 	exe, err := hookExecutablePath()
 	if err != nil {
 		return err
@@ -2492,6 +2526,10 @@ func hookSessionStartMultiRepo(root string, childRepos []string) error {
 	fmt.Fprintf(&out, "📍 Multi-Repo Project Context:\n   %d repositories in %s\n\n", len(childRepos), filepath.Base(root))
 
 	for i, repo := range childRepos {
+		if ctx.Err() != nil {
+			fmt.Fprintf(&out, "   ... and %d more repos (hook time limit reached; run `codemap .` in each)\n", len(childRepos)-i)
+			break
+		}
 		repoPath := filepath.Join(root, repo)
 		projCfg := config.Load(repoPath)
 		hint, err := captureStdout(func() error {
@@ -2533,7 +2571,10 @@ func hookSessionStartMultiRepo(root string, childRepos []string) error {
 		buf := newCappedStringWriter(budget + diffCaptureSlackBytes)
 		cmd.Stdout = buf
 		cmd.Stderr = os.Stderr
-		cmd.Run()
+		if runUntil(ctx, cmd) {
+			out.WriteString(hint + fmt.Sprintf("   %s: tree not ready within the hook's time limit; run `codemap %s`\n\n", repo, repo))
+			continue
+		}
 
 		output := buf.String()
 		if len(output) > budget || buf.Truncated() {
