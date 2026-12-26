@@ -296,7 +296,7 @@ func TestShowDiffVsMainUsesLightweightPath(t *testing.T) {
 	runGitTestCmd(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "feature changes")
 
 	stdout, _ := captureOutputAndError(t, func() {
-		showDiffVsMain(root, limits.LargeRepoFileCount+1, true, config.ProjectConfig{})
+		showDiffVsMain(context.Background(), root, limits.LargeRepoFileCount+1, true, config.ProjectConfig{})
 	})
 
 	if !strings.Contains(stdout, "Changes on branch 'feature/lightweight-diff' vs main") {
@@ -1047,7 +1047,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		)
 
 		out := captureOutput(func() {
-			if err := hookSessionStartMultiRepo(root, []string{"svc-a", "svc-b"}); err != nil {
+			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}); err != nil {
 				t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 			}
 		})
@@ -1089,7 +1089,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		for _, capBytes := range []int{50, 3000, limits.MaxHookOutputBytes} {
 			t.Setenv("CODEMAP_HOOK_OUTPUT_CAP", strconv.Itoa(capBytes))
 			out := captureOutput(func() {
-				if err := hookSessionStartMultiRepo(root, repos); err != nil {
+				if err := hookSessionStartMultiRepo(context.Background(), root, repos); err != nil {
 					t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 				}
 			})
@@ -1126,7 +1126,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		)
 
 		out := captureOutput(func() {
-			if err := hookSessionStartMultiRepo(root, []string{"svc-a", "svc-b"}); err != nil {
+			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}); err != nil {
 				t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 			}
 		})
