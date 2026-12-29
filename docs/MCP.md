@@ -188,7 +188,7 @@ Once configured, Claude can use these tools automatically. Try asking:
 - "What have I been editing this session?"
 - "What skills are available for refactoring?"
 - "Build a handoff summary I can continue in another agent"
-- "Ask for the smallest sufficient context about theme persistence (experimental ask tool)"
+- "Ask for the smallest sufficient context about hook session start (experimental ask tool)"
 
 ## Handoff Tool Notes
 

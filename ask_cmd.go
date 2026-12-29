@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,7 +19,7 @@ func runAskSubcommand(args []string, launchDir string) int {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	limit := fs.Int("limit", ask.DefaultLimit, "Maximum candidate cards to consider before adaptive cut")
-	budget := fs.Int("budget", ask.DefaultBudgetBytes, "Byte budget for the compact answer")
+	budget := fs.Int("budget", ask.DefaultBudgetBytes, "Maximum bytes of output")
 	jsonMode := fs.Bool("json", false, "Emit a single JSON object")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: codemap ask [options] <question>")
@@ -84,18 +83,19 @@ func runAskSubcommand(args []string, launchDir string) int {
 	answer, err := ask.Run(context.Background(), absRoot, scanner.Filters{Only: cfg.Only, Exclude: cfg.Exclude, MaxFiles: cfg.MaxFiles}, query, ask.Options{
 		Limit:       *limit,
 		BudgetBytes: *budget,
+		JSON:        *jsonMode,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error answering question: %v\n", err)
 		return 1
 	}
 	if *jsonMode {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(answer); err != nil {
+		data, err := ask.RenderJSON(answer)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error encoding JSON: %v\n", err)
 			return 1
 		}
+		os.Stdout.Write(data)
 		return 0
 	}
 	ask.Render(os.Stdout, answer)

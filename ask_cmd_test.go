@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,26 @@ func TestAskSubcommandJSONAndValidation(t *testing.T) {
 	})
 	if !strings.Contains(out, `"status"`) || !strings.Contains(out, "MATCH") {
 		t.Fatalf("json output =\n%s", out)
+	}
+	for _, args := range [][]string{{"--budget", "500", "UseTheme"}, {"--json", "--budget", "500", "UseTheme"}} {
+		stdout, _ := captureMainStreams(t, func() {
+			if code := runAskSubcommand(args, root); code != 0 {
+				t.Errorf("%v exit = %d", args, code)
+			}
+		})
+		if len(stdout) == 0 || len(stdout) > 500 {
+			t.Fatalf("%v printed %d bytes, want 1 to 500", args, len(stdout))
+		}
+	}
+	for budget := 400; budget <= 800; budget += 20 {
+		stdout, _ := captureMainStreams(t, func() {
+			if code := runAskSubcommand([]string{"--json", "--budget", strconv.Itoa(budget), "UseTheme"}, root); code != 0 {
+				t.Errorf("budget %d exit = %d", budget, code)
+			}
+		})
+		if len(stdout) == 0 || len(stdout) > budget {
+			t.Fatalf("--json --budget %d printed %d bytes", budget, len(stdout))
+		}
 	}
 	out = captureMainOutput(func() {
 		if code := runAskSubcommand([]string{"--limit", "0", "UseTheme"}, root); code != 2 {

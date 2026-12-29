@@ -198,7 +198,7 @@ type AskInput struct {
 	Path   string `json:"path" jsonschema:"Path to the project directory"`
 	Query  string `json:"query" jsonschema:"Question about the codebase (goal + necessary constraints)"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum candidate cards before adaptive cut (default 8)"`
-	Budget int    `json:"budget,omitempty" jsonschema:"Byte budget for the compact answer (default 1200)"`
+	Budget int    `json:"budget,omitempty" jsonschema:"Maximum bytes of the text answer and of the structured answer, each (default 1200)"`
 }
 
 type ImportersInput struct {
@@ -1037,6 +1037,7 @@ func handleAsk(ctx context.Context, req *mcp.CallToolRequest, input AskInput) (*
 	answer, err := ask.Run(ctx, absRoot, scanner.ConfiguredFilters(absRoot), input.Query, ask.Options{
 		Limit:       input.Limit,
 		BudgetBytes: input.Budget,
+		JSON:        true,
 	})
 	if err != nil {
 		if cancelled := cancellationResult(ctx, "Ask"); cancelled != nil {

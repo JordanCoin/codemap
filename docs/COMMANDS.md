@@ -150,19 +150,22 @@ codemap blast-radius --text --ref main .
 Bartender-inspired smallest-sufficient context. Opt-in; does not change other commands.
 
 ```bash
-codemap ask "where is theme persistence handled?"
-codemap ask --json --budget 900 "hub config loading"
+codemap ask "how does find rank files"
+codemap ask FileGraph
+codemap ask --json --budget 900 "hook session start"
 ```
 
 Returns compact deduplicated summary cards from codemap's map, or an explicit
-`NO_MATCH`. Design map and credit: [BARTENDER-ASK.md](design/BARTENDER-ASK.md).
+`NO_MATCH`. A question that names a symbol exactly returns the file defining it;
+source files rank above tests unless the question mentions tests. `--budget` is a
+hard cap on the bytes printed (default 1200); with `--json`, a budget too small
+for the JSON framing (about 350 bytes) is an error. Design map and credit: [BARTENDER-ASK.md](design/BARTENDER-ASK.md).
 
 ### Skyline
 
 ```bash
 codemap --skyline --animate
 ```
-
 
 ![codemap skyline](../assets/skyline-animated.gif)
 

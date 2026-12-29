@@ -2,6 +2,7 @@ package codemapmcp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,44 @@ func TestHandleAskMatchAndNoMatch(t *testing.T) {
 	missAnswer, ok := structured.(ask.Answer)
 	if !ok || missAnswer.Status != ask.StatusNoMatch || len(missAnswer.Cards) != 0 {
 		t.Fatalf("no-match structured = %#v", structured)
+	}
+}
+
+func TestHandleAskBoundsStructuredContent(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "theme.go"), []byte("package theme\n\nfunc UseTheme() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, structured, err := handleAsk(context.Background(), nil, AskInput{Path: root, Query: "UseTheme " + strings.Repeat("x", 1<<20)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(structured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := resultText(t, result); len(data) > ask.DefaultBudgetBytes || len(text) > ask.DefaultBudgetBytes {
+		t.Fatalf("structured %d bytes, text %d bytes, budget %d", len(data), len(text), ask.DefaultBudgetBytes)
+	}
+}
+
+func TestHandleAskHoldsStructuredContentToTheBudget(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "theme.go"), []byte("package theme\n\nfunc UseTheme() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for budget := 400; budget <= 800; budget += 20 {
+		_, structured, err := handleAsk(context.Background(), nil, AskInput{Path: root, Query: "UseTheme", Budget: budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(structured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := structured.(ask.Answer); !ok || len(data) > budget {
+			t.Fatalf("budget %d: structured content is %d bytes: %s", budget, len(data), data)
+		}
 	}
 }
 
