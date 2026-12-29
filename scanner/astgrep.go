@@ -25,7 +25,11 @@ import (
 //go:embed sg-rules/*.yml
 var sgRules embed.FS
 
-var astGrepScanTimeout = 30 * time.Second
+var (
+	astGrepScanTimeout  = 30 * time.Second
+	astGrepProbeTimeout = 2 * time.Second
+)
+
 var ErrAstGrepNotFound = errors.New("ast-grep not found (checked bundled tools and PATH)")
 
 // ScanMatch represents a match from sg scan JSON output
@@ -116,10 +120,18 @@ var (
 )
 
 func isAstGrepBinary(path string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), astGrepProbeTimeout)
 	defer cancel()
 
 	out, err := astGrepCommand(ctx, path, "--version").CombinedOutput()
+	if err != nil && len(out) == 0 && ctx.Err() != nil {
+		// A probe cut off by a loaded machine says nothing about identity, and
+		// only "sg" is ambiguous. Trust the ast-grep name; the scan has its own
+		// timeout and reports a hung binary as that, not as "not found".
+		info, statErr := os.Stat(path)
+		base := strings.ToLower(filepath.Base(path))
+		return statErr == nil && !info.IsDir() && strings.TrimSuffix(base, filepath.Ext(base)) == "ast-grep"
+	}
 	if err != nil && len(out) == 0 {
 		return false
 	}
@@ -624,16 +636,33 @@ func hiddenScanExcludes() []string {
 	return names
 }
 
-// runAstGrepBatch scans one batch of root-relative paths under its own
-// astGrepScanTimeout.
+// runAstGrepBatch scans one batch of root-relative paths. A failed run is
+// tried once more, so a transient failure does not make two identical requests
+// answer differently. A timeout is not retried: it already spent its budget.
 func runAstGrepBatch(parent context.Context, root, binary string, args, paths []string) ([]ScanMatch, error) {
+	matches, err := runAstGrepOnce(parent, root, binary, args, paths)
+	var incomplete *IncompleteScanError
+	if errors.As(err, &incomplete) && incomplete.Outcome.Status == ScanSourceFailed {
+		return runAstGrepOnce(parent, root, binary, args, paths)
+	}
+	return matches, err
+}
+
+// runAstGrepOnce runs ast-grep under its own astGrepScanTimeout.
+func runAstGrepOnce(parent context.Context, root, binary string, args, paths []string) ([]ScanMatch, error) {
 	ctx, cancel := context.WithTimeout(parent, astGrepScanTimeout)
 	defer cancel()
 
 	// "--" keeps a path that starts with a dash from reading as a flag.
 	cmd := astGrepCommand(ctx, binary, append(append(slices.Clone(args), "--"), paths...)...)
 	cmd.Dir = root
-	cmd.WaitDelay = 100 * time.Millisecond
+	// WaitDelay also runs after a normal exit, where a short one fails a good
+	// scan whose output is still being copied. Only a killed run gets 100 ms.
+	cmd.WaitDelay = astGrepScanTimeout
+	cmd.Cancel = func() error {
+		cmd.WaitDelay = 100 * time.Millisecond
+		return cmd.Process.Kill()
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		if parentErr := parent.Err(); parentErr != nil {

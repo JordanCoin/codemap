@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"codemap/internal/projectpath"
 )
@@ -39,6 +40,11 @@ func TestClaimDaemonPIDAdmitsExactlyOneConcurrentClaimant(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".codemap"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Each loser runs a process lookup (a PowerShell start on Windows) while it
+	// holds the lock, so the last in line waits for all the others.
+	prevWait := transitionLockWait
+	transitionLockWait = 5 * time.Minute
+	t.Cleanup(func() { transitionLockWait = prevWait })
 	const claimants = 6
 	pids := make([]int, claimants)
 	stops := make([]func(), claimants)
@@ -88,5 +94,33 @@ func TestClaimDaemonPIDAdmitsExactlyOneConcurrentClaimant(t *testing.T) {
 	}
 	if stale, _ := filepath.Glob(filepath.Join(projectpath.ProjectRuntimeDir(root), "watch.pid.stale*")); len(stale) == 0 {
 		t.Fatal("dead owner's pid file was not preserved as evidence")
+	}
+}
+
+// Windows refuses to delete the lock file while a waiting claimant reads it.
+func TestReleaseOutlastsAReaderOfTheLockFile(t *testing.T) {
+	root := t.TempDir()
+	transition, err := AcquireTransition(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusals := 3
+	t.Cleanup(func() { removeTransitionFile = os.Remove })
+	removeTransitionFile = func(path string) error {
+		if refusals > 0 {
+			refusals--
+			return &os.PathError{Op: "remove", Path: path, Err: errSharingViolation}
+		}
+		return os.Remove(path)
+	}
+	if err := transition.Release(); err != nil {
+		t.Fatalf("Release() = %v, want the lock removed once the reader closes", err)
+	}
+	next, err := AcquireTransition(root)
+	if err != nil {
+		t.Fatalf("AcquireTransition() after release: %v", err)
+	}
+	if err := next.Release(); err != nil {
+		t.Fatal(err)
 	}
 }

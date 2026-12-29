@@ -456,6 +456,55 @@ func TestFindBundledAstGrepBinaryPrefersSiblingAstGrep(t *testing.T) {
 	}
 }
 
+// An expired probe keeps a binary named ast-grep and still rejects the
+// ambiguous "sg" and a path that does not exist.
+func TestProbeTimeoutTrustsOnlyTheAstGrepName(t *testing.T) {
+	prev := astGrepProbeTimeout
+	astGrepProbeTimeout = 0
+	t.Cleanup(func() { astGrepProbeTimeout = prev })
+
+	dir := t.TempDir()
+	for _, name := range []string{"ast-grep", "sg"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]bool{"ast-grep": true, "sg": false, "missing/ast-grep": false} {
+		if got := isAstGrepBinary(filepath.Join(dir, path)); got != want {
+			t.Errorf("isAstGrepBinary(%s) after a probe timeout = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestScanDirectorySurvivesTransientFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires shell script execution")
+	}
+	for name, script := range map[string]string{
+		"first run exits nonzero":          "[ -e \"$0.ran\" ] || { : > \"$0.ran\"; exit 1; }\nprintf '[]'\n",
+		"output still draining after exit": "[ -e \"$0.ran\" ] && exit 1\n: > \"$0.ran\"\nprintf '['\n(sleep 0.3; printf ']') &\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			binary := filepath.Join(t.TempDir(), "ast-grep")
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s := &AstGrepScanner{rulesDir: t.TempDir(), binary: binary}
+			outcome, err := s.ScanDirectory(context.Background(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := outcome.Sources[0]; got.Status != ScanSourceAuthoritative {
+				t.Fatalf("source = %#v, want authoritative", got)
+			}
+		})
+	}
+}
+
 func TestAstGrepCommandExecutesCmdShim(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("windows-only: cmd.exe shims")
