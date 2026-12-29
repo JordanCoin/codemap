@@ -59,8 +59,13 @@ const controlRefreshWindow = 150 * time.Millisecond
 const (
 	burstThreshold    = 16                     // events within burstDetectWindow that open a burst
 	burstDetectWindow = 250 * time.Millisecond // window the threshold is counted over
-	burstSettle       = 250 * time.Millisecond // quiet time that closes a burst
-	burstCeiling      = 2 * time.Second        // longest a burst may stay open before a forced flush
+)
+
+// Test seams: the storm test holds the burst open and moves the clock itself.
+var (
+	burstSettle  = 250 * time.Millisecond // quiet time that closes a burst
+	burstCeiling = 2 * time.Second        // longest a burst may stay open before a forced flush
+	arrivalClock = time.Now               // stamps each source event the loop receives
 )
 
 // burstBatch carries the per-batch results handleEvent reads instead of doing
@@ -348,7 +353,7 @@ func (d *Daemon) eventLoop() {
 			}
 			rawName := event.Name
 			event.Name = projectpath.CanonicalPath(event.Name)
-			now := time.Now()
+			now := arrivalClock()
 			if filepath.Clean(filepath.Dir(event.Name)) == filepath.Clean(d.publisher.flushDir) {
 				d.publisher.scanRequests(now)
 				armTimer(now)

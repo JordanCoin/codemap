@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -349,6 +351,9 @@ func TestActivityAndHubTieOrderingIsDeterministic(t *testing.T) {
 
 	t.Run("hubs and their importers", func(t *testing.T) {
 		root := writeEqualHubProject(t)
+		if runtime.GOOS != "windows" {
+			fakeEqualHubAstGrep(t)
+		}
 		var previous string
 		for attempt := 0; attempt < 16; attempt++ {
 			result, _, err := handleGetHubs(context.Background(), nil, PathInput{Path: root})
@@ -444,6 +449,36 @@ func writeEqualHubProject(t *testing.T) string {
 		}
 	}
 	return root
+}
+
+// fakeEqualHubAstGrep puts an ast-grep first on PATH that fails its first scan
+// and then reports the writeEqualHubProject imports, reversed every other scan.
+func fakeEqualHubAstGrep(t *testing.T) {
+	t.Helper()
+	var matches []string
+	for _, caller := range []string{"one", "three", "two"} {
+		for _, pkg := range []string{"a", "z"} {
+			matches = append(matches, fmt.Sprintf(`{"file":"%[1]s/%[1]s.go","ruleId":"go-imports","metaVariables":{"single":{"PATH":{"text":"example.com/hubs/pkg/%[2]s"}}}}`, caller, pkg))
+		}
+	}
+	forward := strings.Join(matches, ",")
+	slices.Reverse(matches)
+	script := `#!/bin/sh
+[ "$1" = --version ] && { echo 'ast-grep 0.0.0'; exit 0; }
+read -r n < "$0.scans"
+echo $((n + 1)) > "$0.scans"
+[ "$n" -eq 0 ] && exit 1
+if [ $((n % 2)) -eq 0 ]; then echo '[` + forward + `]'; else echo '[` + strings.Join(matches, ",") + `]'; fi
+`
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "ast-grep")
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary+".scans", []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func assertPathsOrdered(t *testing.T, text string, paths []string) {
