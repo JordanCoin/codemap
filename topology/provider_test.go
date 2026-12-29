@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -275,7 +276,7 @@ func TestDiscoverInventoryFindsManifestsBelowSourceIgnoredDirectories(t *testing
 	writeTopologyFixture(t, root, "build/pom.xml", "<project />")
 	writeTopologyFixture(t, root, "build/generated.go", "package generated\n")
 
-	files, manifests, err := discoverInventory(context.Background(), root, []Provider{stubProvider{
+	files, manifests, _, err := discoverInventory(context.Background(), root, []Provider{stubProvider{
 		name:      "jvm",
 		version:   "1",
 		languages: []string{"java"},
@@ -300,7 +301,7 @@ func TestDiscoverInventoryFindsManifestsBelowSourceIgnoredDirectories(t *testing
 		t.Fatalf("manifests = %#v, want %#v", manifests, wantManifests)
 	}
 
-	filteredFiles, filteredManifests, err := discoverInventory(context.Background(), root, []Provider{stubProvider{
+	filteredFiles, filteredManifests, _, err := discoverInventory(context.Background(), root, []Provider{stubProvider{
 		name: "jvm", version: "1", languages: []string{"java"}, manifests: []string{"pom.xml"},
 	}}, config.ProjectConfig{Only: []string{"java"}}, true)
 	if err != nil {
@@ -308,6 +309,111 @@ func TestDiscoverInventoryFindsManifestsBelowSourceIgnoredDirectories(t *testing
 	}
 	if len(filteredFiles) != 1 || filepath.ToSlash(filteredFiles[0].Path) != "Main.java" || !reflect.DeepEqual(filteredManifests, manifests) {
 		t.Fatalf("filtered inventory = (%#v, %#v), want the Java file and unchanged manifests", filteredFiles, filteredManifests)
+	}
+}
+
+const demoSwiftPackage = `// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "Demo", targets: [.target(name: "Core")])`
+
+func buildCompleteGraph(t *testing.T, root string) (*Graph, CacheIdentity) {
+	t.Helper()
+	graph, identity, err := BuildGraph(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if graph.Coverage.Status != CoverageComplete {
+		t.Fatalf("coverage = %+v, want complete", graph.Coverage)
+	}
+	return graph, identity
+}
+
+// Issue #306: a linked worktree inside the repo listed every module twice.
+func TestBuildGraphSkipsLinkedWorktrees(t *testing.T) {
+	root := t.TempDir()
+	const worktree, relative = ".agents/worktrees/agent-x", "wt/relative"
+	for _, dir := range []string{"", worktree + "/", relative + "/"} {
+		writeTopologyFixture(t, root, dir+"Package.swift", demoSwiftPackage)
+		writeTopologyFixture(t, root, dir+"Sources/Core/Core.swift", "// core\n")
+	}
+	writeTopologyFixture(t, root, ".git/HEAD", "ref: refs/heads/main\n")
+	writeTopologyFixture(t, root, ".git/worktrees/agent-x/commondir", "../..\n")
+	writeTopologyFixture(t, root, worktree+"/.git", "gitdir: "+filepath.Join(root, ".git", "worktrees", "agent-x")+"\n")
+	writeTopologyFixture(t, root, relative+"/.git", "gitdir: ../../.git/worktrees/relative\n")
+
+	graph, identity := buildCompleteGraph(t, root)
+	if len(graph.Nodes) != 1 {
+		t.Fatalf("nodes = %v, want one module", graph.Nodes)
+	}
+	const notice = "Skipped git worktrees: 2 (.agents/worktrees/agent-x, wt/relative)\n"
+	if got := FormatGraph(graph, "swiftpm"); !strings.Contains(got, notice) {
+		t.Fatalf("output lacks %q:\n%s", notice, got)
+	}
+
+	runtimeDir, err := projectpath.CheckedRuntimeCodemapDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := *graph
+	stale.SkippedWorktrees = nil
+	if err := WriteCacheAt(runtimeDir, CacheEnvelope{Schema: CacheSchemaVersion, Identity: identity, Graph: &stale}); err != nil {
+		t.Fatal(err)
+	}
+	if cached, _ := buildCompleteGraph(t, root); !reflect.DeepEqual(cached.SkippedWorktrees, graph.SkippedWorktrees) {
+		t.Fatalf("cached graph skipped = %v, want %v", cached.SkippedWorktrees, graph.SkippedWorktrees)
+	}
+
+	// The scan root may itself be a linked worktree.
+	own, _ := buildCompleteGraph(t, filepath.Join(root, filepath.FromSlash(worktree)))
+	if len(own.Nodes) != 1 || len(own.SkippedWorktrees) != 0 {
+		t.Fatalf("scanning the worktree itself: nodes = %v, skipped = %v", own.Nodes, own.SkippedWorktrees)
+	}
+}
+
+func TestBuildGraphKeepsSubmoduleEdges(t *testing.T) {
+	for name, gitDir := range map[string]string{
+		"main checkout":   "../.git/modules/lib",
+		"linked worktree": "../../.git/worktrees/agent-x/modules/lib",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTopologyFixture(t, root, "settings.gradle.kts", "include(\":lib\")\ninclude(\":core\")\n")
+			writeTopologyFixture(t, root, "core/build.gradle.kts", "")
+			writeTopologyFixture(t, root, "core/src/main/java/K.java", "class K {}\n")
+			writeTopologyFixture(t, root, "lib/.git", "gitdir: "+gitDir+"\n")
+			writeTopologyFixture(t, root, "lib/build.gradle.kts", "dependencies {\n  implementation(project(\":core\"))\n}\n")
+			writeTopologyFixture(t, root, "lib/src/main/java/L.java", "class L {}\n")
+
+			graph, _ := buildCompleteGraph(t, root)
+			const lib, core = ID("gradle:settings.gradle.kts::lib"), ID("gradle:settings.gradle.kts::core")
+			if edges := graph.Dependencies[lib]; len(edges) != 1 || edges[0].To != core {
+				t.Fatalf("lib dependencies = %v, want one edge to core", edges)
+			}
+			if len(graph.Members[lib]) == 0 || len(graph.SkippedWorktrees) != 0 {
+				t.Fatalf("lib members = %v, skipped = %v", graph.Members[lib], graph.SkippedWorktrees)
+			}
+		})
+	}
+}
+
+func TestBuildGraphCountsFolderOfClones(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"r1/", "r2/"} {
+		writeTopologyFixture(t, root, dir+".git/HEAD", "ref: refs/heads/main\n")
+		writeTopologyFixture(t, root, dir+"Package.swift", demoSwiftPackage)
+		writeTopologyFixture(t, root, dir+"Sources/Core/Core.swift", "// core\n")
+	}
+	graph, _ := buildCompleteGraph(t, root)
+	if len(graph.Nodes) != 2 || len(graph.SkippedWorktrees) != 0 {
+		t.Fatalf("nodes = %v, skipped = %v, want both clones", graph.Nodes, graph.SkippedWorktrees)
+	}
+}
+
+func TestFormatGraphCapsSkippedWorktrees(t *testing.T) {
+	graph := MergeFragments(".", nil)
+	graph.SkippedWorktrees = []string{"a", "b", "c", "d", "e"}
+	if got := FormatGraph(graph, ""); !strings.Contains(got, "Skipped git worktrees: 5 (a, b, c, ... and 2 more)\n") {
+		t.Fatalf("unexpected skipped line:\n%s", got)
 	}
 }
 
@@ -332,7 +438,7 @@ func TestDiscoverInventoryReportsManifestWalkLimit(t *testing.T) {
 	root := t.TempDir()
 	writeTopologyFixture(t, root, "pom.xml", "<project />")
 
-	_, _, err := discoverInventoryWithLimit(context.Background(), root, []Provider{stubProvider{
+	_, _, _, err := discoverInventoryWithLimit(context.Background(), root, []Provider{stubProvider{
 		name: "jvm", version: "1", languages: []string{"java"}, manifests: []string{"pom.xml"},
 	}}, config.ProjectConfig{}, false, 1)
 	if !errors.Is(err, errManifestWalkLimit) {
@@ -376,7 +482,7 @@ func TestDiscoverInventorySkipsVanishedEntries(t *testing.T) {
 	}
 	t.Cleanup(func() { inventoryWalkDuringTest = nil })
 
-	files, _, err := discoverInventory(context.Background(), root, []Provider{stubProvider{
+	files, _, _, err := discoverInventory(context.Background(), root, []Provider{stubProvider{
 		name: "go", version: "1", languages: []string{"go"},
 	}}, config.ProjectConfig{}, true)
 	if err != nil {

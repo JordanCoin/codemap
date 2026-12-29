@@ -70,6 +70,9 @@ type Graph struct {
 	Members      map[ID][]string `json:"members"`
 	Owners       map[string][]ID `json:"owners"`
 	Coverage     Coverage        `json:"coverage"`
+	// SkippedWorktrees are linked git worktrees left out of the graph. Not a
+	// coverage issue: a second checkout does not make this one partial.
+	SkippedWorktrees []string `json:"skipped_worktrees,omitempty"`
 }
 
 type Fragment struct {
