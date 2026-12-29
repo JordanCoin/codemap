@@ -79,14 +79,8 @@ func findGitDirs(dir string) (string, string) {
 		if info, err := os.Stat(dotGit); err == nil {
 			gitDir := dotGit
 			if !info.IsDir() {
-				data, err := os.ReadFile(dotGit)
-				pointer, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
-				if err != nil || !ok {
+				if gitDir = gitFileTarget(dir); gitDir == "" {
 					return "", ""
-				}
-				gitDir = strings.TrimSpace(pointer)
-				if !filepath.IsAbs(gitDir) {
-					gitDir = filepath.Join(dir, gitDir)
 				}
 			}
 			commonDir := gitDir
@@ -104,6 +98,20 @@ func findGitDirs(dir string) (string, string) {
 		}
 		dir = parent
 	}
+}
+
+// gitFileTarget returns the git dir that dir's `.git` file points to, or "".
+func gitFileTarget(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	pointer, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if err != nil || !ok {
+		return ""
+	}
+	gitDir := strings.TrimSpace(pointer)
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	return gitDir
 }
 
 var globalExcludes sync.Map // repo top -> excludes file path
@@ -306,6 +314,14 @@ func IsNestedGitRepo(dir string) bool {
 		return false
 	}
 	return info.IsDir() || info.Mode().IsRegular()
+}
+
+// IsLinkedWorktree reports whether dir is a `git worktree add` checkout: its
+// git dir is exactly .git/worktrees/<name>. A submodule inside a worktree has
+// .git/worktrees/<name>/modules/<sub>, so a substring match would be wrong.
+func IsLinkedWorktree(dir string) bool {
+	parent := filepath.Dir(filepath.Clean(gitFileTarget(dir)))
+	return filepath.Base(parent) == "worktrees" && filepath.Base(filepath.Dir(parent)) == ".git"
 }
 
 // IgnoredDirPaths are root-relative directories skipped by path, not name:
