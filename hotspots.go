@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"codemap/analysis"
 	"codemap/render"
@@ -146,7 +148,7 @@ func renderHotspots(w io.Writer, report hotspotsReport) {
 		fmt.Fprintf(w, "=== Hotspots (top %d of %d non-test source files) ===\n", len(report.Files), report.TotalFiles)
 		fmt.Fprintln(w, "Ranked by lines x max(fan-out, 1). fan-out = files it references, fan-in = files that import it (a Go import counts every file of the package); a missing count is unknown, not 0.")
 		for i, h := range report.Files {
-			fmt.Fprintf(w, "%3d. %s  %d lines", i+1, h.Path, h.Lines)
+			fmt.Fprintf(w, "%3d. %s  %d lines", i+1, printable(h.Path), h.Lines)
 			for _, c := range []struct {
 				label string
 				n     *int
@@ -157,7 +159,9 @@ func renderHotspots(w io.Writer, report hotspotsReport) {
 			}
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "Next: codemap --file %s\n", report.Files[0].Path)
+		if arg := shellArg(report.Files[0].Path); arg != "" {
+			fmt.Fprintf(w, "Next: codemap --file%s\n", arg)
+		}
 	}
 	if report.UncountedFiles > 0 {
 		fmt.Fprintf(w, "Not ranked: %d source files (binary, unreadable or over %dMB)\n", report.UncountedFiles, render.MaxLineCountBytes>>20)
@@ -180,4 +184,28 @@ func runHotspotsMode(root string, jsonMode bool, filters scanner.Filters) {
 		return
 	}
 	renderHotspots(os.Stdout, report)
+}
+
+var plainShellWord = regexp.MustCompile(`^[A-Za-z0-9_./][A-Za-z0-9_./-]*$`)
+
+// shellArg renders path as the argument of a suggested --file command: " path"
+// when it needs no quoting, "='path'" otherwise, and "" when it holds a
+// control character. Paths come from the repo, and an agent may run the line.
+func shellArg(path string) string {
+	switch {
+	case plainShellWord.MatchString(path):
+		return " " + path
+	case strings.ContainsFunc(path, unicode.IsControl):
+		return ""
+	}
+	return "='" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
+// printable escapes a path that would otherwise write control characters to
+// the terminal.
+func printable(path string) string {
+	if strings.ContainsFunc(path, unicode.IsControl) {
+		return strconv.Quote(path)
+	}
+	return path
 }

@@ -171,3 +171,23 @@ func TestHotspotsOmitsTypesOfALongLineSwiftFile(t *testing.T) {
 		}
 	}
 }
+
+func TestHotspotsSuggestedCommandIsSafeToRun(t *testing.T) {
+	for path, want := range map[string]string{
+		"cmd/hooks.go":      " cmd/hooks.go",
+		"a b.ts":            "='a b.ts'",
+		"-rf.go":            "='-rf.go'",
+		"x; rm -rf ~.go":    "='x; rm -rf ~.go'",
+		"it's $(whoami).go": `='it'\''s $(whoami).go'`,
+		"a\nrm -rf ~.go":    "",
+	} {
+		if got := shellArg(path); got != want {
+			t.Errorf("shellArg(%q) = %q, want %q", path, got, want)
+		}
+	}
+	var out strings.Builder
+	renderHotspots(&out, hotspotsReport{Files: []hotspot{{Path: "a\x1b[2Jb.go", Lines: 1}}, TotalFiles: 1})
+	if strings.ContainsRune(out.String(), '\x1b') || strings.Contains(out.String(), "Next:") {
+		t.Errorf("control character reached the output: %q", out.String())
+	}
+}
