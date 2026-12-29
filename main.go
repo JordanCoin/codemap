@@ -280,6 +280,7 @@ func main() {
 	stdinMode := flag.Bool("stdin", false, "Read file manifest from stdin (use with --deps)")
 	importersMode := flag.String("importers", "", "Check file impact: who imports it, is it a hub?")
 	hubsMode := flag.Bool("hubs", false, "List hub files (3+ importers)")
+	hotspotsMode := flag.Bool("hotspots", false, "Rank files by lines x fan-out (top 10)")
 	fileMode := flag.String("file", "", "Show imports, importers, and hub status for one file")
 	topologyMode := flag.Bool("topology", false, "Show project/module dependency topology")
 	moduleMode := flag.String("module", "", "Show context for one exact module ID or unique name")
@@ -323,6 +324,7 @@ func main() {
 		fmt.Println("  --stdin             Read JSON file manifest from stdin (use with --deps)")
 		fmt.Println("  --importers <file>  Check file impact (who imports it, hub status)")
 		fmt.Println("  --hubs              List hub files (3+ importers)")
+		fmt.Println("  --hotspots          Rank files by lines x fan-out (top 10)")
 		fmt.Println("  --file <file>       Imports, importers, and hub status for one file")
 		fmt.Println("  --json              Output machine-readable JSON")
 		fmt.Println("  --debug             Show scanner and path diagnostics")
@@ -506,6 +508,10 @@ func main() {
 	// Importers mode - check file impact
 	if *importersMode != "" {
 		runImportersMode(absRoot, *importersMode, *jsonMode, filters)
+		return
+	}
+	if *hotspotsMode {
+		runHotspotsMode(absRoot, *jsonMode, filters)
 		return
 	}
 	if *hubsMode || *fileMode != "" {
