@@ -441,27 +441,70 @@ var swiftIdentifier = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 // otherwise gain every file in the app as an importer.
 var swiftImportLine = regexp.MustCompile(`(?m)^\s*(?:@testable\s+)?import\s+[^\n]*`)
 
+// swiftTypeTarget is a file declaring a type other files can name. A nested
+// type is only reachable through its outermost enclosing type or a subclass.
+type swiftTypeTarget struct {
+	path      string
+	enclosing string
+}
+
+// addSwiftTypeTargets records a file's declared types by name, leaving out the
+// private ones: nothing outside the file can reference those. Returns the names
+// declared at the top level, private or not.
+func addSwiftTypeTargets(a FileAnalysis, declaredBy map[string][]swiftTypeTarget) map[string]bool {
+	topLevel := make(map[string]bool)
+	for _, decl := range a.swiftDecls {
+		outer, hidden := decl, decl.private
+		for _, other := range a.swiftDecls {
+			if other.start <= decl.start && other.end >= decl.end && other.end-other.start > decl.end-decl.start {
+				hidden = hidden || other.private
+				if other.end-other.start > outer.end-outer.start {
+					outer = other
+				}
+			}
+		}
+		if !decl.extension && outer == decl {
+			topLevel[decl.name] = true
+		}
+		if decl.extension || hidden || len(decl.name) < 3 {
+			continue
+		}
+		target := swiftTypeTarget{path: keyPath(a.Path)}
+		if outer != decl {
+			target.enclosing = outer.name
+		}
+		declaredBy[decl.name] = append(declaredBy[decl.name], target)
+	}
+	return topLevel
+}
+
 // addSwiftTypeReferenceEdges adds file -> file edges for every Swift file that
-// mentions a type declared in another Swift file. Reports whether any Swift
-// type was declared at all, which is what decides the coverage status.
+// mentions a type declared in another Swift file. A name the file declares at
+// its top level refers to its own type. Reports whether any Swift type was
+// declared at all, which is what decides the coverage status.
 //
 // ponytail: name match, not symbol resolution. Two files declaring the same
-// type name both become targets. Upgrade path is a SourceKit or swift-syntax
-// pass if precision matters.
+// type name both become targets, and a nested type reached without naming its
+// outer type or a subclass ([Int].Chunker, a typealias) gets no edge. Upgrade
+// path is a SourceKit or swift-syntax pass if precision matters.
 func addSwiftTypeReferenceEdges(absRoot string, analyses []FileAnalysis, fg *FileGraph) bool {
-	declaredBy := make(map[string][]string)
+	declaredBy := make(map[string][]swiftTypeTarget)
+	topLevel := make(map[string]map[string]bool)
+	superclasses := make(map[string][]string)
+	declared := false
 	for _, a := range analyses {
 		if a.Language != "swift" {
 			continue
 		}
-		for _, name := range a.Types {
-			if len(name) < 3 {
-				continue
+		declared = declared || len(a.Types) > 0
+		topLevel[a.Path] = addSwiftTypeTargets(a, declaredBy)
+		for _, decl := range a.swiftDecls {
+			if decl.superclass != "" {
+				superclasses[decl.name] = append(superclasses[decl.name], decl.superclass)
 			}
-			declaredBy[name] = append(declaredBy[name], keyPath(a.Path))
 		}
 	}
-	if len(declaredBy) == 0 {
+	if !declared {
 		return false
 	}
 	for _, a := range analyses {
@@ -472,16 +515,36 @@ func addSwiftTypeReferenceEdges(absRoot string, analyses []FileAnalysis, fg *Fil
 		if err != nil {
 			continue
 		}
+		mentions := make(map[string]bool)
+		for _, ident := range swiftIdentifier.FindAll(swiftImportLine.ReplaceAll(blankSwiftLiterals(data), nil), -1) {
+			mentions[string(ident)] = true
+		}
+		// A subclass inherits the types nested in its superclasses.
+		reachable := maps.Clone(mentions)
+		for queue := slices.Collect(maps.Keys(mentions)); len(queue) > 0; queue = queue[1:] {
+			for _, super := range superclasses[queue[0]] {
+				if !reachable[super] {
+					reachable[super] = true
+					queue = append(queue, super)
+				}
+			}
+		}
 		seen := make(map[string]bool)
 		var targets []string
 		from := keyPath(a.Path)
-		for _, ident := range swiftIdentifier.FindAll(swiftImportLine.ReplaceAll(blankSwiftLiterals(data), nil), -1) {
-			for _, target := range declaredBy[string(ident)] {
-				if target == from || seen[target] || slices.Contains(fg.Imports[from], target) {
+		for ident := range mentions {
+			if topLevel[a.Path][ident] {
+				continue
+			}
+			for _, target := range declaredBy[ident] {
+				if target.enclosing != "" && !reachable[target.enclosing] {
 					continue
 				}
-				seen[target] = true
-				targets = append(targets, target)
+				if target.path == from || seen[target.path] || slices.Contains(fg.Imports[from], target.path) {
+					continue
+				}
+				seen[target.path] = true
+				targets = append(targets, target.path)
 			}
 		}
 		if len(targets) == 0 {

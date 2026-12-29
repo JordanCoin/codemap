@@ -83,6 +83,7 @@ type FileAnalysis struct {
 	Types      []string          `json:"types,omitempty"`
 	Imports    []string          `json:"imports"`
 	References []ImportReference `json:"-"`
+	swiftDecls []swiftDecl
 }
 
 // ImportReference preserves language-specific import semantics for graph resolution.

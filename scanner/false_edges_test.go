@@ -179,6 +179,89 @@ func TestSwiftReferencesInCommentsAndStringsAreNotEdges(t *testing.T) {
 	assertImports(t, graph, "Sources/Real.swift", "Sources/Decl.swift")
 }
 
+func TestSwiftNestedAndPrivateTypeNamesAreNotEdges(t *testing.T) {
+	graph := falseEdgeGraph(t, map[string]string{
+		"Sources/Client.swift": strings.Join([]string{
+			"struct NetworkClient {",
+			"  enum State { case idle }",
+			"  enum Failure: Error { case offline }",
+			"}",
+			"private struct Helper {}",
+			"fileprivate enum Hidden { struct Inner {} }",
+			"struct Response {}",
+		}, "\n") + "\n",
+		"Sources/NetworkClient+Retry.swift": "extension NetworkClient {\n  struct RetryPolicy {}\n}\nprivate extension NetworkClient {\n  struct Secret {}\n}\n",
+		// Shares only nested, private and redeclared names with Client.swift.
+		"Sources/Format.swift":  "struct Response {}\nstruct TextFormat {\n  @State var s = 0\n  let r: Response\n  let f: Failure\n  let h: Helper\n  let i: (Hidden, Inner)\n  let p: RetryPolicy\n}\n",
+		"Sources/Screen.swift":  "struct Screen { let s: NetworkClient.State }\n",
+		"Sources/Runner.swift":  "struct Runner { let p: NetworkClient.RetryPolicy }\n",
+		"Sources/Secret.swift":  "struct Vault { let c: NetworkClient; let s: Secret }\n",
+		"Sources/Decoder.swift": "struct Decoder { let r: Response }\n",
+	})
+	assertImports(t, graph, "Sources/Format.swift")
+	assertImports(t, graph, "Sources/Screen.swift", "Sources/Client.swift")
+	assertImports(t, graph, "Sources/Runner.swift", "Sources/Client.swift", "Sources/NetworkClient+Retry.swift")
+	assertImports(t, graph, "Sources/Secret.swift", "Sources/Client.swift")
+	assertImports(t, graph, "Sources/Decoder.swift", "Sources/Client.swift", "Sources/Format.swift")
+}
+
+func TestSwiftPrivacyIsReadFromModifiersOnly(t *testing.T) {
+	for text, want := range map[string]bool{
+		`@available(*, deprecated, message: "private API (old), avoid") public struct Legacy {}`: false,
+		"@_spi(private) public struct Legacy {}":                                                 false,
+		"/* private */ struct Legacy {}":                                                         false,
+		"@objc(Old) private final class Legacy {}":                                               true,
+		"@MainActor\nfileprivate\nstruct Legacy {}":                                              true,
+	} {
+		decl, ok := parseSwiftDecl(text)
+		if !ok || decl.name != "Legacy" || decl.private != want {
+			t.Errorf("parseSwiftDecl(%q) = %+v, %v, want private %v", text, decl, ok, want)
+		}
+	}
+	graph := falseEdgeGraph(t, map[string]string{
+		"Legacy.swift": "@available(*, deprecated, message: \"private API, avoid\")\npublic struct LegacyClient { struct Options {} }\n@_spi(private) public struct Hook {}\n",
+		"Client.swift": "struct User { let c: LegacyClient }\n",
+		"Spi.swift":    "struct Other { let h: Hook }\n",
+	})
+	assertImports(t, graph, "Client.swift", "Legacy.swift")
+	assertImports(t, graph, "Spi.swift", "Legacy.swift")
+}
+
+func TestSwiftOnlyTopLevelRedeclarationHidesAnotherFilesType(t *testing.T) {
+	graph := falseEdgeGraph(t, map[string]string{
+		"Response.swift": "struct Response {}\n",
+		"Nested.swift":   "struct Wrapper { struct Response {} }\nstruct Decoder2 { let r: Response }\n",
+		"Local.swift":    "func make() { struct Response {} }\nstruct Decoder3 { let r: Response }\n",
+		"TopLevel.swift": "private struct Response {}\nstruct Decoder4 { let r: Response }\n",
+	})
+	assertImports(t, graph, "Nested.swift", "Response.swift")
+	assertImports(t, graph, "Local.swift", "Response.swift")
+	assertImports(t, graph, "TopLevel.swift")
+}
+
+func TestSwiftNestedTypeInheritedBySubclassIsAnEdge(t *testing.T) {
+	graph := falseEdgeGraph(t, map[string]string{
+		"BaseVC.swift":     "class BaseVC<T> { enum Mode { case one } }\n",
+		"ChildVC.swift":    "class ChildVC<T: Equatable>: BaseVC<T> {}\n",
+		"GrandVC.swift":    "final class GrandVC: ChildVC<Int>, Sendable {}\n",
+		"ChildExt.swift":   "extension ChildVC { func go(_ m: Mode) {} }\n",
+		"GrandExt.swift":   "extension GrandVC { func go(_ m: Mode) {} }\n",
+		"Unrelated.swift":  "struct Unrelated { let m: Mode }\n",
+		"ArrayExt.swift":   "extension Array { struct Chunker {} }\n",
+		"NamesArray.swift": "struct Named { let c = Array<Int>.Chunker() }\n",
+		// Known limit, stated in swiftTypeReferenceNote.
+		"Sugar.swift": "struct Sugar { let c = [Int].Chunker() }\n",
+	})
+	assertImports(t, graph, "ChildExt.swift", "BaseVC.swift", "ChildVC.swift")
+	assertImports(t, graph, "GrandExt.swift", "BaseVC.swift", "GrandVC.swift")
+	assertImports(t, graph, "Unrelated.swift")
+	assertImports(t, graph, "NamesArray.swift", "ArrayExt.swift")
+	assertImports(t, graph, "Sugar.swift")
+	if !strings.Contains(swiftTypeReferenceNote, "nested types used without naming their outer type") {
+		t.Fatalf("coverage note does not state the nested type limit: %q", swiftTypeReferenceNote)
+	}
+}
+
 func TestBlankSwiftLiteralsKeepsOnlyCode(t *testing.T) {
 	cases := map[string]struct{ keep, drop string }{
 		`/* a /* b */ c */ Keep`:             {"Keep", "a b c"},
