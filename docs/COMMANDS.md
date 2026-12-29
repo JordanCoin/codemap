@@ -63,6 +63,7 @@ subdirectory; relative setup paths resolve from the project root.
 | `--stdin` | Read JSON file manifest from stdin (use with `--deps`) |
 | `--importers <file>` | Check who imports a file |
 | `--hubs` | List hub files (3+ importers) |
+| `--hotspots` | Rank files by lines x fan-out, top 10 (see [Hotspots](#hotspots)) |
 | `--file <file>` | Imports, importers, and hub status for one file |
 | `--topology` | Project/module dependency topology |
 | `--module <id\|name>` | Context for one module ID or unique name |
@@ -143,6 +144,34 @@ codemap blast-radius --ref main .
 codemap blast-radius --json --ref main .
 codemap blast-radius --text --ref main .
 ```
+
+### Hotspots
+
+Which files carry the most size and the most connections, top 10:
+
+```bash
+codemap --hotspots
+codemap --hotspots --json
+```
+
+```
+=== Hotspots (top 2 of 2 non-test source files) ===
+  1. Views/Home.swift  2310 lines · fan-out 41 · fan-in 3 · types 6 · state 22
+  2. Model/Store.swift  640 lines · fan-out 12 · fan-in 38 · types 2 · state 0
+```
+
+Files are ranked by lines x max(fan-out, 1). A count codemap does not have is left out, in the text and in the JSON; it is not 0.
+
+| Field | JSON key | Meaning |
+|-------|----------|---------|
+| lines | `lines` | Physical lines |
+| fan-out | `fan_out` | Distinct files it references. A Go import counts every non-test file of the package |
+| fan-in | `fan_in` | Files that import it. For Go, files that import its package |
+| types | `types` | Distinct type names declared (Swift only) |
+| state | `state` | Lines declaring SwiftUI `@State`/`@StateObject` (`.swift`) or calling React `useState` (`.tsx`, `.jsx`), matched by pattern |
+| | `score` | The rank value |
+
+Test files, ignored directories and gitignored files are skipped. The JSON also has `total_files`, `uncounted_files` (binary, unreadable or over 2MB), `coverage_status` and `coverage_notes`.
 
 ### Skyline
 

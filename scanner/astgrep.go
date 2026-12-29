@@ -348,6 +348,12 @@ func findNestedGitRepos(root string) []string {
 // rules only, which keeps its edges at a few MB of output.
 const astGrepMaxLineBytes = 16 << 10
 
+// ImportsOnlyScan reports whether file is a long-line file, whose functions
+// and types the scan does not list.
+func ImportsOnlyScan(root string, file FileInfo) bool {
+	return file.Size > astGrepMaxLineBytes && hasLineLongerThan(filepath.Join(root, file.Path), astGrepMaxLineBytes)
+}
+
 // astGrepBatchArgBytes bounds the file paths one ast-grep invocation takes:
 // well under ARG_MAX (1 MiB on macOS, more on Linux), and on Windows under
 // the 32 KiB command line the inline rules share.
@@ -452,7 +458,7 @@ func (s *AstGrepScanner) scanDirectory(parent context.Context, root string) (ast
 	var scan astGrepScan
 	var paths, longLine []string
 	for _, file := range files {
-		if file.Size > astGrepMaxLineBytes && IsSourceExt(file.Ext) && hasLineLongerThan(filepath.Join(root, file.Path), astGrepMaxLineBytes) {
+		if IsSourceExt(file.Ext) && ImportsOnlyScan(root, file) {
 			longLine = append(longLine, file.Path)
 			continue
 		}
