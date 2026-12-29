@@ -61,10 +61,8 @@ func stripIntegrationTag(command string) string {
 // ownership tag is present. setup already treats the bare form as codemap-owned
 // (migrateOwnedHookCommand), so doctor must not call it missing.
 func TestValidateHooksAcceptsEquivalentCommands(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: native-separator expectation, tracked in #214")
-	}
 	specs := generatedClaudeHooks("/usr/local/bin/codemap")
+	quoted := managedHookCommand("/usr/local/bin/codemap")
 
 	for _, tt := range []struct {
 		name      string
@@ -78,19 +76,19 @@ func TestValidateHooksAcceptsEquivalentCommands(t *testing.T) {
 		{
 			name: "PATH-resolved bare executable without tag",
 			transform: func(s claudeHookSpec) string {
-				return stripIntegrationTag(strings.Replace(s.Command, "'/usr/local/bin/codemap'", "codemap", 1))
+				return stripIntegrationTag(strings.Replace(s.Command, quoted, "codemap", 1))
 			},
 		},
 		{
 			name: "unquoted absolute path without tag",
 			transform: func(s claudeHookSpec) string {
-				return stripIntegrationTag(strings.Replace(s.Command, "'/usr/local/bin/codemap'", "/usr/local/bin/codemap", 1))
+				return stripIntegrationTag(strings.Replace(s.Command, quoted, "/usr/local/bin/codemap", 1))
 			},
 		},
 		{
 			name: "windows quoted exe with tag",
 			transform: func(s claudeHookSpec) string {
-				return strings.Replace(s.Command, "'/usr/local/bin/codemap'", `"C:\Tools\codemap.exe"`, 1)
+				return strings.Replace(s.Command, quoted, `"C:\Tools\codemap.exe"`, 1)
 			},
 		},
 		{
@@ -103,7 +101,7 @@ func TestValidateHooksAcceptsEquivalentCommands(t *testing.T) {
 		{
 			name: "foreign executable is not a match",
 			transform: func(s claudeHookSpec) string {
-				return stripIntegrationTag(strings.Replace(s.Command, "'/usr/local/bin/codemap'", "othertool", 1))
+				return stripIntegrationTag(strings.Replace(s.Command, quoted, "othertool", 1))
 			},
 			wantErr: true,
 		},

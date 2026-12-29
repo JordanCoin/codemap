@@ -442,14 +442,12 @@ func TestSetupRoot(t *testing.T) {
 }
 
 func TestPrependSetupRootArgs(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: native-separator expectation, tracked in #214")
-	}
-	SetSetupRoot("/setup/root")
+	setupRoot := filepath.FromSlash("/setup/root")
+	SetSetupRoot(setupRoot)
 	t.Cleanup(ResetSetupRoot)
 
 	got := PrependSetupRootArgs("watch", "start", "/project")
-	want := []string{"--setup-root", "/setup/root", "watch", "start", "/project"}
+	want := []string{"--setup-root", setupRoot, "watch", "start", "/project"}
 	if len(got) != len(want) {
 		t.Fatalf("PrependSetupRootArgs() = %#v, want %#v", got, want)
 	}

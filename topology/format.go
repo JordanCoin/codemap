@@ -80,7 +80,7 @@ func FormatModuleContext(graph *Graph, module, file string) (string, error) {
 	selectedFile := ""
 	var node Node
 	if file != "" {
-		selectedFile = filepath.Clean(file)
+		selectedFile = filepath.ToSlash(filepath.Clean(file))
 		owners := graph.OwnersForFile(selectedFile)
 		switch len(owners) {
 		case 0:

@@ -121,11 +121,11 @@ packages = ["lib/actualpkg"]
 		t.Fatal(err)
 	}
 	node := graph.Nodes[ID("python:packages/service/pyproject.toml:myproj")]
-	if len(node.SourceRoots) != 1 || node.SourceRoots[0] != filepath.FromSlash("packages/service/lib/actualpkg") {
+	if len(node.SourceRoots) != 1 || node.SourceRoots[0] != "packages/service/lib/actualpkg" {
 		t.Fatalf("source roots = %#v", node.SourceRoots)
 	}
 	assertPythonOwner(t, graph, "packages/service/lib/actualpkg/__init__.py", node.ID)
-	if graph.Owners[filepath.FromSlash("packages/service/src/unrelated_scratch/scratch.py")] != nil {
+	if graph.Owners["packages/service/src/unrelated_scratch/scratch.py"] != nil {
 		t.Fatalf("unrelated source was assigned: %#v", graph.Owners)
 	}
 	if graph.Coverage.Status != CoveragePartial || !hasIssueCode(graph.Coverage.Issues, "unsupported-package-layout") {
@@ -153,11 +153,11 @@ where = ["src"]
 		t.Fatal(err)
 	}
 	node := graph.Nodes[ID("python:pyproject.toml:myproj")]
-	if !reflect.DeepEqual(node.SourceRoots, []string{filepath.FromSlash("src")}) {
+	if !reflect.DeepEqual(node.SourceRoots, []string{"src"}) {
 		t.Fatalf("source roots = %#v", node.SourceRoots)
 	}
 	assertPythonOwner(t, graph, "src/myproj/__init__.py", node.ID)
-	if graph.Owners[filepath.FromSlash("myproj/unrelated.py")] != nil {
+	if graph.Owners["myproj/unrelated.py"] != nil {
 		t.Fatalf("unrelated source was assigned: %#v", graph.Owners)
 	}
 }
@@ -293,7 +293,6 @@ func TestNormalizePythonProjectName(t *testing.T) {
 
 func assertPythonOwner(t *testing.T, graph *Graph, path string, want ID) {
 	t.Helper()
-	path = filepath.Clean(path)
 	if got := graph.Owners[path]; !reflect.DeepEqual(got, []ID{want}) {
 		t.Fatalf("owners[%q] = %#v, want %#v", path, got, []ID{want})
 	}
