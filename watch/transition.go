@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"codemap/internal/projectpath"
@@ -87,10 +86,6 @@ func AcquireTransition(root string) (*Transition, error) {
 	return nil, ErrTransitionLocked
 }
 
-// errSharingViolation is Windows ERROR_SHARING_VIOLATION; unlink never returns
-// this errno on Unix.
-const errSharingViolation = syscall.Errno(32)
-
 var removeTransitionFile = os.Remove // test seam
 
 // Release retries while another claimant has the lock file open to read its
@@ -110,14 +105,7 @@ func (t *Transition) Release() error {
 	if record.Token != t.token {
 		return fmt.Errorf("transition lock ownership changed")
 	}
-	deadline := time.Now().Add(transitionLockWait)
-	for {
-		err := removeTransitionFile(t.path)
-		if !errors.Is(err, errSharingViolation) || time.Now().After(deadline) {
-			return err
-		}
-		time.Sleep(time.Millisecond)
-	}
+	return runtimefile.RetryBusy(transitionLockWait, func() error { return removeTransitionFile(t.path) })
 }
 
 func readTransition(path string) (transitionRecord, error) {

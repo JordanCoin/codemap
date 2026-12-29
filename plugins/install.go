@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -294,7 +295,8 @@ func writeBundle(bundleRoot fs.FS, targetRoot string, result *InstallResult) err
 
 		mode := fileModeFor(path)
 		if existing, err := os.ReadFile(targetPath); err == nil && bytes.Equal(existing, data) {
-			if info, statErr := os.Stat(targetPath); statErr == nil && info.Mode().Perm() != mode {
+			// Windows stores no permission bits: every writable file reads as 0666.
+			if info, statErr := os.Stat(targetPath); statErr == nil && info.Mode().Perm() != mode && runtime.GOOS != "windows" {
 				if chmodErr := os.Chmod(targetPath, mode); chmodErr != nil {
 					return fmt.Errorf("chmod %s: %w", targetPath, chmodErr)
 				}

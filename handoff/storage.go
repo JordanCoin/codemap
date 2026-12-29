@@ -146,9 +146,12 @@ func appendMetricsAt(path string, artifact *Artifact) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
 	if _, err := f.Write(append(data, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	// Close before capping: Windows refuses to replace a file that is still open.
+	if err := f.Close(); err != nil {
 		return err
 	}
 	return capMetricsLogAt(path, maxMetricsLines)
