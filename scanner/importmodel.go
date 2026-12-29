@@ -38,7 +38,7 @@ const symbolLevelCoverageNote = "imports name modules, not files, and same-packa
 // swiftTypeReferenceNote explains what the Swift type-name resolver stands
 // behind and what it cannot see, so a consumer reading a Swift importer list
 // knows it is name-matched rather than compiler-resolved.
-const swiftTypeReferenceNote = "intra-project edges resolved by type-name reference; extensions, same-name types, and protocol-only or generic references may be missed"
+const swiftTypeReferenceNote = "intra-project edges resolved by type-name reference; extensions, same-name types, nested types used without naming their outer type, and protocol-only or generic references may be missed"
 
 // ResolvesFileLevelImports reports whether import resolution can produce
 // file-to-file edges for a language.

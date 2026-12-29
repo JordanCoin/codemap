@@ -37,6 +37,10 @@ type ScanMatch struct {
 			Line   int `json:"line"`
 			Column int `json:"column"`
 		} `json:"start"`
+		ByteOffset struct {
+			Start int `json:"start"`
+			End   int `json:"end"`
+		} `json:"byteOffset"`
 	} `json:"range"`
 	Text          string `json:"text"`
 	MetaVariables struct {
@@ -799,9 +803,20 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 			if name := extractTypeName(m.Text); name != "" {
 				fileMap[relPath].Types = append(fileMap[relPath].Types, name)
 			}
+			if decl, ok := parseSwiftDecl(m.Text); ok {
+				decl.start, decl.end = m.Range.ByteOffset.Start, m.Range.ByteOffset.End
+				fileMap[relPath].swiftDecls = append(fileMap[relPath].swiftDecls, decl)
+			}
 		} else if strings.HasSuffix(m.RuleID, "-functions") {
 			// Extract function name from text
 			name := extractFunctionName(m.Text, fileMap[relPath].Language)
+			if fileMap[relPath].Language == "swift" {
+				// Its range hides the local types inside it, as a private extension does.
+				fileMap[relPath].swiftDecls = append(fileMap[relPath].swiftDecls, swiftDecl{
+					extension: true, private: true,
+					start: m.Range.ByteOffset.Start, end: m.Range.ByteOffset.End,
+				})
+			}
 			if name != "" {
 				fileMap[relPath].Functions = append(fileMap[relPath].Functions, name)
 			}
@@ -1190,18 +1205,50 @@ func bashWordSegments(s string) []string {
 // node kind; an extension declares nothing new, so it yields no name. The
 // keyword must be the first token after modifiers so that a nested "class
 // func" or "class var" inside the body is never read as a declaration.
-var typeDeclarationName = regexp.MustCompile(`^(?:(?:public|package|private|internal|fileprivate|open|final|indirect|nonisolated|@[A-Za-z_]+(?:\([^)]*\))?)\s+)*(class|struct|enum|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+var typeDeclarationName = regexp.MustCompile(`^(?:(?:public|package|private|internal|fileprivate|open|final|indirect|nonisolated|@[A-Za-z_]+(?:\([^)]*\))?)\s+)*(class|struct|enum|actor|protocol|extension)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:<[^{]*?>)?\s*:\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)*([A-Za-z_][A-Za-z0-9_]*))?`)
+
+var swiftAttribute = regexp.MustCompile(`@[A-Za-z_]+(?:\([^)]*\))?`)
 
 func extractTypeName(text string) string {
-	m := typeDeclarationName.FindStringSubmatch(strings.TrimSpace(text))
+	decl, ok := parseSwiftDecl(text)
+	if !ok || decl.extension {
+		return ""
+	}
+	return decl.name
+}
+
+// swiftDecl is one type or extension declaration. start and end are its byte
+// range in the file, which is what tells a nested type from a top-level one.
+type swiftDecl struct {
+	name       string
+	superclass string // first inherited name of a class, which may be a protocol
+	extension  bool
+	private    bool // private or fileprivate
+	start, end int
+}
+
+func parseSwiftDecl(text string) (swiftDecl, bool) {
+	// Blanked first: an attribute message may hold ")" or "private".
+	text = strings.TrimSpace(string(blankSwiftLiterals([]byte(text))))
+	m := typeDeclarationName.FindStringSubmatchIndex(text)
 	if m == nil {
-		return ""
+		return swiftDecl{}, false
 	}
-	switch m[2] {
+	keyword, name := text[m[2]:m[3]], text[m[4]:m[5]]
+	switch name {
 	case "func", "var", "let", "init":
-		return ""
+		return swiftDecl{}, false
 	}
-	return m[2]
+	modifiers := strings.Fields(swiftAttribute.ReplaceAllString(text[:m[2]], " "))
+	decl := swiftDecl{
+		name:      name,
+		extension: keyword == "extension",
+		private:   slices.Contains(modifiers, "private") || slices.Contains(modifiers, "fileprivate"),
+	}
+	if keyword == "class" && m[6] >= 0 {
+		decl.superclass = text[m[6]:m[7]]
+	}
+	return decl, true
 }
 
 func extractFunctionName(text string, lang string) string {
