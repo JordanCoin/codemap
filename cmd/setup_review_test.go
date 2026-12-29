@@ -428,7 +428,7 @@ func TestRunDoctorReportsUnconfiguredProject(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.desktopBundle != "" && tt.goos == "darwin" && runtime.GOOS == "windows" {
-				t.Skip("windows: simulated macOS desktop needs an exec bit NTFS cannot store, tracked in #214")
+				t.Skip("windows: permanent: the simulated macOS desktop binary needs an exec bit, and Go never reports one on Windows")
 			}
 			root := t.TempDir()
 			home := t.TempDir()

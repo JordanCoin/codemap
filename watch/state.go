@@ -280,7 +280,7 @@ func PreserveStalePIDEvidence(active ActiveRuntime) error {
 		}
 		target = fmt.Sprintf("%s.stale-%d", active.StalePIDPath, suffix)
 	}
-	return os.Rename(active.StalePIDPath, target)
+	return runtimefile.Replace(active.StalePIDPath, target)
 }
 
 func readPIDAt(dir string) (int, error) {

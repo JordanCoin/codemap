@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"codemap/internal/projectpath"
+	"codemap/internal/runtimefile"
 )
 
 // startDaemonLookalike starts an inert process whose command line reads
@@ -109,7 +110,7 @@ func TestReleaseOutlastsAReaderOfTheLockFile(t *testing.T) {
 	removeTransitionFile = func(path string) error {
 		if refusals > 0 {
 			refusals--
-			return &os.PathError{Op: "remove", Path: path, Err: errSharingViolation}
+			return &os.PathError{Op: "remove", Path: path, Err: runtimefile.ErrSharingViolation}
 		}
 		return os.Remove(path)
 	}

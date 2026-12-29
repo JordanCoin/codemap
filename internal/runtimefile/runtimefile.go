@@ -49,7 +49,7 @@ func WriteAtomicWith(path string, mode os.FileMode, write func(io.Writer) error)
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return replaceFile(tmpPath, path)
+	return Replace(tmpPath, path)
 }
 
 // EnsureDir makes path a private directory, creating it when missing, and
@@ -86,8 +86,23 @@ func Read(path string) ([]byte, error) {
 
 // OpenRead opens a regular file for reading and refuses a symlink, even one
 // swapped in between the check and the open: the opened file must be the one
-// Lstat saw.
+// Lstat saw. An atomic write landing in between is retried, not refused.
 func OpenRead(path string) (*os.File, error) {
+	var f *os.File
+	err := RetryBusy(busyWait, func() (err error) {
+		f, err = openRead(path)
+		return err
+	})
+	if errors.Is(err, errReplaced) {
+		return nil, Unsafe(path)
+	}
+	return f, err
+}
+
+// beforeOpen lets a test change the path between the check and the open.
+var beforeOpen = func() {}
+
+func openRead(path string) (*os.File, error) {
 	before, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -95,13 +110,14 @@ func OpenRead(path string) (*os.File, error) {
 	if !before.Mode().IsRegular() {
 		return nil, Unsafe(path)
 	}
+	beforeOpen()
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	if after, err := f.Stat(); err != nil || !os.SameFile(before, after) {
 		_ = f.Close()
-		return nil, Unsafe(path)
+		return nil, errReplaced
 	}
 	return f, nil
 }

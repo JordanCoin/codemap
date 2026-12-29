@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"codemap/internal/projectpath"
+	"codemap/internal/runtimefile"
 )
 
 func TestStatePublisherCoalescesBurstIntoOneGeneration(t *testing.T) {
@@ -140,9 +140,6 @@ func TestStatePublisherBoundsRecentRequestIdentities(t *testing.T) {
 }
 
 func TestStatePublisherReplacementAlwaysDecodes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: rename over an open file is refused, tracked in #214")
-	}
 	root := t.TempDir()
 	d, err := NewDaemon(root, false)
 	if err != nil {
@@ -161,7 +158,7 @@ func TestStatePublisherReplacementAlwaysDecodes(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for range 500 {
-			data, err := os.ReadFile(path)
+			data, err := runtimefile.Read(path)
 			if err != nil {
 				errCh <- err
 				return
