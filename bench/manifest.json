@@ -355,6 +355,39 @@
       ]
      }
     }
+   ],
+   "csharp": [
+    {
+     "repo": "RicoSuter/NSwag",
+     "url": "https://github.com/RicoSuter/NSwag",
+     "sha": "9fa77c87ad2653e8f29903b1c0bdecc96d3df165",
+     "slug": "RicoSuter__NSwag",
+     "solution": "src/NSwag.sln",
+     "build": {
+      "setup": [
+       "dotnet restore build/_build.csproj"
+      ]
+     }
+    },
+    {
+     "repo": "testcontainers/testcontainers-dotnet",
+     "url": "https://github.com/testcontainers/testcontainers-dotnet",
+     "sha": "13a7827b3d122e85525b586d7ca918e540f1069e",
+     "slug": "testcontainers__testcontainers-dotnet",
+     "solution": "Testcontainers.slnx"
+    },
+    {
+     "repo": "DevToys-app/DevToys",
+     "url": "https://github.com/DevToys-app/DevToys",
+     "sha": "2dbbc8aa594978d11165a0e8112243c96a277dbc",
+     "slug": "DevToys-app__DevToys",
+     "solution": "src/DevToys-Linux.sln",
+     "build": {
+      "setup": [
+       "dotnet build src/generators/ResxHelperGenerator"
+      ]
+     }
+    }
    ]
   },
   "tuned": {
@@ -419,6 +452,22 @@
      "sha": "2adaad1ab68312fa46efb07ff072b15b720e2444",
      "source_files": 142,
      "slug": "pallets__werkzeug"
+    }
+   ],
+   "csharp": [
+    {
+     "repo": "App-vNext/Polly",
+     "url": "https://github.com/App-vNext/Polly",
+     "sha": "289f29808f70f49d3d46de57f42fcd1139bc2bd0",
+     "slug": "App-vNext__Polly",
+     "solution": "Polly.slnx"
+    },
+    {
+     "repo": "jbogard/MediatR",
+     "url": "https://github.com/jbogard/MediatR",
+     "sha": "62010baf12851770553f275ce4047e93f4471e79",
+     "slug": "jbogard__MediatR",
+     "solution": "MediatR.slnx"
     }
    ]
   }

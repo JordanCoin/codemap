@@ -20,6 +20,7 @@ coverage.out
 
 # Local settings
 .claude/settings.local.json
+**/.idea/
 
 # Local agent artifacts. Machine-specific or generated, never authored here:
 # .codex/config.toml pins absolute paths for one machine (mirrors how
@@ -39,3 +40,7 @@ bench/cache/
 bench/tools/node_modules/
 bench/results/*/
 bench/truth/rustsyn/target/
+
+# Roslyn truth generator build output
+bench/truth/roslyn/bin/
+bench/truth/roslyn/obj/
