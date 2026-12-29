@@ -19,11 +19,9 @@ jobs:
         include:
           # One Windows test job: before #139 Windows only built, never ran
           # tests, so a whole platform's correctness was asserted by a build.
-          # Informational until #214 (124 pre-existing Windows failures,
-          # grouped by cause there) is empty; it still reports on every PR.
+          # It fails the workflow like any other cell since #214 was emptied.
           - os: windows-latest
             go-version: '1.26'
-            experimental: true
           # Exactly one job enforces the coverage floor, updates the badge and
           # uploads. The steps key off this flag, not a Go version: when they
           # named 1.23 and the matrix moved on, they silently stopped running.
