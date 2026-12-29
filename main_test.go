@@ -26,10 +26,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		os.Exit(1)
 	}
-	codemapTestBinaryPath = filepath.Join(tmpDir, "codemap_test_binary")
-	if runtime.GOOS == "windows" {
-		codemapTestBinaryPath += ".exe"
-	}
+	codemapTestBinaryPath = testBinaryPath(tmpDir, "codemap_test_binary")
 
 	// Build the binary for integration tests
 	cmd := exec.Command("go", "build", "-o", codemapTestBinaryPath, ".")
@@ -50,6 +47,14 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	_ = os.RemoveAll(tmpDir)
 	os.Exit(code)
+}
+
+// testBinaryPath names a built binary so exec can start it: Windows needs .exe.
+func testBinaryPath(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, name)
 }
 
 func runCodemap(args ...string) (string, error) {

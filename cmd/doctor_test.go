@@ -3,16 +3,17 @@ package cmd
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestRunDoctorUsesNearestGitRootFromNestedDirectory(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: temp-dir path assumption, tracked in #214")
+	// Doctor prints canonical paths; a Windows TEMP can be an 8.3 alias.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	root, home := t.TempDir(), t.TempDir()
+	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("USERPROFILE", home)

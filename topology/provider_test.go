@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -262,9 +261,6 @@ func TestDiscoverManifestsHonorsGitignoreAndExclude(t *testing.T) {
 }
 
 func TestDiscoverInventoryFindsManifestsBelowSourceIgnoredDirectories(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: native-separator expectation, tracked in #214")
-	}
 	root := t.TempDir()
 	writeTopologyFixture(t, root, "Main.java", "class Main {}\n")
 	writeTopologyFixture(t, root, "main.go", "package main\n")
@@ -306,6 +302,9 @@ func TestDiscoverInventoryFindsManifestsBelowSourceIgnoredDirectories(t *testing
 	}}, config.ProjectConfig{Only: []string{"java"}}, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for i := range filteredManifests {
+		filteredManifests[i] = filepath.ToSlash(filteredManifests[i])
 	}
 	if len(filteredFiles) != 1 || filepath.ToSlash(filteredFiles[0].Path) != "Main.java" || !reflect.DeepEqual(filteredManifests, manifests) {
 		t.Fatalf("filtered inventory = (%#v, %#v), want the Java file and unchanged manifests", filteredFiles, filteredManifests)

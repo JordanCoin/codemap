@@ -162,7 +162,7 @@ func structuredModuleContext(graph *topology.Graph, input ModuleContextInput) Mo
 	var candidates []topology.ID
 	var ok bool
 	if input.File != "" {
-		result.File = filepath.Clean(input.File)
+		result.File = filepath.ToSlash(filepath.Clean(input.File))
 		candidates = graph.OwnersForFile(result.File)
 		if len(candidates) == 1 {
 			node, ok = graph.Nodes[candidates[0]]

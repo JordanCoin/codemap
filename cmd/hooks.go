@@ -2357,6 +2357,8 @@ func checkFileImportersWithPhase(root, filePath, phase string) error {
 		return nil // silently skip if deps unavailable
 	}
 
+	// Graph keys are forward-slashed on every OS (scanner.keyPath).
+	filePath = filepath.ToSlash(filePath)
 	importers := info.Importers[filePath]
 	if scanner.CountHubImporters(importers) >= scanner.HubThreshold {
 		fmt.Println()

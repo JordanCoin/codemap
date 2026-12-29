@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"codemap/scanner"
@@ -84,10 +83,10 @@ let package = Package(
 	}
 	assertSwiftPMEdge(t, graph.Dependencies[testsID], coreID, EdgeDependency, "product")
 	assertSwiftPMEdge(t, graph.Dependencies[testsID], supportID, EdgeDependency, "product")
-	if got := graph.Members[coreID]; !reflect.DeepEqual(got, []string{filepath.FromSlash("Sources/Core/Core.swift")}) {
+	if got := graph.Members[coreID]; !reflect.DeepEqual(got, []string{"Sources/Core/Core.swift"}) {
 		t.Fatalf("Core members = %#v", got)
 	}
-	if got := graph.Members[supportID]; !reflect.DeepEqual(got, []string{filepath.FromSlash("Sources/Shared/Support.swift")}) {
+	if got := graph.Members[supportID]; !reflect.DeepEqual(got, []string{"Sources/Shared/Support.swift"}) {
 		t.Fatalf("Support members = %#v", got)
 	}
 }
@@ -136,9 +135,6 @@ let package = Package(
 }
 
 func TestSwiftPMParserSkipsStringsAndAcceptsLiteralStringForms(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: native-separator expectation, tracked in #214")
-	}
 	parsed := parseSwiftPMManifest("Package.swift", []byte(`
 let documentation = """Package(name: "Fake", targets: ["Fake"])"""
 let package = Package(
@@ -154,7 +150,7 @@ let package = Package(
 	if len(parsed.targets) != 1 || parsed.targets[0].name != "Core" {
 		t.Fatalf("targets = %#v", parsed.targets)
 	}
-	if got := parsed.targets[0].memberRoots; !reflect.DeepEqual(got, []string{"Sources/Core/Core.swift"}) {
+	if got := parsed.targets[0].memberRoots; !reflect.DeepEqual(got, []string{filepath.FromSlash("Sources/Core/Core.swift")}) {
 		t.Fatalf("member roots = %#v", got)
 	}
 

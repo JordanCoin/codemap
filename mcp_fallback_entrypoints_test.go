@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +13,9 @@ import (
 )
 
 func TestMCPEntrypointsMatchConfigFallback(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: second test binary built without .exe, tracked in #214")
-	}
 	binDir := t.TempDir()
-	cli := buildFallbackTestBinary(t, filepath.Join(binDir, "codemap"), ".")
-	standalone := buildFallbackTestBinary(t, filepath.Join(binDir, "codemap-mcp"), "./cmd/codemap-mcp")
+	cli := buildFallbackTestBinary(t, testBinaryPath(binDir, "codemap"), ".")
+	standalone := buildFallbackTestBinary(t, testBinaryPath(binDir, "codemap-mcp"), "./cmd/codemap-mcp")
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".codemap"), 0o755); err != nil {
 		t.Fatal(err)

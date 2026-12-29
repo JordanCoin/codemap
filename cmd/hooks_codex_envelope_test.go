@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -36,9 +35,6 @@ func decodeSingleHookEnvelope(t *testing.T, stdout string) map[string]any {
 // apply_patch payload with nothing, which Codex reports as "hook returned
 // invalid post-tool-use JSON output".
 func TestCodexPostEditAlwaysEmitsOneJSONEnvelope(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: hub lookup by native path, tracked in #214")
-	}
 	t.Setenv("CODEX", "1")
 	root := t.TempDir()
 	target := filepath.Join(root, "pkg", "types.go")
@@ -105,9 +101,6 @@ func TestCodexPostEditAlwaysEmitsOneJSONEnvelope(t *testing.T) {
 // hook's stdout to the model as additionalContext, so post-edit must answer
 // with the envelope even without CODEX.
 func TestClaudePostEditEmitsEnvelope(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: hub lookup by native path, tracked in #214")
-	}
 	t.Setenv("CODEX", "")
 	root := t.TempDir()
 	target := filepath.Join(root, "pkg", "types.go")

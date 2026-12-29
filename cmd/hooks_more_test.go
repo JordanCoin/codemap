@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -342,9 +341,6 @@ func TestConfiguredStateFileCountDrivesSessionStartGates(t *testing.T) {
 }
 
 func TestExtractFilePathAndEditHooks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: hub lookup by native path, tracked in #214")
-	}
 	root := t.TempDir()
 	target := filepath.Join(root, "pkg", "types.go")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -483,9 +479,6 @@ func assertNoEditNudge(t *testing.T, out string) {
 }
 
 func TestCheckFileImportersAndRouteSuggestions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: hub lookup by native path, tracked in #214")
-	}
 	root := t.TempDir()
 	target := filepath.Join(root, "pkg", "types.go")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {

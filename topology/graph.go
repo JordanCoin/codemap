@@ -10,6 +10,8 @@ import (
 
 const hubThreshold = 3
 
+// MergeFragments combines provider fragments, whose paths may be native, into a
+// graph whose paths are forward-slashed on every OS, like the file graph's.
 func MergeFragments(root string, fragments []Fragment) *Graph {
 	graph := &Graph{
 		Nodes:        make(map[ID]Node),
@@ -103,7 +105,7 @@ func MergeFragments(root string, fragments []Fragment) *Graph {
 					complete = false
 					continue
 				}
-				graph.Members[id] = appendUniqueString(graph.Members[id], normalized)
+				graph.Members[id] = appendUniqueString(graph.Members[id], filepath.ToSlash(normalized))
 			}
 			sort.Strings(graph.Members[id])
 		}
@@ -148,7 +150,7 @@ func MergeFragments(root string, fragments []Fragment) *Graph {
 				complete = false
 				continue
 			}
-			edge.Evidence.Manifest = manifest
+			edge.Evidence.Manifest = filepath.ToSlash(manifest)
 			key := edgeKey(edge)
 			if seenEdges[key] {
 				continue
@@ -191,8 +193,7 @@ func (g *Graph) OwnersForFile(path string) []ID {
 	if g == nil {
 		return nil
 	}
-	clean := filepath.Clean(path)
-	return append([]ID(nil), g.Owners[clean]...)
+	return append([]ID(nil), g.Owners[filepath.ToSlash(filepath.Clean(path))]...)
 }
 
 func (g *Graph) SelectModule(query string) (Node, []ID, bool) {
@@ -275,10 +276,10 @@ func normalizeNode(node Node, provider string) Node {
 		node.Provider = provider
 	}
 	if node.Manifest != "" {
-		node.Manifest = filepath.Clean(node.Manifest)
+		node.Manifest = filepath.ToSlash(filepath.Clean(node.Manifest))
 	}
 	if node.Root != "" {
-		node.Root = filepath.Clean(node.Root)
+		node.Root = filepath.ToSlash(filepath.Clean(node.Root))
 	}
 	node.SourceRoots = normalizePathList(node.SourceRoots)
 	node.TestSourceRoots = normalizePathList(node.TestSourceRoots)
@@ -333,7 +334,7 @@ func normalizePathList(paths []string) []string {
 			normalized = append(normalized, path)
 			continue
 		}
-		normalized = append(normalized, filepath.Clean(path))
+		normalized = append(normalized, filepath.ToSlash(filepath.Clean(path)))
 	}
 	return uniqueSortedStrings(normalized)
 }
