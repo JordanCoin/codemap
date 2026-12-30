@@ -264,6 +264,15 @@ func main() {
 		return
 	}
 
+	// Handle "layers" subcommand before global flag parsing
+	if len(os.Args) >= 2 && os.Args[1] == "layers" {
+		root, _ := os.Getwd()
+		if code := runLayersSubcommand(os.Args[2:], root, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
 	skylineMode := flag.Bool("skyline", false, "Enable skyline visualization mode")
 	animateMode := flag.Bool("animate", false, "Enable animation (use with --skyline)")
 	depsMode := flag.Bool("deps", false, "Enable dependency graph mode (function/import analysis)")
@@ -382,6 +391,7 @@ func main() {
 		fmt.Println("  codemap blast-radius [path]     # Compact bounded blast-radius bundle")
 		fmt.Println("  codemap collide                 # Rank open PRs by shared-file merge-order hazard")
 		fmt.Println("  codemap find <query>            # Where is X defined: rank by path, symbol names, then body text")
+		fmt.Println("  codemap layers                  # Layers the paths encode, and the imports between them")
 		fmt.Println()
 		fmt.Println("Project config:")
 		fmt.Println("  codemap config init             # Create .codemap/config.json (auto-detects extensions)")

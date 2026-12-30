@@ -10,6 +10,7 @@ codemap --importers f  # who imports a file
 codemap blast-radius   # review bundle: diff + deps + importers
 codemap collide        # rank open PRs by shared-file merge-order hazard
 codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
+codemap layers         # layers the paths encode, and the imports between them
 codemap handoff .      # save layered handoff for cross-agent continuation
 codemap context        # machine-readable project context JSON
 codemap doctor         # validate agent integrations
@@ -206,6 +207,15 @@ Files are ranked by lines x max(fan-out, 1). A count codemap does not have is le
 | | `score` | The rank value |
 
 Test files, ignored directories and gitignored files are skipped. The JSON also has `total_files`, `uncounted_files` (binary, unreadable or over 2MB), `coverage_status` and `coverage_notes`.
+
+### Layers
+
+```bash
+codemap layers             # directories and filename roles (.client, .server), with imports between them
+codemap layers --json      # every layer and pair; the text lists the first 20 of each
+```
+
+Test files are left out of the counts. The coverage line names imports codemap could not resolve.
 
 ### Skyline
 
