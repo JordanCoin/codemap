@@ -223,6 +223,7 @@ var nonCodeExtensions = map[string]bool{
 	"gitignore": true, "gitattributes": true, "editorconfig": true,
 	// Binary assets: an `only` slot for these contradicts the noise excludes.
 	"otf": true, "pdf": true, "mp3": true, "mp4": true, "zip": true,
+	"mo": true, // compiled from the .po beside it
 }
 
 // RunConfig dispatches the "config" subcommand.

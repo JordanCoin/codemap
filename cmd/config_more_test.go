@@ -404,3 +404,16 @@ func TestInitProjectConfigBreaksCountTiesByName(t *testing.T) {
 		t.Fatalf("TopExts = %q, want %q", got, want)
 	}
 }
+
+// A compiled catalog took an `only` slot from a real extension.
+func TestAutoConfigSkipsCompiledTranslations(t *testing.T) {
+	var files []scanner.FileInfo
+	for i := 0; i < 9; i++ {
+		files = append(files, scanner.FileInfo{Path: "a.mo", Ext: ".mo"}, scanner.FileInfo{Path: "a.po", Ext: ".po"})
+	}
+	files = append(files, scanner.FileInfo{Path: "a.py", Ext: ".py"})
+	var result configInitResult
+	if got := strings.Join(configFromFiles(files, &result).Only, ","); got != "po,py" {
+		t.Fatalf("only = %q, want po,py", got)
+	}
+}
