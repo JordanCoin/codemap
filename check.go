@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"codemap/analysis"
@@ -80,7 +81,9 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		if *jsonMode {
-			report.Error = err.Error()
+			// Nothing was decided, whatever the scan had found by then.
+			report.Status, report.Error = boundaries.StatusUnknown, err.Error()
+			report.Violations, report.Preexisting = []boundaries.Violation{}, []boundaries.Violation{}
 			_ = writeIndentedJSON(stdout, report)
 		}
 		return checkExitUnanswered
@@ -141,7 +144,10 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 			if err != nil {
 				return fail(err)
 			}
-			splitViolations(&report, before, renamed)
+			splitViolations(&report, before.Violations, renamed)
+			if note := baseGapNote(base, before, result); note != "" && len(report.Violations) > 0 {
+				report.Notes = append(report.Notes, note)
+			}
 			if len(report.Violations) == 0 {
 				report.Status = boundaries.StatusPass
 				if len(result.Unevaluated) > 0 || result.Coverage != analysis.CoverageComplete {
@@ -259,52 +265,71 @@ func resolveDiffBase(ctx context.Context, root, ref string) (diffBase, error) {
 // violationsAt runs today's rules on the tree of an older commit. It writes the
 // tree to a temporary directory through a private index, so the checkout, its
 // index and .git/worktrees are untouched.
-func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Config, filters scanner.Filters) (map[string]bool, map[string]string, error) {
+func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Config, filters scanner.Filters) (boundaries.Result, map[string]string, error) {
+	var none boundaries.Result
 	dir, err := os.MkdirTemp("", "codemap-check-*")
 	if err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	defer os.RemoveAll(dir)
 	tree := filepath.Join(dir, "tree")
 	if err := os.Mkdir(tree, 0o700); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index"), "GIT_LFS_SKIP_SMUDGE=1"}
 	if _, err := gitOutput(ctx, root, env, "read-tree", commit); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	if _, err := gitOutput(ctx, root, env, "checkout-index", "--all", "--prefix="+filepath.ToSlash(tree)+"/"); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	graph, err := checkGraph(ctx, tree, filters)
 	if err != nil {
-		return nil, nil, fmt.Errorf("at %s: %w", commit, err)
+		return none, nil, fmt.Errorf("at %s: %w", commit, err)
 	}
-	keys := map[string]bool{}
-	for _, violation := range boundaries.Check(rules, graph, isTestPath).Violations {
-		keys[violation.Key()] = true
+	result := boundaries.Check(rules, graph, isTestPath)
+	if result.Coverage == analysis.CoverageUnavailable && len(result.Unevaluated) == 0 {
+		return none, nil, fmt.Errorf("no import could be read at %s, so old and new violations cannot be told apart: %s", commit, strings.Join(result.Gaps, "; "))
 	}
 
 	info, err := scanner.GitDiffInfo(ctx, root, commit)
 	if err != nil {
-		return nil, nil, fmt.Errorf("git diff %s: %w", commit, err)
+		return none, nil, fmt.Errorf("git diff %s: %w", commit, err)
 	}
-	return keys, info.Renamed, nil
+	return result, info.Renamed, nil
+}
+
+// baseGapNote names what the scan of the base missed and today's did not: an
+// old violation there is listed as new.
+func baseGapNote(base diffBase, before, now boundaries.Result) string {
+	var gaps []string
+	for _, gap := range before.Gaps {
+		if !slices.Contains(now.Gaps, gap) {
+			gaps = append(gaps, gap)
+		}
+	}
+	if len(gaps) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("not read at %s (%.12s), so violations there count as new: %s", base.ref, base.commit, strings.Join(gaps, "; "))
 }
 
 // splitViolations moves the violations that were already there to Preexisting.
 // A renamed file is compared under its old name.
-func splitViolations(report *checkReport, before map[string]bool, renamed map[string]string) {
+func splitViolations(report *checkReport, old []boundaries.Violation, renamed map[string]string) {
+	before := map[string]bool{}
+	for _, violation := range old {
+		before[violation.Key()] = true
+	}
 	introduced := []boundaries.Violation{}
 	for _, violation := range report.Violations {
 		old := violation
 		if from, ok := renamed[old.From]; ok {
 			old.From = from
 		}
-		if to, ok := renamed[old.To]; ok {
-			old.To = to
-		}
-		if before[old.Key()] {
+		moved := old
+		moved.To = boundaries.RenamedTarget(old.To, renamed)
+		if before[old.Key()] || before[moved.Key()] {
 			report.Preexisting = append(report.Preexisting, violation)
 		} else {
 			introduced = append(introduced, violation)

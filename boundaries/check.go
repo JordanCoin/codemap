@@ -43,7 +43,39 @@ type Violation struct {
 // Key identifies a violation across two versions of a repository. Lines are
 // left out: an edit above an import does not make it a new violation.
 func (v Violation) Key() string {
-	return strings.Join([]string{v.Rule.From, v.Rule.To, fmt.Sprint(v.Direct), v.From, v.To}, "\x00")
+	return strings.Join([]string{v.Rule.From, v.Rule.To, fmt.Sprint(v.Direct), v.From, stableTarget(v.To)}, "\x00")
+}
+
+// stableTarget names a Go target by its package directory, however many files
+// the package has: To is the file itself while there is only one, and a second
+// file must not make an old import look new.
+func stableTarget(to string) string {
+	if path.Ext(to) == ".go" {
+		return path.Dir(to) + "/"
+	}
+	return to
+}
+
+// RenamedTarget returns the name to had before renamed, a map of new to old
+// paths. A package directory was renamed when one of its files came from another.
+func RenamedTarget(to string, renamed map[string]string) string {
+	if old, ok := renamed[to]; ok {
+		return old
+	}
+	target := stableTarget(to)
+	if !strings.HasSuffix(target, "/") {
+		return to
+	}
+	first := ""
+	for file := range renamed {
+		if path.Ext(file) == ".go" && path.Dir(file)+"/" == target && (first == "" || file < first) {
+			first = file
+		}
+	}
+	if first == "" {
+		return to
+	}
+	return path.Dir(renamed[first]) + "/"
 }
 
 // Result is the answer over one graph.
