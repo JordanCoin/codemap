@@ -39,7 +39,7 @@ func TestRunWatchStartTwiceSpawnsOneDaemon(t *testing.T) {
 			// what the ownership check reads from ps. One process, so the
 			// cleanup kill leaves nothing behind.
 			child = exec.Command(os.Args[0], "-test.run=TestMainWatchHelperProcess", "--", "watch", "daemon", absRoot)
-			child.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH_AFTER=0s")
+			child.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH=1")
 			return child
 		},
 		func() (string, error) { return "/tmp/codemap-test", nil },
