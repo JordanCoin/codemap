@@ -1,0 +1,27 @@
+{
+  "layers": [
+    {"name": "engine", "paths": ["{analysis,boundaries,config,find,handoff,internal,limits,plugins,scanner,skills,topology,watch}/**"]},
+    {"name": "render", "paths": ["render/**"]},
+    {"name": "surfaces", "paths": ["cmd/**", "mcp/**"]}
+  ],
+  "forbid": [
+    {"from": "engine", "to": "render", "transitive": true,
+     "reason": "engine packages return data; the caller lays out text",
+     "fix": "return the data and render it in the command or in mcp/"},
+    {"from": "engine", "to": "surfaces", "transitive": true,
+     "reason": "the CLI and the MCP server call the engine, not the reverse",
+     "fix": "move the shared code into an engine package"}
+  ],
+  "forbid_symbols": [
+    {"id": "no-stdout", "symbol": ["fmt.Print", "fmt.Printf", "fmt.Println"],
+     "in": ["{analysis,boundaries,config,find,handoff,internal,limits,mcp,plugins,render,scanner,skills,topology,watch}/**/*.go"],
+     "except": ["watch/daemon.go", "watch/events.go"],
+     "reason": "the MCP server speaks JSON-RPC on stdout, and a printed line corrupts it",
+     "fix": "return the text, or take an io.Writer"},
+    {"id": "no-exit", "symbol": "os.Exit",
+     "in": ["{analysis,boundaries,config,find,handoff,internal,limits,mcp,plugins,render,scanner,skills,topology,watch}/**/*.go"],
+     "reason": "it skips deferred cleanup and stops the MCP server or the watch daemon",
+     "fix": "return an error"}
+  ],
+  "ignore_tests": true
+}

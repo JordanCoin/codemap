@@ -9,7 +9,8 @@ __pycache__/
 /hub-check
 
 # Runtime state
-.codemap/
+.codemap/*
+!.codemap/boundaries.json
 .cache/
 /codemap-dev
 /dev_codemap

@@ -48,6 +48,8 @@ codemap check --explain src/app.ts              # the rules that cover a file, b
 | `allow[]` | Exempt one import (symbol rules use `except`). `from` and `to` are path patterns, not layer names. An entry that exempts nothing is reported |
 | `ignore_tests` | Do not check test files |
 
+codemap checks itself in CI with [its own rules](../.codemap/boundaries.json): engine packages do not import the rendering code or the commands, and packages under the MCP server do not print to stdout.
+
 An unknown field is an error, because a misspelled key would turn a rule off in silence.
 
 **Direct or transitive?** "UI must not import the database" is usually direct: UI reaches the database through a service on purpose. "Main-process code must not end up on the renderer thread" is transitive: any route puts it there.
