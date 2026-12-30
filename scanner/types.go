@@ -92,7 +92,26 @@ type FileAnalysis struct {
 	Types      []string          `json:"types,omitempty"`
 	Imports    []string          `json:"imports"`
 	References []ImportReference `json:"-"`
-	swiftDecls []swiftDecl
+	// ImportSites says where each spec in Imports is written. Rust, Swift and
+	// CUE edges do not come from one spelled import, so they have none.
+	ImportSites []ImportSite `json:"-"`
+	swiftDecls  []swiftDecl
+}
+
+// ImportSite is one import statement as written in a file.
+type ImportSite struct {
+	Specifier string
+	Line      int // 1-based
+	// TypeOnly is a TypeScript "import type" or "export type ... from", which
+	// the compiler erases: no code from the target runs in the importer.
+	TypeOnly bool
+}
+
+// ResolvedImport is an ImportSite and the project files it resolved to: none
+// for an external package or an import that could not be resolved.
+type ResolvedImport struct {
+	ImportSite
+	Targets []string
 }
 
 // ImportReference preserves language-specific import semantics for graph resolution.

@@ -53,6 +53,7 @@ func buildGoFallbackOutcome(ctx context.Context, root string, files []FileInfo) 
 			importPath, err := strconv.Unquote(spec.Path.Value)
 			if err == nil && importPath != "" {
 				analysis.Imports = append(analysis.Imports, importPath)
+				analysis.ImportSites = append(analysis.ImportSites, ImportSite{Specifier: importPath, Line: fset.Position(spec.Pos()).Line})
 			}
 		}
 		for _, declaration := range parsed.Decls {
