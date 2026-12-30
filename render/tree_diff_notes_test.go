@@ -47,14 +47,17 @@ func TestTreeEscapesControlCharactersInFileNames(t *testing.T) {
 		{Path: "src/日本 ok.ts", Ext: ".ts"},
 	}
 	var buf bytes.Buffer
-	Tree(&buf, scanner.Project{Root: "/tmp/p", Mode: "tree", Files: files})
+	Tree(&buf, scanner.Project{
+		Root: "/tmp/p", Mode: "tree", Files: files,
+		Hubs: []scanner.HubEntry{{Path: files[0].Path, Files: []string{files[0].Path}, Importers: 7}},
+	})
 	out := buf.String()
 	for _, bad := range []string{"\nInjected", "\x1b[31mred", "\u202e"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("raw %q reached the output:\n%q", bad, out)
 		}
 	}
-	for _, want := range []string{`a\nInjected line.ts`, `\x1b[31mred\u202e.ts`, "日本 ok.ts"} {
+	for _, want := range []string{`a\nInjected line.ts ←7`, `←7  src/a\nInjected line.ts`, `\x1b[31mred\u202e.ts`, "日本 ok.ts"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%q", want, out)
 		}

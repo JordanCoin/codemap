@@ -57,6 +57,8 @@ func cacheTreeStats(node *treeNode) (int, int64) {
 }
 
 // buildTreeStructure builds a nested tree from flat file list
+// buildTreeStructure escapes each name only after the path is split: an escape
+// contains a backslash, which is a separator on Windows.
 func buildTreeStructure(files []scanner.FileInfo) *treeNode {
 	root := &treeNode{children: make(map[string]*treeNode)}
 
@@ -69,7 +71,7 @@ func buildTreeStructure(files []scanner.FileInfo) *treeNode {
 			if separator < 0 {
 				// File
 				current.children[remaining] = &treeNode{
-					name:   remaining,
+					name:   displayPath(remaining),
 					path:   filepath.ToSlash(f.Path),
 					isFile: true,
 					file:   f,
@@ -78,7 +80,7 @@ func buildTreeStructure(files []scanner.FileInfo) *treeNode {
 			}
 			part := remaining[:separator]
 			if current.children[part] == nil {
-				current.children[part] = &treeNode{name: part, path: strings.TrimPrefix(current.path+"/"+part, "/"), children: make(map[string]*treeNode)}
+				current.children[part] = &treeNode{name: displayPath(part), path: strings.TrimPrefix(current.path+"/"+part, "/"), children: make(map[string]*treeNode)}
 			}
 			current = current.children[part]
 			remaining = remaining[separator+1:]
@@ -103,7 +105,7 @@ func formatSize(size int64) string {
 
 // Tree renders the file tree to the given writer
 func Tree(w io.Writer, project scanner.Project) {
-	files := displayFiles(project.Files)
+	files := project.Files
 	projectName := project.Name
 	if projectName == "" {
 		projectName = filepath.Base(project.Root)
@@ -296,19 +298,4 @@ func displayPath(path string) string {
 		sb.WriteRune(r)
 	}
 	return sb.String()
-}
-
-// displayFiles returns files with every path passed through displayPath,
-// copying only when a name needs it.
-func displayFiles(files []scanner.FileInfo) []scanner.FileInfo {
-	out := files
-	for i, f := range files {
-		if safe := displayPath(f.Path); safe != f.Path {
-			if &out[0] == &files[0] {
-				out = append([]scanner.FileInfo(nil), files...)
-			}
-			out[i].Path = safe
-		}
-	}
-	return out
 }
