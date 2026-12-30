@@ -102,5 +102,11 @@ Recorded in each run's `truth.edges.meta.json` and in the results JSON: Go, Node
 Truth comes from Roslyn, built in a container: see [truth/roslyn/README.md](truth/roslyn/README.md).
 `run.sh` does not run C# yet. `results/v4.9.0-csharp.md` is the baseline before
 type-name resolution; `results/csharp-resolver.md` is the first resolver, built
-from source. The resolver was tuned on the fixture, Polly and MediatR; the three
-held-out repositories were scored once, after tuning stopped.
+from source. The resolver was tuned on the fixture, Polly and MediatR, and the
+held-out repositories were scored after tuning stopped.
+
+The held-out set has two parts: NSwag, DevToys and testcontainers-dotnet, chosen
+by hand, and jellyfin, PowerShell and Files, chosen on 2026-12-30 by
+`python3 -P bench/select_csharp.py` from `selection/search-csharp.json` (the
+rule is in its docstring and in the manifest, with the screen log). Files builds
+only on Windows, so its truth is unavailable.

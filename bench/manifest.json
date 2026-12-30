@@ -387,6 +387,46 @@
        "dotnet build src/generators/ResxHelperGenerator"
       ]
      }
+    },
+    {
+     "repo": "jellyfin/jellyfin",
+     "url": "https://github.com/jellyfin/jellyfin",
+     "sha": "035e2cdfbd61feb6505a238b8f33558d233ae576",
+     "slug": "jellyfin__jellyfin",
+     "solution": "Jellyfin.slnx",
+     "source_files": 2320
+    },
+    {
+     "repo": "PowerShell/PowerShell",
+     "url": "https://github.com/PowerShell/PowerShell",
+     "sha": "c9f042ffde6e177d8cb855a48e985e53c603a4f3",
+     "slug": "PowerShell__PowerShell",
+     "solution": "src/powershell-unix/powershell-unix.csproj",
+     "source_files": 1277,
+     "build": {
+      "setup": [
+       "export RestoreSources=https://api.nuget.org/v3/index.json",
+       "(cd src/ResGen && dotnet run)",
+       "(cd src/Microsoft.PowerShell.SDK && dotnet msbuild Microsoft.PowerShell.SDK.csproj /t:_GetDependencies '/property:DesignTimeBuild=true;_DependencyFile=/repo/src/TypeCatalogGen/powershell.inc' /nologo)",
+       "(cd src/TypeCatalogGen && dotnet run -- ../System.Management.Automation/CoreCLR/CorePsTypeCatalog.cs powershell.inc)",
+       "dotnet build src/System.Management.Automation/SourceGenerators/PSVersionInfoGenerator"
+      ]
+     },
+     "properties": {
+      "ProductVersion": "7.7.0",
+      "PSCoreBuildVersion": "7.7.0",
+      "PowerShellVersion": "v7.7.0-0-gc9f042ffd",
+      "ReleaseTag": "v7.7.0"
+     }
+    },
+    {
+     "repo": "files-community/Files",
+     "url": "https://github.com/files-community/Files",
+     "sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9",
+     "slug": "files-community__Files",
+     "solution": "Files.slnx",
+     "source_files": 1242,
+     "truth_unavailable": "Windows only: the build runs cswinrt.exe and the XAML compiler"
     }
    ]
   },
@@ -1203,6 +1243,34 @@
      }
     ]
    }
+  },
+  "csharp": {
+   "search": "search-csharp.json",
+   "query": "language:C# stars:>5000 archived:false fork:false pushed:>2025-12-30",
+   "substitution": "none",
+   "rule": "the first three that pass are added to the held-out set:\n  1. skip a repo already in the manifest under csharp, or dropped from it\n  2. skip a collection topic (the list in select_ccrust.py)\n  3. SHA = default branch head at selection time\n  4. a .sln or .slnx at the repo root\n  5. 100 to 3000 .cs files outside the directories select_ccrust.py skips\nNo substitution: a repo whose truth cannot be built is reported as such.",
+   "screen_log": [
+    {
+     "rank": 1,
+     "repo": "2dust/v2rayN",
+     "decision": "excluded: no solution at root"
+    },
+    {
+     "rank": 2,
+     "repo": "jellyfin/jellyfin",
+     "decision": "accepted"
+    },
+    {
+     "rank": 3,
+     "repo": "PowerShell/PowerShell",
+     "decision": "accepted"
+    },
+    {
+     "rank": 4,
+     "repo": "files-community/Files",
+     "decision": "accepted"
+    }
+   ]
   }
  },
  "languages_since": {

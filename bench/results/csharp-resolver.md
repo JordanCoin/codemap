@@ -6,15 +6,18 @@ Scope: in-repo source file to in-repo source file edges, as defined in bench/REA
 
 | lang | repo | sha | sources | n truth | n codemap | tp | fn | fp | recall [95% CI] | precision [95% CI] | fp via workspace package | codemap edges to out-of-universe targets |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|
-| csharp | RicoSuter/NSwag | 9fa77c87ad26 | 399 | 1789 | 1446 | 1344 | 445 | 102 | 0.751 [0.731, 0.771] | 0.929 [0.915, 0.942] | 0 | 0 |
+| csharp | RicoSuter/NSwag | 9fa77c87ad26 | 399 | 1789 | 1446 | 1344 | 445 | 102 | 0.751 [0.731, 0.771] | 0.929 [0.915, 0.942] | 0 | 1 |
 | csharp | testcontainers/testcontainers-dotnet | 13a7827b3d12 | 830 | 3795 | 3213 | 3186 | 609 | 27 | 0.840 [0.828, 0.851] | 0.992 [0.988, 0.994] | 0 | 0 |
 | csharp | DevToys-app/DevToys | 2dbbc8aa5949 | 529 | 1522 | 1551 | 1376 | 146 | 175 | 0.904 [0.888, 0.918] | 0.887 [0.870, 0.902] | 0 | 0 |
+| csharp | jellyfin/jellyfin | 035e2cdfbd61 | 2318 | 13825 | 12950 | 12626 | 1199 | 324 | 0.913 [0.908, 0.918] | 0.975 [0.972, 0.978] | 0 | 0 |
+| csharp | PowerShell/PowerShell | c9f042ffde6e | 981 | 11493 | 10332 | 9803 | 1690 | 529 | 0.853 [0.846, 0.859] | 0.949 [0.944, 0.953] | 0 | 408 |
+| csharp | files-community/Files | 1138a05a1e82 | | | | | | | truth unavailable: Windows only: the build runs cswinrt.exe and the XAML compiler | | | |
 
 Pooled per language (counts summed across the group's repos):
 
 | lang | n truth | n codemap | tp | recall [95% CI] | precision [95% CI] |
 |---|---:|---:|---:|---|---|
-| csharp | 7106 | 6210 | 5906 | 0.831 [0.822, 0.840] | 0.951 [0.945, 0.956] |
+| csharp | 32424 | 29492 | 28335 | 0.874 [0.870, 0.877] | 0.961 [0.958, 0.963] |
 
 ## Tuned (repos earlier fixes were tuned on; reported separately, never in headline numbers)
 
@@ -35,8 +38,8 @@ Five random disagreeing edges per language, drawn from the pooled false negative
 
 | lang | kind | repo | source | target |
 |---|---|---|---|---|
-| csharp | FN | RicoSuter/NSwag | `src/NSwag.Commands/Commands/CodeGeneration/OpenApiToCSharpCommandBase.cs` | `src/NSwag.CodeGeneration/ClientGeneratorBaseSettings.cs` |
-| csharp | FP | DevToys-app/DevToys | `src/app/dev/DevToys.Api/Tool/GUI/Components/IUIUtf32IconDropDownButton.cs` | `src/app/dev/DevToys.Api/Tool/GUI/Components/IUISinglelineTextInput.cs` |
-| csharp | FN | RicoSuter/NSwag | `src/NSwag.Generation.AspNetCore.Tests/Parameters/HeaderParametersTests.cs` | `src/NSwag.Core/OpenApiParameter.cs` |
-| csharp | FP | DevToys-app/DevToys | `src/app/dev/DevToys.Core/Tools/GuiToolProvider.cs` | `src/app/dev/DevToys.Api/Tool/GUI/Components/IUIMultiLineTextInput.cs` |
-| csharp | FN | RicoSuter/NSwag | `src/NSwag.Generation.AspNetCore.Tests/Responses/ProducesTests.cs` | `src/NSwag.Core/OpenApiDocument.cs` |
+| csharp | FN | RicoSuter/NSwag | `src/NSwag.Generation.WebApi/Processors/OperationConsumesProcessor.cs` | `src/NSwag.Core/OpenApiOperationDescription.cs` |
+| csharp | FP | jellyfin/jellyfin | `MediaBrowser.XbmcMetadata/Parsers/BaseNfoParser.cs` | `src/Jellyfin.Extensions/ReadOnlyListExtension.cs` |
+| csharp | FN | testcontainers/testcontainers-dotnet | `src/Testcontainers.Vault/VaultBuilder.cs` | `src/Testcontainers/Configurations/WaitStrategies/IWaitForContainerOS.cs` |
+| csharp | FP | PowerShell/PowerShell | `src/System.Management.Automation/utils/PowerShellETWTracer.cs` | `src/System.Management.Automation/engine/ErrorPackage.cs` |
+| csharp | FN | testcontainers/testcontainers-dotnet | `src/Testcontainers/Containers/TarOutputMemoryStream.cs` | `src/Testcontainers/Configurations/Volumes/IMount.cs` |

@@ -36,7 +36,7 @@
        "codemap": "codemap 4.9.0",
        "method": "daemon",
        "edges": 0,
-       "seconds": 12.1,
+       "seconds": 9.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
@@ -145,7 +145,7 @@
        "codemap": "codemap 4.9.0",
        "method": "daemon",
        "edges": 13,
-       "seconds": 18.1,
+       "seconds": 15.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
@@ -169,17 +169,136 @@
       "reason": "",
       "repo_sha": "2dbbc8aa594978d11165a0e8112243c96a277dbc"
      }
+    },
+    {
+     "sources": 2318,
+     "n_truth": 13825,
+     "n_codemap": 0,
+     "tp": 0,
+     "fn": 13825,
+     "fp": 0,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.0,
+      0.0,
+      0.00027778602370402477
+     ],
+     "precision": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "meta": {
+      "truth": {
+       "projects": 41,
+       "source_files": 2318,
+       "edges": 13825,
+       "dotnet_sdk": "11.0.101"
+      },
+      "codemap": {
+       "codemap": "codemap 4.9.0",
+       "method": "daemon",
+       "edges": 0,
+       "seconds": 18.0,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (2320 files): imports name modules, not files, and same-package files need no import: intra-project edges need symbol-reference resolution and are not represented"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 2409,
+       "file_count": 2726,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "jellyfin/jellyfin",
+     "sha": "035e2cdfbd61feb6505a238b8f33558d233ae576",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "035e2cdfbd61feb6505a238b8f33558d233ae576"
+     }
+    },
+    {
+     "sources": 981,
+     "n_truth": 11493,
+     "n_codemap": 0,
+     "tp": 0,
+     "fn": 11493,
+     "fp": 0,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.0,
+      0.0,
+      0.000334131673906704
+     ],
+     "precision": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "meta": {
+      "truth": {
+       "projects": 8,
+       "source_files": 981,
+       "edges": 11493,
+       "dotnet_sdk": "11.0.101"
+      },
+      "codemap": {
+       "codemap": "codemap 4.9.0",
+       "method": "daemon",
+       "edges": 1,
+       "seconds": 15.0,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "Bash: source, . or load with a dynamic argument resolves only when its literal remainder names one shell file (first at tools/install-powershell.sh:153, 1 in total): search the file name before treating 0 importers as unused",
+         "C# (1277 files): imports name modules, not files, and same-package files need no import: intra-project edges need symbol-reference resolution and are not represented"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 4042,
+       "file_count": 4559,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "PowerShell/PowerShell",
+     "sha": "c9f042ffde6e177d8cb855a48e985e53c603a4f3",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "c9f042ffde6e177d8cb855a48e985e53c603a4f3"
+     }
+    },
+    {
+     "lang": "csharp",
+     "repo": "files-community/Files",
+     "sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9",
+     "status": {
+      "status": "skipped",
+      "reason": "Windows only: the build runs cswinrt.exe and the XAML compiler",
+      "repo_sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9"
+     }
     }
    ],
    "pooled": {
     "csharp": {
-     "n_truth": 7106,
+     "n_truth": 32424,
      "n_codemap": 0,
      "tp": 0,
      "recall": [
       0.0,
       0.0,
-      0.0005403016232517283
+      0.00011846175102857196
      ],
      "precision": [
       0.0,
@@ -323,33 +442,33 @@
   "csharp": [
    {
     "kind": "FN",
-    "repo": "RicoSuter/NSwag",
-    "source": "src/NSwag.CodeGeneration/DefaultParameterNameGenerator.cs",
-    "target": "src/NSwag.Core/OpenApiParameter.cs"
+    "repo": "testcontainers/testcontainers-dotnet",
+    "source": "src/Testcontainers.Papercut/PapercutConfiguration.cs",
+    "target": "src/Testcontainers/Configurations/Containers/IContainerConfiguration.cs"
    },
    {
     "kind": "FN",
-    "repo": "RicoSuter/NSwag",
-    "source": "src/NSwag.Core/OpenApiOperation.cs",
-    "target": "src/NSwag.Core/OpenApiDocument.cs"
+    "repo": "testcontainers/testcontainers-dotnet",
+    "source": "tests/Testcontainers.MariaDb.Tests/MariaDbContainerTest.cs",
+    "target": "src/Testcontainers/Containers/DockerContainer.cs"
    },
    {
     "kind": "FN",
-    "repo": "RicoSuter/NSwag",
-    "source": "src/NSwag.Generation.AspNetCore.Tests/Parameters/PathParameterWithModelBinderTests.cs",
-    "target": "src/NSwag.Generation/OpenApiDocumentGeneratorSettings.cs"
+    "repo": "testcontainers/testcontainers-dotnet",
+    "source": "tests/Testcontainers.Tests/Unit/Configurations/CustomConfigurationTest.cs",
+    "target": "src/Testcontainers/Configurations/ICustomConfiguration.cs"
    },
    {
     "kind": "FN",
-    "repo": "RicoSuter/NSwag",
-    "source": "src/NSwag.Generation.AspNetCore.Tests/Parameters/QueryParametersTests.cs",
-    "target": "src/NSwag.Generation.AspNetCore.Tests.Web/Controllers/Parameters/RenamedQueryParameterController.cs"
+    "repo": "testcontainers/testcontainers-dotnet",
+    "source": "tests/Testcontainers.Tests/Unit/Configurations/OperatingSystemTest.cs",
+    "target": "src/Testcontainers/Configurations/IOperatingSystem.cs"
    },
    {
     "kind": "FN",
-    "repo": "RicoSuter/NSwag",
-    "source": "src/NSwag.Generation/Processors/Contexts/OperationProcessorContext.cs",
-    "target": "src/NSwag.Generation/OpenApiDocumentGeneratorSettings.cs"
+    "repo": "DevToys-app/DevToys",
+    "source": "src/app/dev/DevToys.Blazor/Components/Text/MonacoEditor/RicherMonacoEditorBase.cs",
+    "target": "src/app/dev/DevToys.Blazor/Core/Extensions/IJSRuntimeExtensions.cs"
    }
   ]
  }
