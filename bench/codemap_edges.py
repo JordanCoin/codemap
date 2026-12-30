@@ -64,13 +64,20 @@ def collect_per_file(binary, root, files, jobs):
                    "not_indexed": not_indexed, "coverage_status_counts": coverage}
 
 
-def find_state(root):
+def find_state(root, log_path, since):
+    """The daemon's state file. Older releases keep it under the repository;
+    newer ones keep it in the user's state directory, named by the daemon's
+    "Event log:" line. A file older than this run is a previous daemon's."""
+    candidates = []
     base = os.path.join(root, ".codemap", "projects")
-    if not os.path.isdir(base):
-        return None
-    for d in sorted(os.listdir(base)):
-        p = os.path.join(base, d, "state.json")
-        if os.path.isfile(p):
+    if os.path.isdir(base):
+        candidates = [os.path.join(base, d, "state.json") for d in sorted(os.listdir(base))]
+    with open(log_path, errors="replace") as fh:
+        for line in fh:
+            if line.startswith("Event log: "):
+                candidates.append(os.path.join(os.path.dirname(line[len("Event log: "):].strip()), "state.json"))
+    for p in candidates:
+        if os.path.isfile(p) and os.path.getmtime(p) >= since:
             return p
     return None
 
@@ -87,7 +94,9 @@ def collect_daemon(binary, root, timeout_s=3600):
     # state (not its config) so the graph is built fresh by this run.
     import shutil
     shutil.rmtree(os.path.join(root, ".codemap", "projects"), ignore_errors=True)
-    log = open(os.path.join(root, ".codemap-bench-watch.log"), "w")
+    log_path = os.path.join(root, ".codemap-bench-watch.log")
+    log = open(log_path, "w")
+    since = time.time() - 1
     proc = subprocess.Popen([binary, "--watch", "."], cwd=root, stdout=log, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, start_new_session=True)
     deadline = time.time() + timeout_s
@@ -95,7 +104,7 @@ def collect_daemon(binary, root, timeout_s=3600):
     try:
         while time.time() < deadline and proc.poll() is None:
             time.sleep(3)
-            p = find_state(root)
+            p = find_state(root, log_path, since)
             if not p:
                 continue
             try:

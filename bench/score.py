@@ -30,8 +30,9 @@ TARGET_EXTS = {
     "c": (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tcc"),
     "cpp": (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tcc"),
     "rust": (".rs",),
+    "csharp": (".cs",),
 }
-ALL_LANGS = ("go", "typescript", "javascript", "python", "c", "cpp", "rust")
+ALL_LANGS = ("go", "typescript", "javascript", "python", "c", "cpp", "rust", "csharp")
 
 
 def wilson(k, n, z=1.959964):
