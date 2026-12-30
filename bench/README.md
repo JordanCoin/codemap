@@ -96,3 +96,11 @@ Recorded in each run's `truth.edges.meta.json` and in the results JSON: Go, Node
 - codemap's ast-grep scan has a fixed 30 second budget per repository (not configurable in v4.6.4). When it runs out, the daemon reports a failed graph; such a repo is scored as zero codemap edges, labelled with the reason, rather than dropped.
 - Truth reflects the toolchain's view at the default configuration. A repo whose build depends on code generation that was not run will have unresolvable specifiers; those are not edges in truth, and a codemap edge to a checked-in file with the same name would count as a false positive. The spot check is where such cases are classified.
 - The benchmark reports wall time but does not benchmark speed; the per-file cross-check rebuilds codemap's graph on every call.
+
+## C#
+
+Truth comes from Roslyn, built in a container: see [truth/roslyn/README.md](truth/roslyn/README.md).
+`run.sh` does not run C# yet. `results/v4.9.0-csharp.md` is the baseline before
+type-name resolution; `results/csharp-resolver.md` is the first resolver, built
+from source. The resolver was tuned on the fixture, Polly and MediatR; the three
+held-out repositories were scored once, after tuning stopped.

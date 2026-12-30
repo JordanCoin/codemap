@@ -40,6 +40,12 @@ const symbolLevelCoverageNote = "imports name modules, not files, and same-packa
 // knows it is name-matched rather than compiler-resolved.
 const swiftTypeReferenceNote = "intra-project edges resolved by type-name reference; extensions, same-name types, nested types used without naming their outer type, and protocol-only or generic references may be missed"
 
+const csharpTypeReferenceNote = "intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, and same-named types in separate projects are not told apart"
+
+// typeReferenceNotes holds, by display name, what each type-name resolver
+// stands behind.
+var typeReferenceNotes = map[string]string{"Swift": swiftTypeReferenceNote, "C#": csharpTypeReferenceNote}
+
 // ResolvesFileLevelImports reports whether import resolution can produce
 // file-to-file edges for a language.
 func ResolvesFileLevelImports(language string) bool {
@@ -104,7 +110,7 @@ func symbolLevelSources(counts map[string]int, resolved map[string]bool) []analy
 	for _, display := range displays {
 		status, note := analysis.SourceUnavailable, symbolLevelCoverageNote
 		if resolved[display] {
-			status, note = analysis.SourceMixed, swiftTypeReferenceNote
+			status, note = analysis.SourceMixed, typeReferenceNotes[display]
 		}
 		sources = append(sources, analysis.Source{
 			Name:      "symbol-imports/" + strings.ToLower(display),
