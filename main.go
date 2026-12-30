@@ -657,6 +657,9 @@ func main() {
 	if !*jsonMode && scanBound != nil {
 		fmt.Printf("  Coverage: partial — %s\n", scanBound.Note())
 	}
+	if !*jsonMode && !*skylineMode {
+		printHiddenSource(absRoot, filters)
+	}
 }
 
 func applyGlobalRootOptions(args []string) ([]string, bool, error) {
@@ -826,6 +829,15 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 		json.NewEncoder(os.Stdout).Encode(depsProject)
 	} else {
 		render.Depgraph(context.Background(), os.Stdout, depsProject)
+		if !stdinMode {
+			printHiddenSource(absRoot, filters)
+		}
+	}
+}
+
+func printHiddenSource(root string, filters scanner.Filters) {
+	if note := scanner.HiddenSourceNote(context.Background(), root, filters); note != "" {
+		fmt.Println(note)
 	}
 }
 

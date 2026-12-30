@@ -537,6 +537,7 @@ func handleGetStructure(ctx context.Context, req *mcp.CallToolRequest, input Str
 		}
 	}
 
+	output += hiddenSourceText(ctx, absRoot, scanner.ConfiguredFilters(absRoot))
 	return textResult(output), newStructureOutput(project, hubs, entries), nil
 }
 
@@ -577,7 +578,7 @@ func handleGetDependencies(ctx context.Context, req *mcp.CallToolRequest, input 
 
 	var buf bytes.Buffer
 	render.Depgraph(ctx, &buf, depsProject)
-	output := buf.String()
+	output := buf.String() + hiddenSourceText(ctx, absRoot, filters)
 
 	return textResult(output), depsProject, nil
 }
@@ -1442,7 +1443,7 @@ func HubsText(ctx context.Context, absRoot string, filters scanner.Filters) (str
 
 	hubs := fg.HubFiles()
 	if len(hubs) == 0 {
-		return "No hub files found (no files with 3+ importers)." + mcpCoverageText(fg.Coverage), nil
+		return "No hub files found (no files with 3+ importers)." + mcpCoverageText(fg.Coverage) + hiddenSourceText(ctx, absRoot, filters), nil
 	}
 
 	// Sort by importer count
@@ -1473,7 +1474,14 @@ func HubsText(ctx context.Context, absRoot string, filters scanner.Filters) (str
 		}
 	}
 
-	return sb.String() + mcpCoverageText(fg.Coverage), nil
+	return sb.String() + mcpCoverageText(fg.Coverage) + hiddenSourceText(ctx, absRoot, filters), nil
+}
+
+func hiddenSourceText(ctx context.Context, root string, filters scanner.Filters) string {
+	if note := scanner.HiddenSourceNote(ctx, root, filters); note != "" {
+		return "\n" + note + "\n"
+	}
+	return ""
 }
 
 func handleGetFileContext(ctx context.Context, req *mcp.CallToolRequest, input ImportersInput) (*mcp.CallToolResult, any, error) {
