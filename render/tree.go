@@ -56,8 +56,8 @@ func cacheTreeStats(node *treeNode) (int, int64) {
 	return node.fileCount, node.totalSize
 }
 
-// buildTreeStructure builds a nested tree from flat file list
-// buildTreeStructure escapes each name only after the path is split: an escape
+// buildTreeStructure builds a nested tree from a flat file list. It escapes each
+// name only after the path is split: an escape
 // contains a backslash, which is a separator on Windows.
 func buildTreeStructure(files []scanner.FileInfo) *treeNode {
 	root := &treeNode{children: make(map[string]*treeNode)}
