@@ -299,15 +299,26 @@ func TestMainWatchHelperProcess(t *testing.T) {
 	if os.Getenv("CODEMAP_MAIN_WATCH_HELPER") != "1" {
 		return
 	}
-	// Stands in for a daemon whose initial build outlasts `watch start`.
-	if delay, err := time.ParseDuration(os.Getenv("CODEMAP_MAIN_WATCH_HELPER_PUBLISH_AFTER")); err == nil {
-		time.Sleep(delay)
+	if os.Getenv("CODEMAP_MAIN_WATCH_HELPER_PUBLISH") == "1" {
+		// Stands in for a daemon whose initial build outlasts `watch start`: the
+		// test ends the build by creating the release file.
+		release := os.Getenv("CODEMAP_MAIN_WATCH_HELPER_RELEASE")
+		if release != "" {
+			for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(release); err == nil {
+					break
+				}
+			}
+		}
 		if ready := openWatchReadiness(); ready != nil {
 			var readinessErr error
 			if text := os.Getenv("CODEMAP_MAIN_WATCH_HELPER_ERROR"); text != "" {
 				readinessErr = errors.New(text)
 			}
 			_ = publishWatchReadiness(ready, readinessErr)
+		}
+		if release != "" {
+			_ = os.WriteFile(release+".published", nil, 0o600)
 		}
 	}
 	if os.Getenv("CODEMAP_MAIN_WATCH_HELPER_EXIT") == "1" {
@@ -320,7 +331,7 @@ func TestMainWatchHelperProcess(t *testing.T) {
 // the real inherited pipe, which sh cannot reach on Windows, then exits.
 func readinessStandIn(errText string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], "-test.run=TestMainWatchHelperProcess", "--")
-	cmd.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH_AFTER=0s",
+	cmd.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH=1",
 		"CODEMAP_MAIN_WATCH_HELPER_EXIT=1", "CODEMAP_MAIN_WATCH_HELPER_ERROR="+errText)
 	return cmd
 }
