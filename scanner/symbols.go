@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 type SymbolUse struct {
 	File   string
 	Line   int // 1-based
+	Column int // 0-based; with Line it tells two uses apart
 	Symbol string
 	// Call is false when the symbol is passed or re-exported, not called.
 	Call bool
@@ -36,12 +38,22 @@ type SymbolScan struct {
 	Unparsed []string
 	// LongLines files are generated or minified and are not parsed (#269).
 	LongLines []string
+	// UnnamedImports files import a package of a symbol without an alias, under
+	// a name its path does not show.
+	UnnamedImports []string
 }
 
 // SymbolLanguage reports whether FindSymbols can read file.
 func SymbolLanguage(file string) bool {
 	return strings.EqualFold(path.Ext(file), ".go") || jsGrammar(file) != ""
 }
+
+// embedsScript are single-file components: their script is code, and no
+// language here reads it.
+var embedsScript = map[string]bool{".vue": true, ".svelte": true, ".astro": true}
+
+// EmbedsScript reports whether file holds script that codemap does not read.
+func EmbedsScript(file string) bool { return embedsScript[strings.ToLower(path.Ext(file))] }
 
 func jsGrammar(file string) string {
 	switch strings.ToLower(path.Ext(file)) {
@@ -63,7 +75,8 @@ func jsGrammar(file string) string {
 // not), or a member of an imported module or of window, globalThis, self or
 // global. "Date.now" is that member of any expression that ends in Date. In Go
 // "time.Sleep" is a package member and a bare name is a builtin
-// or a name of the same package.
+// or a name of the same package. One use can match two symbols: setTimeout and
+// window.setTimeout.
 func FindSymbols(ctx context.Context, root string, files, symbols []string) (SymbolScan, error) {
 	var scan SymbolScan
 	var js []string
@@ -87,9 +100,11 @@ func FindSymbols(ctx context.Context, root string, files, symbols []string) (Sym
 			continue
 		}
 		if jsGrammar(file) == "" {
-			uses, err := goSymbols(file, source, symbols)
+			uses, unnamed, err := goSymbols(file, source, symbols)
 			if err != nil {
 				scan.Unparsed = append(scan.Unparsed, file)
+			} else if unnamed {
+				scan.UnnamedImports = append(scan.UnnamedImports, file)
 			}
 			scan.Uses = append(scan.Uses, uses...)
 			continue
@@ -121,6 +136,7 @@ func FindSymbols(ctx context.Context, root string, files, symbols []string) (Sym
 		}
 	}
 	sort.Strings(scan.Unparsed)
+	sort.Strings(scan.UnnamedImports)
 	sort.SliceStable(scan.Uses, func(i, j int) bool {
 		a, b := scan.Uses[i], scan.Uses[j]
 		if a.File != b.File {
@@ -151,69 +167,121 @@ func goPackageName(importPath string) string {
 	return strings.TrimPrefix(name, "go-")
 }
 
-func goSymbols(file string, source []byte, symbols []string) ([]SymbolUse, error) {
+// goImportNames returns the name each import binds, by position in
+// file.Imports. Without an alias the package decides, and the path only suggests
+// it: github.com/segmentio/kafka-go is package kafka. Every import is used, so
+// when the suggestion is not, the name is one the file uses without an import
+// for it. "" means the file does not settle it.
+func goImportNames(file *ast.File) []string {
+	used := map[string]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		if selector, ok := node.(*ast.SelectorExpr); ok {
+			if name, ok := selector.X.(*ast.Ident); ok && name.Obj == nil {
+				used[name.Name] = true
+			}
+		}
+		return true
+	})
+	names := make([]string, len(file.Imports))
+	free := maps.Clone(used)
+	for i, spec := range file.Imports {
+		if spec.Name != nil {
+			names[i] = spec.Name.Name
+		} else if importPath, err := strconv.Unquote(spec.Path.Value); err == nil && used[goPackageName(importPath)] {
+			names[i] = goPackageName(importPath)
+		}
+		delete(free, names[i])
+	}
+	for i, spec := range file.Imports {
+		if names[i] != "" {
+			continue
+		}
+		importPath := strings.ToLower(spec.Path.Value)
+		for name := range free {
+			longer := len(name) > len(names[i]) || len(name) == len(names[i]) && name < names[i]
+			if longer && strings.Contains(importPath, strings.ToLower(name)) {
+				names[i] = name
+			}
+		}
+	}
+	return names
+}
+
+func goSymbols(file string, source []byte, symbols []string) (uses []SymbolUse, unnamed bool, err error) {
 	fset := token.NewFileSet()
 	parsed, parseErr := parser.ParseFile(fset, file, source, 0)
 	if parsed == nil {
-		return nil, parseErr
+		return nil, false, parseErr
 	}
-	bare := map[string]string{}               // unqualified name -> symbol
-	members := map[string]map[string]string{} // local package name -> member -> symbol
+	bare := map[string][]string{}    // unqualified name -> symbols
+	members := map[string][]string{} // "local package name.member" -> symbols
+	names := goImportNames(parsed)
 	for _, symbol := range symbols {
 		dot := strings.LastIndex(symbol, ".")
 		if dot < 0 {
-			bare[symbol] = symbol
+			bare[symbol] = append(bare[symbol], symbol)
 			continue
 		}
 		pkg, member := symbol[:dot], symbol[dot+1:]
-		for _, spec := range parsed.Imports {
+		for i, spec := range parsed.Imports {
 			importPath, err := strconv.Unquote(spec.Path.Value)
-			if err != nil || importPath != pkg && (strings.Contains(pkg, "/") || goPackageName(importPath) != pkg) {
+			if err != nil {
 				continue
 			}
-			local := goPackageName(importPath)
-			if spec.Name != nil {
-				local = spec.Name.Name
-			}
-			if local == "." {
-				bare[member] = symbol
+			named := !strings.Contains(pkg, "/") && (goPackageName(importPath) == pkg || spec.Name == nil && names[i] == pkg)
+			if importPath != pkg && !named {
 				continue
 			}
-			if members[local] == nil {
-				members[local] = map[string]string{}
+			switch names[i] {
+			case "":
+				unnamed = true
+			case ".":
+				bare[member] = append(bare[member], symbol)
+			default:
+				local := names[i] + "." + member
+				if !slices.Contains(members[local], symbol) {
+					members[local] = append(members[local], symbol)
+				}
 			}
-			members[local][member] = symbol
 		}
 	}
 	calls := map[ast.Expr]bool{}
-	var uses []SymbolUse
-	add := func(node ast.Expr, symbol string) {
-		line := fset.PositionFor(node.Pos(), false).Line
-		uses = append(uses, SymbolUse{File: file, Line: line, Symbol: symbol, Call: calls[node], Source: sourceLine(source, line)})
+	add := func(node ast.Expr, symbols []string) {
+		at := fset.PositionFor(node.Pos(), false)
+		for _, symbol := range symbols {
+			uses = append(uses, SymbolUse{File: file, Line: at.Line, Column: at.Column - 1, Symbol: symbol, Call: calls[node], Source: sourceLine(source, at.Line)})
+		}
 	}
 	unresolved := map[*ast.Ident]bool{}
 	for _, ident := range parsed.Unresolved {
 		unresolved[ident] = true
 	}
+	// samePackage reports a use of a name this file declares itself.
+	samePackage := func(ident *ast.Ident) bool {
+		return ident.Obj != nil && ident.Obj == parsed.Scope.Lookup(ident.Name) && ident.Obj.Pos() != ident.Pos()
+	}
+	keys := map[*ast.Ident]bool{} // field names in composite literals
 	ast.Inspect(parsed, func(node ast.Node) bool {
 		switch node := node.(type) {
+		case *ast.KeyValueExpr:
+			if key, ok := node.Key.(*ast.Ident); ok {
+				keys[key] = true
+			}
 		case *ast.CallExpr:
 			calls[ast.Unparen(node.Fun)] = true
 		case *ast.SelectorExpr:
 			// Obj is set when a local variable hides the package name.
 			if pkg, ok := node.X.(*ast.Ident); ok && pkg.Obj == nil {
-				if symbol, ok := members[pkg.Name][node.Sel.Name]; ok {
-					add(node, symbol)
-				}
+				add(node, members[pkg.Name+"."+node.Sel.Name])
 			}
 		case *ast.Ident:
-			if symbol, ok := bare[node.Name]; ok && unresolved[node] {
-				add(node, symbol)
+			if !keys[node] && (unresolved[node] || samePackage(node)) {
+				add(node, bare[node.Name])
 			}
 		}
 		return true
 	})
-	return uses, parseErr
+	return uses, unnamed, parseErr
 }
 
 // jsGlobals hold every global as a member.
@@ -301,7 +369,11 @@ rule:
   kind: identifier
   any:
     - inside: {kind: import_clause}
-    - inside: {kind: namespace_import}
+    - inside: {kind: namespace_import}IMPORTREQUIRE
+    - inside:
+        kind: variable_declarator
+        field: name
+        has: REQUIRED
 ---
 id: LANG-symbol-pick
 language: LANG
@@ -339,6 +411,9 @@ id: LANG-symbol-error
 language: LANG
 rule: {kind: ERROR}`
 
+// jsRequired is the value of a variable that holds a whole module.
+const jsRequired = `{field: value, any: [{kind: call_expression, has: {field: function, regex: '^require$'}}, {kind: await_expression, has: {kind: call_expression, has: {field: function, kind: import}}}]}`
+
 // jsScopeRules find where a name is bound to something else. Each name has its
 // own copy, because a match does not say which of several names it declares.
 const jsScopeRules = `id: LANG-symbol-scope-INDEX
@@ -371,6 +446,7 @@ rule:
             has:
               kind: variable_declarator
               has: {field: name, kind: identifier, regex: 'NAME'}
+              not: {has: REQUIRED}
 ---
 id: LANG-symbol-destructure-INDEX
 language: LANG
@@ -402,8 +478,9 @@ func jsSymbolRules(names []string, languages map[string]bool) string {
 			continue
 		}
 		params, types, typeQuery := "[{kind: required_parameter}, {kind: optional_parameter}]", "\n                      - inside: {kind: type_annotation, stopBy: {kind: formal_parameters}}\n                      - inside: {kind: function_type, stopBy: end}", "\n      - inside: {any: [{kind: type_query}, {kind: function_type}, {kind: method_signature}, {kind: function_signature}, {kind: call_signature}], stopBy: end}"
+		importRequire := "\n    - inside: {kind: import_require_clause}"
 		if language == "javascript" {
-			params, types, typeQuery = "[{kind: assignment_pattern}]", "", ""
+			params, types, typeQuery, importRequire = "[{kind: assignment_pattern}]", "", "", ""
 		}
 		className, closing := ", {kind: type_identifier}", ", {kind: jsx_closing_element}"
 		switch language {
@@ -412,9 +489,9 @@ func jsSymbolRules(names []string, languages map[string]bool) string {
 		case "typescript":
 			closing = ""
 		}
-		out = append(out, strings.NewReplacer("LANG", language, "NAMES", any, "TYPEQUERY", typeQuery, "CLASSNAME", className, "CLOSING", closing).Replace(jsUseRules))
+		out = append(out, strings.NewReplacer("LANG", language, "NAMES", any, "TYPEQUERY", typeQuery, "CLASSNAME", className, "CLOSING", closing, "IMPORTREQUIRE", importRequire, "REQUIRED", jsRequired).Replace(jsUseRules))
 		for i, name := range quoted {
-			out = append(out, strings.NewReplacer("LANG", language, "INDEX", strconv.Itoa(i), "NAME", "^"+name+"$", "PARAMS", params, "TYPES", types).Replace(jsScopeRules))
+			out = append(out, strings.NewReplacer("LANG", language, "INDEX", strconv.Itoa(i), "NAME", "^"+name+"$", "PARAMS", params, "TYPES", types, "REQUIRED", jsRequired).Replace(jsScopeRules))
 		}
 	}
 	return strings.Join(out, "\n---\n")
@@ -482,8 +559,7 @@ func jsSymbols(file string, matches []ScanMatch, names, symbols []string) (uses 
 				continue
 			}
 			seen[at] = true
-			uses = append(uses, SymbolUse{File: file, Line: match.Range.Start.Line + 1, Symbol: symbol, Call: rule == "call"})
-			break
+			uses = append(uses, SymbolUse{File: file, Line: match.Range.Start.Line + 1, Column: match.Range.Start.Column, Symbol: symbol, Call: rule == "call"})
 		}
 	}
 	return uses, broken

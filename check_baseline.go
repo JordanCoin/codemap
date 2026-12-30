@@ -41,15 +41,52 @@ func loadBaseline(configPath, named string) (entries []boundaries.Entry, path st
 	return entries, path, nil
 }
 
+// unreadEntry reports whether an entry that no violation matched can still
+// hold: its file is there and its imports or symbols were not read. Only a file
+// that was read shows that a violation is fixed.
+func unreadEntry(root string, rules *boundaries.Config, graph *scanner.FileGraph, result boundaries.Result) func(boundaries.Entry) bool {
+	imports, symbols := map[string]bool{}, map[string]bool{}
+	for _, rule := range rules.Forbid {
+		imports[rule.ID] = true
+	}
+	for _, rule := range rules.ForbidSymbols {
+		symbols[rule.ID] = true
+	}
+	return func(entry boundaries.Entry) bool {
+		gap := result.ImportGaps[scanner.DetectLanguage(entry.File)]
+		if entry.Symbol != "" {
+			gap = result.SymbolGaps[entry.File]
+		}
+		if ruleGone := !imports[entry.Rule] && !symbols[entry.Rule]; ruleGone || graph.KnownFiles[entry.File] && !gap {
+			return false
+		}
+		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(entry.File)))
+		return err == nil
+	}
+}
+
+func splitGone(gone []boundaries.Entry, unread func(boundaries.Entry) bool) (fixed, unknown []boundaries.Entry) {
+	for _, entry := range gone {
+		if unread(entry) {
+			unknown = append(unknown, entry)
+		} else {
+			fixed = append(fixed, entry)
+		}
+	}
+	return fixed, unknown
+}
+
 // writeBaseline records today's violations, or with prune only drops the
 // entries that no longer occur.
-func writeBaseline(path string, before []boundaries.Entry, violations []boundaries.Violation, prune bool) (string, error) {
+func writeBaseline(path string, before []boundaries.Entry, violations []boundaries.Violation, prune bool, unread func(boundaries.Entry) bool) (string, error) {
 	added, old, gone := boundaries.Split(violations, before, nil)
+	fixed, unknown := splitGone(gone, unread)
 	keep := violations
 	if prune {
 		keep = old
 	}
-	data, err := boundaries.FormatBaseline(boundaries.Entries(keep))
+	entries := append(boundaries.Entries(keep), unknown...)
+	data, err := boundaries.FormatBaseline(entries)
 	if err != nil {
 		return "", err
 	}
@@ -59,9 +96,12 @@ func writeBaseline(path string, before []boundaries.Entry, violations []boundari
 	if err := runtimefile.WriteAtomic(path, data, 0o644); err != nil {
 		return "", err
 	}
-	summary := fmt.Sprintf("Wrote %s: %d violation(s), %d added, %d removed", path, len(keep), len(added), len(gone))
+	summary := fmt.Sprintf("Wrote %s: %d violation(s), %d added, %d removed", path, len(entries), len(added), len(fixed))
 	if prune {
-		summary = fmt.Sprintf("Wrote %s: %d violation(s), %d removed; %d new violation(s) not added", path, len(keep), len(gone), len(added))
+		summary = fmt.Sprintf("Wrote %s: %d violation(s), %d removed; %d new violation(s) not added", path, len(entries), len(fixed), len(added))
+	}
+	if len(unknown) > 0 {
+		summary += fmt.Sprintf("; %d kept because their files were not read (first: %s)", len(unknown), unknown[0].File)
 	}
 	return summary, nil
 }

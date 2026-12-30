@@ -112,7 +112,7 @@ func runCommentsSubcommand(args []string, launchDir string, stdout, stderr io.Wr
 	}
 	ctx := context.Background()
 	report := commentsReport{Schema: commentsSchema, Root: root, Files: []commentFile{}, Paired: []pairedComment{}, Marked: []markedComment{}}
-	scanned, _, err := scanner.ScanFilesBounded(ctx, root, scanner.NewGitIgnoreCache(root), checkFilters(root))
+	scanned, total, err := scanner.ScanFilesBounded(ctx, root, scanner.NewGitIgnoreCache(root), checkFilters(root))
 	if err != nil {
 		return fail(err)
 	}
@@ -136,7 +136,7 @@ func runCommentsSubcommand(args []string, launchDir string, stdout, stderr io.Wr
 		}
 		if scanner.SymbolLanguage(path) {
 			files = append(files, path)
-		} else if scanner.IsSourceExt(file.Ext) {
+		} else if scanner.IsSourceExt(file.Ext) || scanner.EmbedsScript(path) {
 			other[file.Ext]++
 		}
 	}
@@ -151,6 +151,9 @@ func runCommentsSubcommand(args []string, launchDir string, stdout, stderr io.Wr
 	sort.Strings(extensions)
 	for _, ext := range extensions {
 		report.NotChecked = append(report.NotChecked, fmt.Sprintf("%d %s file(s)", other[ext], ext))
+	}
+	if total > len(scanned) {
+		report.NotChecked = append(report.NotChecked, fmt.Sprintf("%d of %d files, past max_files", total-len(scanned), total))
 	}
 	if len(scan.LongLines) > 0 {
 		report.NotChecked = append(report.NotChecked, fmt.Sprintf("%d file(s) with a line over 16 KiB (first: %s)", len(scan.LongLines), scan.LongLines[0]))
