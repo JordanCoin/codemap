@@ -10,7 +10,7 @@ This doc answers: how does codemap decide what imports what, how much of each an
 | **Rust** | `cargo metadata`: workspace membership, target kinds (lib/bin/test/bench/example/build), and `dev-dependencies` reachable from `#[cfg(test)]` blocks |
 | **JS/TS** | `package.json` `exports`/`imports` maps, npm/pnpm/Bun workspaces, Deno import maps, and `tsconfig` `rootDir`/`outDir` remapping (including `extends`) |
 | **Dart/Flutter** | `pubspec.yaml` package names and declared dependencies; `package:` URIs resolve within the owning package's `lib/`, while undeclared or duplicate package names fail closed |
-| **C#** | type names matched within visible namespaces (own, enclosing, `using`, `global using`, MSBuild `<Using>`), by generic arity, plus extension method calls. Reported `mixed`: names are not compiler-resolved |
+| **C#** | type names matched within visible namespaces (own, enclosing, `using`, `global using`, MSBuild `<Using>`), by generic arity, plus extension method calls. Reported `mixed`: names are not compiler-resolved. `CODEMAP_TRY_ROSLYN=true` resolves with Roslyn over the source files instead: it needs `dotnet` 10 or later, builds a helper into the user cache on first use (NuGet access), and falls back to name matching if that fails |
 | **Everything else** | ast-grep import extraction with suffix and directory matching |
 
 ## The coverage contract

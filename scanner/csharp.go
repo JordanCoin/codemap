@@ -1,6 +1,8 @@
 package scanner
 
 import (
+	"bytes"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -86,13 +88,11 @@ func addCSharpTypeReferenceEdges(absRoot string, files []FileInfo, fg *FileGraph
 		if len(targets) == 0 {
 			continue
 		}
-		var added []string
-		for target := range targets {
-			added = append(added, target)
+		added := slices.Sorted(maps.Keys(targets))
+		for _, target := range added {
 			fg.Importers[target] = append(fg.Importers[target], f.path)
 		}
-		slices.Sort(added)
-		fg.Imports[f.path] = dedupe(append(fg.Imports[f.path], added...))
+		fg.Imports[f.path] = added
 	}
 	return true
 }
@@ -509,15 +509,15 @@ func blankCSharpCode(b []byte, i, braces int) int {
 		switch c := b[i]; {
 		case c == '/' && i+1 < len(b) && b[i+1] == '/':
 			i = blankCSharpLine(b, i)
-		case c == '#' && strings.TrimSpace(string(b[max(lastNewline(b, i), 0):i])) == "":
+		case c == '#' && len(bytes.TrimSpace(b[bytes.LastIndexByte(b[:i], '\n')+1:i])) == 0:
 			i = blankCSharpLine(b, i)
 		case c == '/' && i+1 < len(b) && b[i+1] == '*':
-			end := strings.Index(string(b[i+2:]), "*/")
-			if end < 0 {
-				end = len(b) - i - 4
+			next := len(b) // unterminated
+			if end := bytes.Index(b[i+2:], []byte("*/")); end >= 0 {
+				next = i + end + 4
 			}
-			blankSwiftRange(b, i, min(i+end+4, len(b)))
-			i += end + 4
+			blankSwiftRange(b, i, next)
+			i = next
 		case c == '"' || c == '$' || c == '@':
 			i = blankCSharpString(b, i)
 		case c == '\'':
@@ -546,16 +546,10 @@ func blankCSharpCode(b []byte, i, braces int) int {
 	return i
 }
 
-func lastNewline(b []byte, i int) int {
-	for i--; i >= 0 && b[i] != '\n'; i-- {
-	}
-	return i + 1
-}
-
 func blankCSharpLine(b []byte, i int) int {
-	j := i
-	for j < len(b) && b[j] != '\n' {
-		j++
+	j := len(b)
+	if n := bytes.IndexByte(b[i:], '\n'); n >= 0 {
+		j = i + n
 	}
 	blankSwiftRange(b, i, j)
 	return j
