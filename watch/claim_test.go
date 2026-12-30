@@ -125,3 +125,26 @@ func TestReleaseOutlastsAReaderOfTheLockFile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Windows refuses to create the lock file while the previous holder's delete is
+// still pending. A claimant must wait that out, not fail.
+func TestAcquireOutlastsAPendingDeleteOfTheLockFile(t *testing.T) {
+	root := t.TempDir()
+	create := createTransitionFile
+	t.Cleanup(func() { createTransitionFile = create })
+	refusals := 3
+	createTransitionFile = func(path string) (*os.File, error) {
+		if refusals > 0 {
+			refusals--
+			return nil, &os.PathError{Op: "open", Path: path, Err: runtimefile.ErrSharingViolation}
+		}
+		return create(path)
+	}
+	transition, err := AcquireTransition(root)
+	if err != nil {
+		t.Fatalf("AcquireTransition() = %v, want the lock once the delete ends", err)
+	}
+	if err := transition.Release(); err != nil {
+		t.Fatal(err)
+	}
+}
