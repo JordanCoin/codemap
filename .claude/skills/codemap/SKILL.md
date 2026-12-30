@@ -19,7 +19,10 @@ codemap --diff --ref <branch>   # Changes vs specific branch
 codemap --importers <file>      # Who imports this file? Is it a hub?
 codemap find "<query>"          # Where is X defined (names first, then body text); grep exact symptoms
 codemap layers                  # Layers the paths encode and the imports between them
-codemap check --diff            # Did this change add a forbidden import? (.codemap/boundaries.json)
+codemap check --diff            # Did this change add a forbidden import or function? (.codemap/boundaries.json)
+codemap check --explain <file>  # Rules that cover a file, before you edit it
+codemap check --debt            # Recorded old violations, most imported file first
+codemap comments --diff         # Comments this change added, and which excuse a banned function
 codemap handoff .               # Build + save handoff artifact
 codemap handoff --latest .      # Read latest saved handoff
 codemap handoff --json .        # Machine-readable handoff payload
@@ -75,6 +78,10 @@ Signals that config needs setup or tuning:
 - Need to know the blast radius of a change
 - Deciding whether to refactor or leave alone
 
+### ALWAYS run `codemap check --diff` when:
+- The repo has `.codemap/boundaries.json` and you are about to commit
+- It exits 1 for a violation this change added, and 2 when it could not evaluate the rules. Only 0 is a pass, and `UNKNOWN` names what to check by hand
+
 ### Run `codemap skill show <name>` when:
 - The prompt-submit hook shows matched skills in `<!-- codemap:skills [...] -->`
 - You need guidance for a specific task (hub editing, refactoring, testing)
@@ -118,7 +125,7 @@ The edit hooks print hub facts only (hub warning, dependents, `Imported by N`, `
 | Skill | When to Pull |
 |-------|-------------|
 | `config-setup` | Missing, boilerplate, or noisy `.codemap/config.json` |
-| `boundaries` | Changing imports in a repo with `.codemap/boundaries.json` |
+| `boundaries` | Changing code in a repo with `.codemap/boundaries.json`, or banning an import or function |
 | `hub-safety` | Editing files imported by 3+ others |
 | `refactor` | Restructuring, renaming, moving code |
 | `test-first` | Writing tests, TDD workflows |
@@ -161,9 +168,12 @@ If codemap MCP server is configured, these tools are available:
 | `get_structure` | Project tree |
 | `get_dependencies` | Dependency flow + hubs |
 | `get_diff` | Changed files with impact |
+| `find` | Where X is defined, by path, symbol name, then body text |
 | `find_file` | Search by filename |
 | `get_importers` | Who imports a file |
 | `get_hubs` | List all hub files |
+| `get_topology` | Projects and modules, and the dependencies between them |
+| `get_module_context` | One module: files, dependencies, dependents |
 | `get_file_context` | Full context for one file |
 | `get_handoff` | Build/read handoff artifact |
 | `get_working_set` | Files edited this session |
