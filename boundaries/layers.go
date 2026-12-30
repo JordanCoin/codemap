@@ -1,5 +1,5 @@
 // Package boundaries reads the layers a repository has out of its resolved file
-// graph, and counts the imports between them.
+// graph, and checks imports against the rules a repository sets between them.
 package boundaries
 
 import (

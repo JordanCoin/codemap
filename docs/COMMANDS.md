@@ -10,7 +10,8 @@ codemap --importers f  # who imports a file
 codemap blast-radius   # review bundle: diff + deps + importers
 codemap collide        # rank open PRs by shared-file merge-order hazard
 codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
-codemap layers         # layers the paths encode, and the imports between them
+codemap layers         # layers the paths encode, and the imports between them (docs/BOUNDARIES.md)
+codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import
 codemap handoff .      # save layered handoff for cross-agent continuation
 codemap context        # machine-readable project context JSON
 codemap doctor         # validate agent integrations
@@ -184,14 +185,17 @@ Files are ranked by lines x max(fan-out, 1). A count codemap does not have is le
 
 Test files, ignored directories and gitignored files are skipped. The JSON also has `total_files`, `uncounted_files` (binary, unreadable or over 2MB), `coverage_status` and `coverage_notes`.
 
-### Layers
+### Layers and check
 
 ```bash
 codemap layers             # directories and filename roles (.client, .server), with imports between them
-codemap layers --json      # every layer and pair; the text lists the first 20 of each
+codemap layers --suggest   # draft .codemap/boundaries.json on stdout
+codemap check              # enforce it: exit 0 no violation, 1 violation, 2 could not evaluate
+codemap check --diff       # only violations this branch added (merge base with main, or --ref)
+codemap check --strict     # also exit 2 when an import edge is missing
 ```
 
-Test files are left out of the counts. The coverage line names imports codemap could not resolve.
+Both take `--json`. Rules, exit codes, CI and limits: [BOUNDARIES.md](BOUNDARIES.md).
 
 ### Skyline
 

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"codemap/analysis"
 	"codemap/boundaries"
 	"codemap/cmd"
 	"codemap/config"
@@ -35,6 +36,7 @@ type layersReport struct {
 func runLayersSubcommand(args []string, launchDir string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("layers", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	suggest := fs.Bool("suggest", false, "Print a draft .codemap/boundaries.json from the observed import directions")
 	jsonMode := fs.Bool("json", false, "Emit a single JSON object")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: codemap layers [options]")
@@ -65,12 +67,33 @@ func runLayersSubcommand(args []string, launchDir string, stdout, stderr io.Writ
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
+	status := graph.Coverage.EffectiveStatus()
 	report := layersReport{
 		Schema: layersSchema, Root: root,
-		Coverage: checkCoverage{Status: string(graph.Coverage.EffectiveStatus()), Gaps: graph.Coverage.Notes},
+		Coverage: checkCoverage{Status: string(status), Gaps: graph.Coverage.Notes},
 		Observed: boundaries.Observe(graph, isTestPath),
 	}
 
+	if *suggest {
+		if status == analysis.CoverageUnavailable {
+			fmt.Fprintln(stderr, "Error: no import graph for this repository, so there is no direction to suggest rules from")
+			renderCoverage(stderr, report.Coverage.Status, report.Coverage.Gaps)
+			return 2
+		}
+		draft := boundaries.Suggest(report.Observed)
+		if len(draft.Forbid) == 0 {
+			fmt.Fprintln(stderr, "No draft: no two layers have 3 or more imports in one direction and none in the other. See codemap layers.")
+			return 2
+		}
+		// The note goes to stderr so stdout can be redirected into the file.
+		fmt.Fprintf(stderr, "Draft only: these %d rules describe the imports of today, not a decision. Delete the ones you would not defend in review, then save it as .codemap/boundaries.json and run codemap check.\n", len(draft.Forbid))
+		renderCoverage(stderr, report.Coverage.Status, report.Coverage.Gaps)
+		if err := writeIndentedJSON(stdout, draft); err != nil {
+			fmt.Fprintf(stderr, "Error encoding JSON: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 	if *jsonMode {
 		if err := writeIndentedJSON(stdout, report); err != nil {
 			fmt.Fprintf(stderr, "Error encoding JSON: %v\n", err)
@@ -145,6 +168,7 @@ func renderLayers(w io.Writer, report layersReport) {
 		}
 	}
 	renderCoverage(w, report.Coverage.Status, report.Coverage.Gaps)
+	fmt.Fprintln(w, "Next: codemap layers --suggest prints draft rules for codemap check")
 }
 
 // checkCoverage says how much of the import graph an answer had.
