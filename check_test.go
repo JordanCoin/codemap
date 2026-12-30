@@ -391,3 +391,140 @@ func TestCheckDiffIgnoresTheBaseline(t *testing.T) {
 		t.Errorf("damaged baseline: exit %d, %s", code, stderr)
 	}
 }
+
+// A second file in a Go package, or a renamed package directory, changes how
+// the target prints. Neither makes the old import a new violation.
+func TestCheckDiffKeepsGoPackageIdentity(t *testing.T) {
+	if !scanner.NewAstGrepAnalyzer().Available() {
+		t.Skip("ast-grep not available")
+	}
+	root := t.TempDir()
+	runGitMainTestCmd(t, root, "init", "-b", "main")
+	domain := "package domain\n\nimport \"example.com/m/STORE\"\n\nconst D = store.A\n"
+	writeCheckFiles(t, root, map[string]string{
+		"go.mod":                   "module example.com/m\n",
+		"store/a.go":               "package store\n\n// A is long enough for git to see the rename.\nconst A = 1\n",
+		"domain/d.go":              strings.Replace(domain, "STORE", "store", 1),
+		".codemap/boundaries.json": `{"layers":[{"name":"domain","paths":["domain"]},{"name":"store","paths":["store","kept"]}],"forbid":[{"from":"domain","to":"store"}]}`,
+	})
+	commitAllMainTest(t, root)
+	runGitMainTestCmd(t, root, "checkout", "-b", "feature")
+
+	writeCheckFiles(t, root, map[string]string{"store/b.go": "package store\n\nconst B = 1\n"})
+	if code, report := checkJSON(t, root, "--diff"); code != checkExitPass || len(report.Preexisting) != 1 || report.Preexisting[0].To != "store/" {
+		t.Errorf("second file: exit %d, %+v", code, report)
+	}
+	runGitMainTestCmd(t, root, "add", "-A")
+	runGitMainTestCmd(t, root, "mv", "store", "kept")
+	writeCheckFiles(t, root, map[string]string{"domain/d.go": strings.Replace(domain, "STORE", "kept", 1)})
+	if code, report := checkJSON(t, root, "--diff"); code != checkExitPass || len(report.Preexisting) != 1 || report.Preexisting[0].To != "kept/" {
+		t.Errorf("renamed package: exit %d, %+v", code, report)
+	}
+}
+
+// The base could not resolve the import that is a violation today.
+func TestCheckDiffSaysWhatTheBaseMissed(t *testing.T) {
+	root := makeElectronRepo(t)
+	alias, err := os.ReadFile(filepath.Join(root, "tsconfig.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": electronRules, "tsconfig.json": "{}\n", "electron/renderer/app.ts": "import { status } from '../shared/nope'\nexport const app = status\n"})
+	commitAllMainTest(t, root)
+	runGitMainTestCmd(t, root, "checkout", "-b", "feature")
+	writeCheckFiles(t, root, map[string]string{"tsconfig.json": string(alias), "electron/renderer/app.ts": "import { status } from '@shared/ipc'\nexport const app = status\n"})
+	code, report := checkJSON(t, root, "--diff")
+	if code != checkExitViolation || !strings.Contains(strings.Join(report.Notes, "\n"), "not read at main (") {
+		t.Errorf("exit %d, %+v, want a note about the base", code, report)
+	}
+}
+
+// A run that fails after the scan has no verdict.
+func TestCheckErrorIsUnknownInJSON(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": electronRules})
+	code, report := checkJSON(t, root, "--diff", "--ref", "nope")
+	if code != checkExitUnanswered || report.Status != "unknown" || report.Error == "" || len(report.Violations) != 0 {
+		t.Errorf("exit %d, %+v", code, report)
+	}
+}
+
+// Two rules can name one function in different ways, and a rule that covers
+// files nobody reads is not a pass.
+func TestCheckSymbolRulesLeaveNoSilentGap(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{
+		".codemap/boundaries.json": `{"forbid_symbols":[
+			{"id":"a","symbol":"setTimeout","in":["src/a"]},
+			{"id":"b","symbol":["window.setTimeout","setTimeout"],"in":["src/b"]}]}`,
+		"src/a/x.ts": "export const x = 1\n",
+		"src/b/x.ts": "window.setTimeout(f)\n",
+	})
+	if code, report := checkJSON(t, root); code != checkExitViolation || len(report.Violations) != 1 || report.Violations[0].Rule.ID != "b" {
+		t.Errorf("two spellings: exit %d, %+v", code, report)
+	}
+	writeCheckFiles(t, root, map[string]string{"src/b/x.ts": "export const x = 1\n", "src/b/T.vue": "<script>setTimeout(f)</script>\n"})
+	if code, report := checkJSON(t, root, "--strict"); code != checkExitUnanswered || strings.Join(report.NotChecked, "") != "symbol rules in 1 .vue file(s)" {
+		t.Errorf("vue: exit %d, %+v", code, report)
+	}
+	if err := os.Remove(filepath.Join(root, "src/b/T.vue")); err != nil {
+		t.Fatal(err)
+	}
+	many := map[string]string{".codemap/config.json": `{"max_files": 12}`}
+	for _, name := range []string{"1", "2", "3", "4", "5"} {
+		many["src/b/z"+name+".ts"] = "export {}\n"
+	}
+	writeCheckFiles(t, root, many)
+	if code, report := checkJSON(t, root, "--strict"); code != checkExitUnanswered || !strings.Contains(strings.Join(report.NotChecked, ""), "past max_files") {
+		t.Errorf("max_files: exit %d, %+v", code, report)
+	}
+}
+
+// Only a file that was read shows that a violation is fixed.
+func TestCheckBaselineKeepsWhatWasNotRead(t *testing.T) {
+	root := makeElectronRepo(t)
+	const app = "electron/renderer/app.ts"
+	file := filepath.Join(root, ".codemap", "boundaries-baseline.json")
+	writeCheckFiles(t, root, map[string]string{
+		".codemap/boundaries.json": timerRules,
+		app:                        "import '../main/git'\nsetTimeout(() => {}, 0)\n",
+	})
+	if code, _, stderr := runSub(t, checkCommand, root, "--baseline", "write"); code != checkExitPass {
+		t.Fatalf("write: exit %d, %s", code, stderr)
+	}
+	first, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeCheckFiles(t, root, map[string]string{app: "import '../main/git'\nsetTimeout(() => {}, 0) //" + strings.Repeat("x", 17<<10) + "\n"})
+	for _, mode := range []string{"write", "prune"} {
+		_, _, stderr := runSub(t, checkCommand, root, "--baseline", mode)
+		if after, _ := os.ReadFile(file); !bytes.Equal(first, after) || !strings.Contains(stderr, "1 kept because their files were not read (first: "+app+")") {
+			t.Errorf("%s with a line that is too long: %s\n%s", mode, stderr, after)
+		}
+	}
+	writeCheckFiles(t, root, map[string]string{app: "import '../main/git'\nsetTimeout(() => {}, 0)\n", ".codemap/config.json": `{"max_files": 1}`})
+	runSub(t, checkCommand, root, "--baseline", "write")
+	if after, _ := os.ReadFile(file); !bytes.Equal(first, after) {
+		t.Errorf("write past max_files:\n%s", after)
+	}
+	if err := os.Remove(filepath.Join(root, ".codemap/config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without ast-grep no import is read, and an empty result proves nothing.
+	unavailable := t.TempDir()
+	if git, err := exec.LookPath("git"); err != nil {
+		t.Fatal(err)
+	} else if err := os.Symlink(git, filepath.Join(unavailable, "git")); err != nil {
+		t.Skip("symlinks not available")
+	}
+	t.Setenv("PATH", unavailable)
+	if code, _, stderr := runSub(t, checkCommand, root, "--baseline", "write"); code != checkExitUnanswered {
+		t.Errorf("write without ast-grep: exit %d, %s", code, stderr)
+	}
+	if after, _ := os.ReadFile(file); !bytes.Equal(first, after) {
+		t.Errorf("write without ast-grep:\n%s", after)
+	}
+}

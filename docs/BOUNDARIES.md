@@ -58,13 +58,13 @@ Symbol rules read the syntax tree of TypeScript, JavaScript and Go files. String
 
 | You write | JS and TS | Go |
 |-----------|-----------|----|
-| `useEffect` | The global, an import of that name from any module (also renamed: `useEffect as fx`), `React.useEffect` on an imported module, and members of `window`, `globalThis`, `self` and `global` | A builtin such as `panic`, or a name of the same package |
+| `useEffect` | The global, an import of that name from any module (also renamed: `useEffect as fx`), `React.useEffect` on an imported or required module, and members of `window`, `globalThis`, `self` and `global` | A builtin such as `panic`, or a name of the same package |
 | `Date.now` | `now` on any expression that ends in `Date` | |
 | `time.Sleep` | | The package member, under any import alias. `math/rand.Intn` names the full path; `rand.Intn` is that member of any package named `rand` |
 
 Passing or re-exporting the symbol counts and prints `uses`; calling it prints `calls`. Importing it without using it does not count.
 
-A file codemap cannot read for this is never a pass. The `Not checked:` line counts it (another language, a syntax error, a line over 16 KiB) and the status is `UNKNOWN`. Narrow `in` to the languages you mean, such as `src/**/*.{ts,tsx}`.
+A file codemap cannot read for this is never a pass. The `Not checked:` line counts it (another language, a `.vue`, `.svelte` or `.astro` component, a syntax error, a line over 16 KiB, files past `max_files`, a Go import whose package name its path does not show) and the status is `UNKNOWN`. Narrow `in` to the languages you mean, such as `src/**/*.{ts,tsx}`.
 
 ## Output
 
@@ -113,7 +113,7 @@ codemap check --baseline prune     # drops the ones that were fixed, never adds 
 codemap check --strict-baseline    # fails on baseline violations too
 ```
 
-Commit the baseline. A verdict has to be the same on every machine, and a baseline kept outside the repository would fail in CI or hide violations on one laptop. `--baseline-file <path>` uses another file. Its entries hold no line numbers: moving or editing a line keeps an entry, while a copy, a second use in the same file, or a file moved to a new path is `NEW`.
+Commit the baseline. A verdict has to be the same on every machine, and a baseline kept outside the repository would fail in CI or hide violations on one laptop. `--baseline-file <path>` uses another file. Its entries hold no line numbers: moving or editing a line keeps an entry, while a copy, a second use in the same file, or a file moved to a new path is `NEW`. An entry is dropped only when its file was read: with a line over 16 KiB, or past `max_files`, it is kept, and `--baseline` says how many it kept.
 
 `--debt` puts the most imported files first because those are the ones people and agents read and copy. For a Go file the count is of its package's importers.
 

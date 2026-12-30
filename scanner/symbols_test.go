@@ -46,6 +46,10 @@ func TestFindSymbolsJavaScript(t *testing.T) {
 		{"renamed import", "import { useEffect as fx } from 'react'\nfx(f)", []string{E}, "2 useEffect call"},
 		{"namespace and default import", "import React from 'react'\nimport * as R from 'react'\nReact.useEffect(f)\nR.useEffect(f)\nR?.useEffect(f)", []string{E}, "3 useEffect call; 4 useEffect call; 5 useEffect call"},
 		{"require", "const { useEffect } = require('react')\nuseEffect(f)\nrequire('react').useEffect(f)", []string{E}, "2 useEffect call; 3 useEffect call"},
+		{"module in a variable", "const React = require('react')\nReact.useEffect(f)", []string{E}, "2 useEffect call"},
+		{"module in a variable, dotted", "const React = require('react')\nReact.useEffect(f)", []string{"React.useEffect"}, "2 React.useEffect call"},
+		{"awaited module", "async function f() { const React = await import('react'); React.useEffect(f) }", []string{E}, "1 useEffect call"},
+		{"both spellings", "window.setTimeout(f)", []string{T, "window.setTimeout"}, "1 setTimeout call; 1 window.setTimeout call"},
 		{"destructured from a module", "import React from 'react'\nconst { useEffect, useEffect: fx } = React\nuseEffect(f)", []string{E}, "2 useEffect ref; 3 useEffect call"},
 		{"global and its owners", "setTimeout(f)\nwindow.setTimeout(f)\nglobalThis.setTimeout(f)\nsetTimeout?.(f)", []string{T}, "1 setTimeout call; 2 setTimeout call; 3 setTimeout call; 4 setTimeout call"},
 		{"passed, stored, re-exported", "defer(setTimeout)\nconst later = setTimeout\nconst o = { setTimeout, b: setTimeout }\nexport { useEffect } from 'react'", []string{T, E}, "1 setTimeout ref; 2 setTimeout ref; 3 setTimeout ref; 3 setTimeout ref; 4 useEffect ref"},
@@ -93,6 +97,10 @@ func TestFindSymbolsGo(t *testing.T) {
 		{"full path", "import \"math/rand/v2\"\nvar n = rand.IntN(3)", "math/rand/v2.IntN", "3 math/rand/v2.IntN call"},
 		{"package name", "import \"math/rand\"\nvar n = rand.Intn(3)", "rand.Intn", "3 rand.Intn call"},
 		{"builtin", "func f() {\n panic(1) }", "panic", "3 panic call"},
+		{"same package, same file", "func f() { load(); _ = T{load: 1} }\nfunc load() {}\ntype T struct{ load int }", "load", "2 load call"},
+		{"name unlike the path", "import \"github.com/segmentio/kafka-go\"\nvar r = kafka.NewReader(1)", "github.com/segmentio/kafka-go.NewReader", "3 github.com/segmentio/kafka-go.NewReader call"},
+		{"name unlike the path, by name", "import \"github.com/nats-io/nats.go\"\nvar r = nats.Connect(1)", "nats.Connect", "3 nats.Connect call"},
+		{"package variable of another file", "import \"os\"\nvar _ = os.Args\nfunc f() { log.Print(1) }", "log.Print", ""},
 		{"other package", "import \"math/rand\"\nvar n = rand.Intn(3)", "crypto/rand.Intn", ""},
 		{"local variable", "import \"time\"\nvar _ time.Time\nfunc f(time clock) { time.Sleep(1) }", "time.Sleep", ""},
 		{"text", "// time.Sleep(1)\nvar s = \"time.Sleep\"", "time.Sleep", ""},
@@ -108,8 +116,17 @@ func TestFindSymbolsNamesFilesItCannotRead(t *testing.T) {
 	if _, scan := findIn(t, "a.go", "package a\nimport \"time\"\nfunc f() { time.Sleep( }", "time.Sleep"); len(scan.Unparsed) != 1 {
 		t.Errorf("Go syntax error: %+v", scan)
 	}
+	if got, scan := findIn(t, "a.go", "package a\nimport \"example.com/x-lib\"\nvar r = other.New()", "example.com/x-lib.New"); len(got) != 0 || len(scan.UnnamedImports) != 1 {
+		t.Errorf("unnamed import: %q %+v", got, scan)
+	}
+	if got, _ := findIn(t, "b.go", "package a\nimport \"math/rand\"\nvar n = rand.Intn(3)", "rand.Intn", "math/rand.Intn"); len(got) != 2 {
+		t.Errorf("both spellings: %q", got)
+	}
 	if !NewAstGrepAnalyzer().Available() {
 		t.Skip("ast-grep not available")
+	}
+	if got, _ := findIn(t, "c.ts", "import React = require('react')\nReact.useEffect(f)", "useEffect"); !slices.Equal(got, []string{"2 useEffect call"}) {
+		t.Errorf("import = require: %q", got)
 	}
 	if _, scan := findIn(t, "a.ts", "const = = ) setTimeout(", "setTimeout"); len(scan.Unparsed) != 1 {
 		t.Errorf("TS syntax error: %+v", scan)

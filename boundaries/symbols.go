@@ -100,7 +100,7 @@ func (c *checker) symbols(files []string, find FindFunc, checked map[string]bool
 		covered[i] = map[string]bool{}
 		other := 0
 		for _, file := range files {
-			if !rule.covers(file) || !c.source(file) {
+			if !rule.covers(file) || !c.source(file) && !c.unreadScript(file) {
 				continue
 			}
 			if scanner.SymbolLanguage(file) {
@@ -142,25 +142,38 @@ func (c *checker) symbols(files []string, find FindFunc, checked map[string]bool
 	sort.Strings(list)
 	scan, err := find(list, symbols)
 	if err != nil {
+		result.SymbolError = err
 		result.Unevaluated = append(result.Unevaluated, fmt.Sprintf("symbol rules in %d file(s): %v", len(list), err))
 		return
 	}
 	for _, file := range list {
 		checked[file] = true
 	}
+	result.SymbolGaps = map[string]bool{}
 	for _, gap := range []struct {
 		files []string
 		why   string
-	}{{scan.Unparsed, "a syntax error"}, {scan.LongLines, "a line over 16 KiB"}} {
+	}{{scan.Unparsed, "a syntax error"}, {scan.LongLines, "a line over 16 KiB"}, {scan.UnnamedImports, "an import whose package name the path does not show; give it an alias"}} {
+		for _, file := range gap.files {
+			result.SymbolGaps[file] = true
+		}
 		if len(gap.files) > 0 {
 			result.NotChecked = append(result.NotChecked, fmt.Sprintf("symbol rules in %d file(s) with %s (first: %s)", len(gap.files), gap.why, gap.files[0]))
 		}
 	}
 	for i := range c.cfg.ForbidSymbols {
 		rule := &c.cfg.ForbidSymbols[i]
+		// setTimeout and window.setTimeout in one rule are one violation.
+		type place struct {
+			file         string
+			line, column int
+		}
+		seen := map[place]bool{}
 		for _, use := range scan.Uses {
+			at := place{use.File, use.Line, use.Column}
 			for _, symbol := range rule.Symbol {
-				if covered[i][use.File] && use.Symbol == symbol {
+				if covered[i][use.File] && use.Symbol == symbol && !seen[at] {
+					seen[at] = true
 					result.Violations = append(result.Violations, Violation{
 						Kind: KindSymbol, Rule: RuleRef{ID: rule.ID, Reason: rule.Reason, Fix: rule.Fix},
 						From: use.File, Line: use.Line, Symbol: use.Symbol, Call: use.Call, Source: use.Source,

@@ -72,10 +72,15 @@ type Result struct {
 	Coverage    analysis.CoverageStatus
 	// Gaps says which edges the rules needed and the graph does not have.
 	Gaps []string
-	// NotChecked lists files a symbol rule covers and codemap cannot read.
-	NotChecked   []string
-	FilesChecked int
-	EdgesChecked int
+	// NotChecked lists files the rules cover and codemap did not read.
+	NotChecked []string
+	// SymbolError is set when no symbol rule could be evaluated.
+	SymbolError error
+	// ImportGaps are the languages whose imports could not be read, SymbolGaps
+	// the files a symbol use can be missing from.
+	ImportGaps, SymbolGaps map[string]bool
+	FilesChecked           int
+	EdgesChecked           int
 	// OutsideRules counts source files no rule covers.
 	OutsideRules int
 	// UnusedAllow lists allow entries that exempted nothing.
@@ -105,11 +110,16 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool, find Fi
 
 	var result Result
 	checked, edges, needed := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	unread := map[string]bool{}
 	for _, rule := range cfg.Forbid {
 		var from []string
 		for _, file := range files {
-			if members[rule.From][file] && c.source(file) {
+			switch {
+			case !members[rule.From][file]:
+			case c.source(file):
 				from = append(from, file)
+			case c.unreadScript(file):
+				unread[file] = true
 			}
 		}
 		if len(from) == 0 {
@@ -125,6 +135,17 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool, find Fi
 			checked[file], needed[file] = true, true
 		}
 	}
+	for _, ext := range []string{".astro", ".svelte", ".vue"} {
+		count := 0
+		for file := range unread {
+			if strings.EqualFold(path.Ext(file), ext) {
+				count++
+			}
+		}
+		if count > 0 {
+			result.NotChecked = append(result.NotChecked, fmt.Sprintf("import rules in %d %s file(s)", count, ext))
+		}
+	}
 	if len(cfg.ForbidSymbols) > 0 {
 		c.symbols(files, find, checked, &result)
 	}
@@ -136,7 +157,7 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool, find Fi
 	}
 	result.EdgesChecked, result.Coverage = len(edges), analysis.CoverageComplete
 	if len(cfg.Forbid) > 0 {
-		result.Coverage, result.Gaps = c.coverage(needed)
+		result.Coverage, result.Gaps, result.ImportGaps = c.coverage(needed)
 	}
 	for i, used := range c.allowUsed {
 		if !used {
@@ -168,6 +189,11 @@ type checker struct {
 // source reports whether file's own imports are subject to the rules.
 func (c *checker) source(file string) bool {
 	return scanner.IsSourceExt(path.Ext(file)) && !(c.cfg.IgnoreTests && c.isTest(file))
+}
+
+// unreadScript reports a file whose script the rules cover and nothing reads.
+func (c *checker) unreadScript(file string) bool {
+	return scanner.EmbedsScript(file) && !(c.cfg.IgnoreTests && c.isTest(file))
 }
 
 type edge struct {
@@ -337,7 +363,7 @@ func (c *checker) unit(file string) string { return Unit(c.fg, file) }
 // coverage reports whether the graph has every edge the rules needed. It is
 // narrower than the scan's own status: an unresolved import in a file no rule
 // looks at cannot hide a violation.
-func (c *checker) coverage(needed map[string]bool) (analysis.CoverageStatus, []string) {
+func (c *checker) coverage(needed map[string]bool) (analysis.CoverageStatus, []string, map[string]bool) {
 	byLanguage := map[string]string{}
 	for file := range needed {
 		if language := scanner.DetectLanguage(file); language != "" {
@@ -363,11 +389,11 @@ func (c *checker) coverage(needed map[string]bool) (analysis.CoverageStatus, []s
 	for _, source := range c.fg.Coverage.Sources {
 		explained[source.Detail] = true
 	}
-	unavailable := 0
+	unavailable := map[string]bool{}
 	for _, language := range languages {
 		scoped := c.fg.Coverage.ForFile(byLanguage[language])
 		if scoped.EffectiveStatus() == analysis.CoverageUnavailable {
-			unavailable++
+			unavailable[language] = true
 		}
 		for _, source := range scoped.Sources {
 			switch {
@@ -407,10 +433,10 @@ func (c *checker) coverage(needed map[string]bool) (analysis.CoverageStatus, []s
 	if len(gaps) > 0 {
 		status = analysis.CoveragePartial
 	}
-	if unavailable > 0 && unavailable == len(languages) || len(languages) == 0 {
+	if len(unavailable) == len(languages) {
 		status = analysis.CoverageUnavailable
 	}
-	return status, gaps
+	return status, gaps, unavailable
 }
 
 var goModuleLine = regexp.MustCompile(`(?m)^\s*module\s+"?([^\s"]+)`)
