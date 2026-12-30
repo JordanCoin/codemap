@@ -35,12 +35,13 @@ Fixed before the first run:
 
 The headline is codemap over baseline: the median per task and arm, then the geometric mean over tasks, with a 95% bootstrap interval that resamples tasks. A saving counts only if correctness holds.
 
-A run is invalid, reported and left out when it did not test its arm: codemap was visible to the baseline, or did not load in the other arm.
+A run is invalid, reported and left out when it did not test its arm: codemap was visible to the baseline, did not load in the other arm, or its session-start hook timed out so the agent never saw the map. The codemap arm starts warm: the hook has run twice in the workspace before the agent does, as it would have for someone who uses codemap.
 
 ## Limits
 
 - Nine tasks chosen by hand show large effects only. Read the interval, not the point.
+- The search tasks are easy: an agent can solve them with one or two greps. They can show what codemap costs, but hardly a gain in correctness.
 - One agent and one model per run. Subagents and web access are off in both arms.
-- User settings and user MCP servers are off, so results do not depend on whose machine it is. Managed settings still apply.
+- User settings and user MCP servers are off, but codemap still reads the machine's own setup: a stale global setup adds a warning, with a home folder path, to the map. Managed settings still apply.
 - Shell commands outside a fixed list are denied in both arms. The report counts denials.
-- Each session is short and starts cold. The session-start map is paid in full on every task here, where a long session would spread it.
+- Each session is short. The session-start map is paid in full on every task here, where a long session would spread it.

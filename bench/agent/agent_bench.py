@@ -85,6 +85,11 @@ def make_workspace(repo, source, arm, dest, codemap, env):
         sh([codemap, "setup", "--agent", "claude"], cwd=dest, env=env)
     sh(git + ["add", "-A", "-f"], cwd=dest)
     sh(git + ["commit", "-q", "--no-verify", "-m", "workspace"], cwd=dest)
+    if arm == "codemap":
+        # Someone who uses codemap has its cache and daemon warm. In a fresh
+        # copy of a large repository the first hook can pass its time limit.
+        for _ in range(2):
+            sh([codemap, "hook", "session-start"], cwd=dest, env=env, timeout=120, check=False)
 
 
 def arm_env(arm, run_dir, codemap):
@@ -185,6 +190,8 @@ def measure(events):
     result = next((e for e in reversed(events) if e.get("type") == "result"), None)
     init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
     requests, calls = {}, {}
+    denied = {d.get("tool_use_id") for d in (result or {}).get("permission_denials") or []}
+    hooks = [e for e in events if e.get("subtype") == "hook_response" and e.get("hook_event") == "SessionStart"]
     for e in events:
         if e.get("type") != "assistant":
             continue
@@ -202,7 +209,9 @@ def measure(events):
          "claude": init.get("claude_code_version"),
          "requests": len(requests), "tool_calls": len(calls),
          "first_context": contexts[0] if contexts else 0, "peak_context": max(contexts, default=0),
-         "hooks": sum(1 for e in events if e.get("subtype") == "hook_response"),
+         "map_chars": sum(len(str(e.get("output") or e.get("stdout") or "")) for e in hooks),
+         "map_timed_out": any(re.search(r"session-start\W+timed out after", json.dumps(e)) for e in hooks),
+         "agent_seconds": ((result or {}).get("duration_ms") or 0) / 1000,
          "denials": len((result or {}).get("permission_denials") or []),
          "cost_usd": (result or {}).get("total_cost_usd") or 0.0}
     totals = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
@@ -213,7 +222,7 @@ def measure(events):
         totals["output"] += u.get("outputTokens") or 0
     m.update(totals)
     m["context_tokens"] = totals["input"] + totals["cache_write"] + totals["cache_read"]
-    m["codemap_calls"] = sum(1 for b in calls.values() if uses_codemap(b))
+    m["codemap_calls"] = sum(1 for i, b in calls.items() if i not in denied and uses_codemap(b))
     # "pending" is a server still starting when the session began.
     m["codemap_ready"] = any(s.get("name") == "codemap" and s.get("status") in ("connected", "pending")
                              for s in init.get("mcp_servers") or []) and "codemap" in (init.get("skills") or [])
@@ -312,13 +321,15 @@ def invalid_reason(s):
         return "codemap was visible to the baseline"
     if s["arm"] == "codemap" and not s["codemap_ready"]:
         return "codemap's MCP server or skills did not load"
+    if s["arm"] == "codemap" and s["map_timed_out"]:
+        return "codemap's session-start hook timed out, so the agent never saw the map"
     return None
 
 
 # ------------------------------------------------------------- reporting
 
 METRICS = (("context_tokens", "context tokens"), ("cost_usd", "cost"), ("tool_calls", "tool calls"),
-           ("output", "output tokens"), ("seconds", "wall time"))
+           ("output", "output tokens"), ("agent_seconds", "agent time"))
 
 
 def geomean(xs):

@@ -37,6 +37,11 @@ class Measure(unittest.TestCase):
         self.assertEqual((m["requests"], m["tool_calls"], m["first_context"], m["peak_context"]), (2, 2, 100, 200))
         self.assertEqual((m["context_tokens"], m["output"], m["codemap_calls"]), (300, 7, 1))
 
+    def test_a_denied_call_is_not_a_codemap_call(self):
+        call = assistant("a", 100, ("Bash", {"command": "codemap check"}))
+        self.assertEqual(ab.measure([call, result()])["codemap_calls"], 1)
+        self.assertEqual(ab.measure([call, result(permission_denials=[{"tool_use_id": "a.0"}])])["codemap_calls"], 0)
+
     def test_codemap_calls(self):
         bash = lambda c: ab.uses_codemap({"name": "Bash", "input": {"command": c}})
         self.assertTrue(bash("cd x && codemap --hubs"))
@@ -52,6 +57,9 @@ class Measure(unittest.TestCase):
         self.assertIsNone(why("codemap", init(True), one, result()))
         self.assertIn("visible", why("baseline", init(True), one, result()))
         self.assertIn("did not load", why("codemap", init(False), one, result()))
+        late = {"type": "system", "subtype": "hook_response", "hook_event": "SessionStart",
+                "output": 'hook "session-start" timed out after 8s'}
+        self.assertIn("never saw the map", why("codemap", init(True), late, one, result()))
         self.assertIn("never ran", why("baseline", init(False), result()))
 
 
