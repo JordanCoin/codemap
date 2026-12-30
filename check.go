@@ -330,13 +330,14 @@ func baseGapNote(base diffBase, before, now boundaries.Result) string {
 // files: a repository with symbol rules alone needs no import graph.
 func checkTree(ctx context.Context, root string, rules *boundaries.Config, filters scanner.Filters) (boundaries.Result, error) {
 	var graph *scanner.FileGraph
+	unscanned := 0
 	if len(rules.Forbid) > 0 {
 		var err error
 		if graph, err = checkGraph(ctx, root, filters); err != nil {
 			return boundaries.Result{}, err
 		}
 	} else {
-		files, _, err := scanner.ScanFilesBounded(ctx, root, scanner.NewGitIgnoreCache(root), filters)
+		files, total, err := scanner.ScanFilesBounded(ctx, root, scanner.NewGitIgnoreCache(root), filters)
 		if err != nil {
 			return boundaries.Result{}, fmt.Errorf("scanning %s: %w", root, err)
 		}
@@ -344,10 +345,18 @@ func checkTree(ctx context.Context, root string, rules *boundaries.Config, filte
 		for _, file := range files {
 			graph.KnownFiles[filepath.ToSlash(file.Path)] = true
 		}
+		unscanned = total - len(files)
 	}
-	return boundaries.Check(rules, graph, isTestPath, func(files, symbols []string) (scanner.SymbolScan, error) {
+	result := boundaries.Check(rules, graph, isTestPath, func(files, symbols []string) (scanner.SymbolScan, error) {
 		return scanner.FindSymbols(ctx, root, files, symbols)
-	}), nil
+	})
+	if unscanned > 0 {
+		result.NotChecked = append(result.NotChecked, fmt.Sprintf("%d of %d files, past max_files", unscanned, unscanned+len(graph.KnownFiles)))
+		if len(result.Violations) == 0 {
+			result.Status = result.WithoutViolations()
+		}
+	}
+	return result, nil
 }
 
 func renderCheck(w io.Writer, report checkReport) {

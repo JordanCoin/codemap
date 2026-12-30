@@ -107,11 +107,16 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool, find Fi
 
 	var result Result
 	checked, edges, needed := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	unread := map[string]bool{}
 	for _, rule := range cfg.Forbid {
 		var from []string
 		for _, file := range files {
-			if members[rule.From][file] && c.source(file) {
+			switch {
+			case !members[rule.From][file]:
+			case c.source(file):
 				from = append(from, file)
+			case c.unreadScript(file):
+				unread[file] = true
 			}
 		}
 		if len(from) == 0 {
@@ -125,6 +130,17 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool, find Fi
 		result.Violations = append(result.Violations, c.rule(rule, from, members[rule.From], members[rule.To], edges, needed)...)
 		for _, file := range from {
 			checked[file], needed[file] = true, true
+		}
+	}
+	for _, ext := range []string{".astro", ".svelte", ".vue"} {
+		count := 0
+		for file := range unread {
+			if strings.EqualFold(path.Ext(file), ext) {
+				count++
+			}
+		}
+		if count > 0 {
+			result.NotChecked = append(result.NotChecked, fmt.Sprintf("import rules in %d %s file(s)", count, ext))
 		}
 	}
 	if len(cfg.ForbidSymbols) > 0 {
@@ -170,6 +186,11 @@ type checker struct {
 // source reports whether file's own imports are subject to the rules.
 func (c *checker) source(file string) bool {
 	return scanner.IsSourceExt(path.Ext(file)) && !(c.cfg.IgnoreTests && c.isTest(file))
+}
+
+// unreadScript reports a file whose script the rules cover and nothing reads.
+func (c *checker) unreadScript(file string) bool {
+	return scanner.EmbedsScript(file) && !(c.cfg.IgnoreTests && c.isTest(file))
 }
 
 type edge struct {

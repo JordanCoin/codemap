@@ -370,3 +370,34 @@ func TestCheckErrorIsUnknownInJSON(t *testing.T) {
 		t.Errorf("exit %d, %+v", code, report)
 	}
 }
+
+// Two rules can name one function in different ways, and a rule that covers
+// files nobody reads is not a pass.
+func TestCheckSymbolRulesLeaveNoSilentGap(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{
+		".codemap/boundaries.json": `{"forbid_symbols":[
+			{"id":"a","symbol":"setTimeout","in":["src/a"]},
+			{"id":"b","symbol":["window.setTimeout","setTimeout"],"in":["src/b"]}]}`,
+		"src/a/x.ts": "export const x = 1\n",
+		"src/b/x.ts": "window.setTimeout(f)\n",
+	})
+	if code, report := checkJSON(t, root); code != checkExitViolation || len(report.Violations) != 1 || report.Violations[0].Rule.ID != "b" {
+		t.Errorf("two spellings: exit %d, %+v", code, report)
+	}
+	writeCheckFiles(t, root, map[string]string{"src/b/x.ts": "export const x = 1\n", "src/b/T.vue": "<script>setTimeout(f)</script>\n"})
+	if code, report := checkJSON(t, root, "--strict"); code != checkExitUnanswered || strings.Join(report.NotChecked, "") != "symbol rules in 1 .vue file(s)" {
+		t.Errorf("vue: exit %d, %+v", code, report)
+	}
+	if err := os.Remove(filepath.Join(root, "src/b/T.vue")); err != nil {
+		t.Fatal(err)
+	}
+	many := map[string]string{".codemap/config.json": `{"max_files": 12}`}
+	for _, name := range []string{"1", "2", "3", "4", "5"} {
+		many["src/b/z"+name+".ts"] = "export {}\n"
+	}
+	writeCheckFiles(t, root, many)
+	if code, report := checkJSON(t, root, "--strict"); code != checkExitUnanswered || !strings.Contains(strings.Join(report.NotChecked, ""), "past max_files") {
+		t.Errorf("max_files: exit %d, %+v", code, report)
+	}
+}
