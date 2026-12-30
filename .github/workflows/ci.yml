@@ -1,8 +1,8 @@
 name: CI
 
 on:
+  # No branch filter, so a pull request stacked on another one is tested too.
   pull_request:
-    branches: [main, master]
   push:
     branches: [main, master]
 
