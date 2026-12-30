@@ -26,6 +26,8 @@ func TestPatterns(t *testing.T) {
 		pattern string
 		yes, no []string
 	}{
+		{"src/café/**", []string{"src/café/a.ts"}, []string{"src/cafe/a.ts"}},
+		{"src/{é,ü}?.ts", []string{"src/üß.ts"}, []string{"src/ü.ts"}},
 		{"electron/main/**", []string{"electron/main/a.ts", "electron/main/x/a.ts"}, []string{"electron/mainly/a.ts", "x/electron/main/a.ts"}},
 		{"**/*.hot.*", []string{"a.hot.ts", "x/y/a.hot.ts"}, []string{"x/hot.ts", "x.hot.d/a"}},
 		{"src/db", []string{"src/db", "src/db/a.ts"}, []string{"src/db.ts", "src/dba/a.ts"}},

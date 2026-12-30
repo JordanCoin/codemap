@@ -200,14 +200,21 @@ func compilePattern(pattern string) (*regexp.Regexp, error) {
 	var b strings.Builder
 	b.WriteString("^")
 	inBraces := false
-	for i := 0; i < len(trimmed); i++ {
-		switch c := trimmed[i]; {
+	// skip steps over the rest of a "**", so that a multi-byte character is
+	// still read whole.
+	skip := 0
+	for i, c := range trimmed {
+		if skip > 0 {
+			skip--
+			continue
+		}
+		switch {
 		case strings.HasPrefix(trimmed[i:], "**/") && (i == 0 || trimmed[i-1] == '/'):
 			b.WriteString("(?:.*/)?")
-			i += 2
+			skip = 2
 		case strings.HasPrefix(trimmed[i:], "**"):
 			b.WriteString(".*")
-			i++
+			skip = 1
 		case c == '*':
 			b.WriteString("[^/]*")
 		case c == '?':

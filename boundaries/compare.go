@@ -1,5 +1,10 @@
 package boundaries
 
+import (
+	"path"
+	"strings"
+)
+
 // Entry identifies a violation without its line, so an edit above it does not
 // make it look new.
 type Entry struct {
@@ -15,7 +20,38 @@ type Entry struct {
 
 // Entry returns the identity of v.
 func (v Violation) Entry() Entry {
-	return Entry{Rule: v.Rule.ID, File: v.From, To: v.To, Direct: v.Direct, Symbol: v.Symbol, Source: v.Source}
+	return Entry{Rule: v.Rule.ID, File: v.From, To: stableTarget(v.To), Direct: v.Direct, Symbol: v.Symbol, Source: v.Source}
+}
+
+// stableTarget names a Go target by its package directory, however many files
+// the package has: To is the file itself while there is only one, and a second
+// file must not make an old import look new.
+func stableTarget(to string) string {
+	if path.Ext(to) == ".go" {
+		return path.Dir(to) + "/"
+	}
+	return to
+}
+
+// renamedTarget returns the name to had before renamed, a map of new to old
+// paths. A package directory was renamed when one of its files came from another.
+func renamedTarget(to string, renamed map[string]string) string {
+	if old, ok := renamed[to]; ok {
+		return old
+	}
+	if !strings.HasSuffix(to, "/") {
+		return to
+	}
+	first := ""
+	for file := range renamed {
+		if path.Ext(file) == ".go" && path.Dir(file)+"/" == to && (first == "" || file < first) {
+			first = file
+		}
+	}
+	if first == "" {
+		return to
+	}
+	return path.Dir(renamed[first]) + "/"
 }
 
 // Entries returns the identity of each violation.
@@ -42,8 +78,9 @@ func Split(violations []Violation, before []Entry, renamed map[string]string) (a
 		if from, ok := renamed[entries[i].File]; ok {
 			entries[i].File = from
 		}
-		if to, ok := renamed[entries[i].To]; ok {
-			entries[i].To = to
+		// A file that moved into an existing package does not rename the package.
+		if left[entries[i]] == 0 {
+			entries[i].To = renamedTarget(entries[i].To, renamed)
 		}
 		if left[entries[i]] > 0 {
 			left[entries[i]]--

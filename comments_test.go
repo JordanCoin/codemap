@@ -91,3 +91,15 @@ func TestAddedPartKeepsTheNumbers(t *testing.T) {
 		t.Error("an untouched comment was kept")
 	}
 }
+
+func TestCommentsSaysWhatItDidNotRead(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{"src/T.vue": "<script>\n// HACK\n</script>\n"})
+	if got := strings.Join(commentsJSON(t, root).NotChecked, "|"); !strings.Contains(got, "1 .vue file(s)") {
+		t.Errorf("vue: not checked %q", got)
+	}
+	writeCheckFiles(t, root, map[string]string{".codemap/config.json": `{"max_files": 1}`})
+	if got := strings.Join(commentsJSON(t, root).NotChecked, "|"); !strings.Contains(got, "files, past max_files") {
+		t.Errorf("max_files: not checked %q", got)
+	}
+}
