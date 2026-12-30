@@ -1,0 +1,18 @@
+{
+  "layers": [
+    {"name": "api", "paths": ["api/**"]},
+    {"name": "store", "paths": ["store/**"]}
+  ],
+  "forbid": [
+    {"id": "api-imports-store", "from": "api", "to": "store",
+     "reason": "api reaches data only through service",
+     "fix": "expose what api needs from the service package"}
+  ],
+  "forbid_symbols": [
+    {"id": "no-raw-timers", "symbol": ["time.Sleep", "time.After", "time.Tick", "time.NewTimer", "time.NewTicker", "time.AfterFunc"],
+     "in": ["**/*.go"], "except": ["clock/**"],
+     "reason": "waits must be controllable in tests and end with their context",
+     "fix": "wait through a clock.Clock"}
+  ],
+  "ignore_tests": true
+}
