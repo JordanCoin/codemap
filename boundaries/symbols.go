@@ -73,7 +73,8 @@ func (r *SymbolRule) compile() error {
 	return nil
 }
 
-func (r *SymbolRule) covers(file string) bool {
+// Covers reports whether the rule applies to file.
+func (r *SymbolRule) Covers(file string) bool {
 	return matchesAny(r.in, file) && !matchesAny(r.except, file)
 }
 
@@ -100,7 +101,7 @@ func (c *checker) symbols(files []string, find FindFunc, checked map[string]bool
 		covered[i] = map[string]bool{}
 		other := 0
 		for _, file := range files {
-			if !rule.covers(file) || !c.source(file) {
+			if !rule.Covers(file) || !c.source(file) {
 				continue
 			}
 			if scanner.SymbolLanguage(file) {

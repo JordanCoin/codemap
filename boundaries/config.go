@@ -154,7 +154,7 @@ func (c *Config) Covering(file string) []string {
 		}
 	}
 	for i := range c.ForbidSymbols {
-		if c.ForbidSymbols[i].covers(file) {
+		if c.ForbidSymbols[i].Covers(file) {
 			ids = append(ids, c.ForbidSymbols[i].ID)
 		}
 	}

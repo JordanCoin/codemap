@@ -119,6 +119,18 @@ Commit the baseline. A verdict has to be the same on every machine, and a baseli
 
 `--diff` does not read the baseline. Otherwise a branch could pass by recording the violation it adds. Use `--diff` on pull requests and plain `check` on the main branch.
 
+## Comments that excuse a workaround
+
+Agents, and people, often add a banned call together with a comment that defends it. `codemap comments` puts the two side by side:
+
+```
+=== Comments added since main (65d0ecd9010e): 3 line(s) in 1 file(s), 3 without a URL ===
+Next to a banned symbol (remove the cause, not only the comment):
+  src/pane.ts:88 "defer to next frame" next to requestAnimationFrame at line 90 (rule no-timers)
+```
+
+A comment pairs with a banned symbol on its own lines, or up to 2 lines below it. Other comments that say TODO, FIXME, HACK, "workaround", "for now" or similar are listed on their own. It reads Go, JS and TS, always exits 0, and never edits a file. `--diff [--ref main]` keeps it to lines the branch added.
+
 ## CI and pre-commit
 
 ```yaml

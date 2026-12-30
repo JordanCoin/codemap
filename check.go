@@ -392,9 +392,13 @@ func checkTree(ctx context.Context, root string, rules *boundaries.Config, filte
 			graph.KnownFiles[filepath.ToSlash(file.Path)] = true
 		}
 	}
-	return boundaries.Check(rules, graph, isTestPath, func(files, symbols []string) (scanner.SymbolScan, error) {
+	return boundaries.Check(rules, graph, isTestPath, symbolFinder(ctx, root)), graph, nil
+}
+
+func symbolFinder(ctx context.Context, root string) boundaries.FindFunc {
+	return func(files, symbols []string) (scanner.SymbolScan, error) {
 		return scanner.FindSymbols(ctx, root, files, symbols)
-	}), graph, nil
+	}
 }
 
 func renderViolations(w io.Writer, label string, violations []boundaries.Violation) {

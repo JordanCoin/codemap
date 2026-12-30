@@ -264,12 +264,15 @@ func main() {
 		return
 	}
 
-	// Handle "check" and "layers" subcommands before global flag parsing
-	if len(os.Args) >= 2 && (os.Args[1] == "check" || os.Args[1] == "layers") {
+	// Handle "check", "layers" and "comments" subcommands before global flag parsing
+	if len(os.Args) >= 2 && (os.Args[1] == "check" || os.Args[1] == "layers" || os.Args[1] == "comments") {
 		root, _ := os.Getwd()
 		run := runCheckSubcommand
-		if os.Args[1] == "layers" {
+		switch os.Args[1] {
+		case "layers":
 			run = runLayersSubcommand
+		case "comments":
+			run = runCommentsSubcommand
 		}
 		if code := run(os.Args[2:], root, os.Stdout, os.Stderr); code != 0 {
 			os.Exit(code)
@@ -395,6 +398,7 @@ func main() {
 		fmt.Println("  codemap find <query>            # Where is X defined: rank by path, symbol names, then body text")
 		fmt.Println("  codemap layers                  # Layers the paths encode, and the imports between them")
 		fmt.Println("  codemap check                   # Enforce .codemap/boundaries.json: exit 1 names each forbidden import or symbol")
+		fmt.Println("  codemap comments --diff         # Comments this branch added, and which excuse a banned symbol")
 		fmt.Println()
 		fmt.Println("Project config:")
 		fmt.Println("  codemap config init             # Create .codemap/config.json (auto-detects extensions)")
