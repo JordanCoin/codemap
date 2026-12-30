@@ -52,7 +52,7 @@ subdirectory; relative setup paths resolve from the project root.
 |------|-------------|
 | `-C, --project-root <dir>` | Operate on exactly `<dir>` (may be a subdirectory of a repository; storage and config discovery still walk up to the git root) |
 | `--setup-root <repo>` | Explicitly reuse policy and runtime state from `<repo>/.codemap` |
-| `--depth, -d <n>` | Limit tree depth (0 = unlimited) |
+| `--depth, -d <n>` | Tree depth, `0` = everything, any size. Without it `codemap .` prints the deepest tree that fits 28,000 bytes, at most the config `depth`, and says when it cut something |
 | `--only <exts>` | Only include files with these extensions |
 | `--exclude <patterns>` | Exclude files matching patterns |
 | `--max-files <n>` | Scan bound: files kept by the tree, and the largest repo a dependency scan runs on (default 100000, or config `max_files`; `-1` = unbounded). Above it the output says `bounded: scanned N of M files` instead of presenting a prefix as the repo |
