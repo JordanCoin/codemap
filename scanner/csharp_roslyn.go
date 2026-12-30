@@ -17,7 +17,7 @@ import (
 	csharproslyn "codemap/helpers/csharp-roslyn"
 )
 
-const csharpRoslynNote = "intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+const csharpRoslynNote = "intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed, and #if is read for a .NET build with no platform symbols such as UNIX"
 
 // addCSharpRoslynEdges reports false, leaving fg untouched, when Roslyn is off
 // or fails, so the caller falls back to name matching.
@@ -36,7 +36,7 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 	}
 	out, err := runCSharpRoslyn(ctx, absRoot, sources.String())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "csharp: Roslyn failed (%v); used name matching\n", err)
+		fmt.Fprintf(os.Stderr, "csharp: Roslyn failed (%v); used name matching. Unset CODEMAP_TRY_ROSLYN to skip it\n", err)
 		return false
 	}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -106,7 +106,7 @@ func buildCSharpRoslyn(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
-	fmt.Fprintln(os.Stderr, "csharp: building the Roslyn helper (first run only)")
+	fmt.Fprintf(os.Stderr, "csharp: building the Roslyn helper in %s (first run only, restores NuGet packages)\n", final)
 	cmd := exec.CommandContext(ctx, "dotnet", "build", "-c", "Release", "-o", "out", "csharp-roslyn.csproj")
 	cmd.Dir = tmp
 	if output, err := cmd.CombinedOutput(); err != nil {
