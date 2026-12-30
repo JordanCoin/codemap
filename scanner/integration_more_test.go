@@ -72,10 +72,11 @@ func TestScanForDepsBuildFileGraphAndAnalyzeImpact(t *testing.T) {
 		t.Fatal("expected pkg/types/types.go to be detected as a hub")
 	}
 
-	impacts, err := AnalyzeImpact(context.Background(), root, []FileInfo{{Path: "pkg/types/types.go"}})
+	result, err := AnalyzeImpact(context.Background(), root, []FileInfo{{Path: "pkg/types/types.go"}})
 	if err != nil {
 		t.Fatalf("AnalyzeImpact() error: %v", err)
 	}
+	impacts := result.Impact
 	if len(impacts) == 0 {
 		t.Fatal("expected AnalyzeImpact to report at least one impacted file")
 	}

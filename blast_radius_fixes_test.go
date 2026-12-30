@@ -439,9 +439,9 @@ func TestBlastRadiusSingleScanParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AnalyzeImpact: %v", err)
 	}
-	impInjected := scanner.AnalyzeImpactFromAnalyses(changed, outcome.Analyses)
-	if len(impWrap) != len(impInjected) {
-		t.Fatalf("impact parity mismatch: %v vs %v", impWrap, impInjected)
+	impInjected := scanner.AnalyzeImpactFromGraph(changed, outcome.Analyses, fgInjected)
+	if !reflect.DeepEqual(impWrap.Impact, impInjected) {
+		t.Fatalf("impact parity mismatch: %v vs %v", impWrap.Impact, impInjected)
 	}
 	for _, importer := range fgInjected.Importers["pkg/hub/hub.go"] {
 		if importer == "c/c.go" {

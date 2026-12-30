@@ -187,9 +187,13 @@ func BuildContext(ctx context.Context, root string, opts BuildOptions) (*Artifac
 }
 
 func collectChangedEntriesContext(ctx context.Context, root, baseRef string) ([]changedEntry, error) {
+	// baseRef can come from an agent over MCP; never let git read it as an option.
+	if err := scanner.ValidateGitRef(baseRef); err != nil {
+		return nil, err
+	}
 	changed := make(map[string]changedEntry)
 
-	branchLines, branchErr := runGitLinesContext(ctx, root, "diff", "--name-only", baseRef+"...HEAD")
+	branchLines, branchErr := runGitLinesContext(ctx, root, "diff", "--name-only", "-z", "--relative", baseRef+"...HEAD", "--")
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -197,7 +201,7 @@ func collectChangedEntriesContext(ctx context.Context, root, baseRef string) ([]
 		addChangedEntry(changed, root, line, "branch")
 	}
 
-	workingLines, _ := runGitLinesContext(ctx, root, "diff", "--name-only")
+	workingLines, _ := runGitLinesContext(ctx, root, "diff", "--name-only", "-z", "--relative")
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -205,7 +209,7 @@ func collectChangedEntriesContext(ctx context.Context, root, baseRef string) ([]
 		addChangedEntry(changed, root, line, "modified")
 	}
 
-	stagedLines, _ := runGitLinesContext(ctx, root, "diff", "--name-only", "--cached")
+	stagedLines, _ := runGitLinesContext(ctx, root, "diff", "--name-only", "-z", "--relative", "--cached")
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -213,7 +217,7 @@ func collectChangedEntriesContext(ctx context.Context, root, baseRef string) ([]
 		addChangedEntry(changed, root, line, "staged")
 	}
 
-	untrackedLines, _ := runGitLinesContext(ctx, root, "ls-files", "--others", "--exclude-standard")
+	untrackedLines, _ := runGitLinesContext(ctx, root, "ls-files", "-z", "--others", "--exclude-standard")
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -635,6 +639,8 @@ func buildCacheMetrics(previous *Artifact, prefixHash, deltaHash string, prefixB
 	return metrics
 }
 
+// runGitLinesContext returns the NUL-terminated records of a git command run
+// with -z, the one form that prints non-ASCII paths unquoted.
 func runGitLinesContext(ctx context.Context, root string, args ...string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -650,14 +656,9 @@ func runGitLinesContext(ctx context.Context, root string, args ...string) ([]str
 		return nil, err
 	}
 
-	raw := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(raw) == 1 && raw[0] == "" {
-		return nil, nil
-	}
-
+	raw := strings.Split(string(out), "\x00")
 	lines := make([]string, 0, len(raw))
 	for _, line := range raw {
-		line = strings.TrimSpace(line)
 		if line != "" {
 			lines = append(lines, line)
 		}

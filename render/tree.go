@@ -5,7 +5,9 @@ import (
 	"io"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"codemap/scanner"
 )
@@ -101,7 +103,7 @@ func formatSize(size int64) string {
 
 // Tree renders the file tree to the given writer
 func Tree(w io.Writer, project scanner.Project) {
-	files := project.Files
+	files := displayFiles(project.Files)
 	projectName := project.Name
 	if projectName == "" {
 		projectName = filepath.Base(project.Root)
@@ -223,7 +225,90 @@ func Tree(w io.Writer, project scanner.Project) {
 			if imp.UsedBy == 1 {
 				files = "file"
 			}
-			fmt.Fprintf(w, "%s⚠ %s is used by %d other %s%s\n", Yellow, imp.File, imp.UsedBy, files, Reset)
+			fmt.Fprintf(w, "%s⚠ %s is used by %d other %s%s\n", Yellow, displayPath(imp.File), imp.UsedBy, files, Reset)
 		}
 	}
+	if isDiffMode {
+		fmt.Fprint(w, DiffNotes(project))
+	}
+}
+
+// maxDiffNotePaths caps the paths one DiffNotes line names.
+const maxDiffNotePaths = 10
+
+// DiffNotes states what a diff's file list cannot show: old names of renamed
+// files, deleted files, changed files the scan left out, and how complete the impact counts are.
+func DiffNotes(project scanner.Project) string {
+	var sb strings.Builder
+	list := func(label string, paths []string) {
+		if len(paths) == 0 {
+			return
+		}
+		shown := make([]string, 0, maxDiffNotePaths)
+		for _, path := range paths[:min(len(paths), maxDiffNotePaths)] {
+			shown = append(shown, displayPath(path))
+		}
+		more := ""
+		if n := len(paths) - len(shown); n > 0 {
+			more = fmt.Sprintf(" +%d more (git diff --stat %s)", n, project.DiffRef)
+		}
+		fmt.Fprintf(&sb, "%s (%d): %s%s\n", label, len(paths), strings.Join(shown, ", "), more)
+	}
+	// The tree shows a renamed file only under its new name.
+	var renamed []string
+	for _, f := range project.Files {
+		if f.RenamedFrom != "" {
+			renamed = append(renamed, f.RenamedFrom+" -> "+f.Path)
+		}
+	}
+	list("Renamed", renamed)
+	list("Deleted", project.Deleted)
+	// Configured-out paths are counted, not named: the project asked not to see
+	// them. JSON carries the names.
+	if n := len(project.ChangedNotScanned); n > 0 {
+		fmt.Fprintf(&sb, "Not shown: %d changed, ignored or left out by only/exclude (git diff --stat %s)\n", n, project.DiffRef)
+	}
+	if project.CoverageStatus != "" {
+		fmt.Fprintf(&sb, "Impact coverage: %s", project.CoverageStatus)
+		if len(project.CoverageNotes) > 0 {
+			sb.WriteString(" — " + strings.Join(project.CoverageNotes, "; "))
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// displayPath escapes control and invisible formatting characters, so a file
+// name cannot start a new line, recolor the terminal, or reorder the text an
+// agent reads.
+func displayPath(path string) string {
+	unsafe := func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+	if strings.IndexFunc(path, unsafe) < 0 {
+		return path
+	}
+	var sb strings.Builder
+	for _, r := range path {
+		if unsafe(r) {
+			quoted := strconv.QuoteRuneToASCII(r)
+			sb.WriteString(quoted[1 : len(quoted)-1])
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String()
+}
+
+// displayFiles returns files with every path passed through displayPath,
+// copying only when a name needs it.
+func displayFiles(files []scanner.FileInfo) []scanner.FileInfo {
+	out := files
+	for i, f := range files {
+		if safe := displayPath(f.Path); safe != f.Path {
+			if &out[0] == &files[0] {
+				out = append([]scanner.FileInfo(nil), files...)
+			}
+			out[i].Path = safe
+		}
+	}
+	return out
 }

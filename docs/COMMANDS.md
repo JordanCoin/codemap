@@ -71,7 +71,7 @@ subdirectory; relative setup paths resolve from the project root.
 | `--ecosystem <provider>` | Filter topology by provider |
 | `--skyline` | City skyline visualization |
 | `--animate` | Animate the skyline (with `--skyline`) |
-| `--json` | Output JSON |
+| `--json` | Output JSON (with the tree, `--diff`, `--deps`, `--importers`, `--file`, `--hubs`, `--hotspots` and topology modes) |
 | `--debug` | Show scanner and path diagnostics |
 | `--color <mode>` | `auto` (default): ANSI colour only when stdout is a terminal and `NO_COLOR` is unset; `always` keeps colour when piping into `less -R`; `never` turns it off |
 
@@ -96,8 +96,18 @@ codemap --diff --ref develop
 │   └── (new) auth.go         ✎ handlers.go (+45 -12)
 └── ✎ main.go (+29 -3)
 
-⚠ handlers.go is used by 3 other files
+⚠ api/handlers.go is used by 3 other files
+Renamed (1): api/util.go -> api/helpers.go
+Deleted (1): api/legacy.go
+Not shown: 1 changed, ignored or left out by only/exclude (git diff --stat main)
+Impact coverage: complete
 ```
+
+The importer counts come from the same graph as `--importers`; a multi-file Go
+package gets one row (`api/`). `--json` carries the same facts as `renamed_from`
+(per file), `deleted`, `changed_not_scanned`, `impact`, `coverage_status` and
+`coverage_notes`, and prints an object with an empty `files` when nothing changed.
+A `--ref` that starts with `-` is rejected.
 
 ### Dependency flow
 

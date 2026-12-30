@@ -2,97 +2,152 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"codemap/analysis"
 )
 
 const gitContextWaitDelay = 100 * time.Millisecond
 
-// DiffInfo holds all diff-related data for changed files
+// DiffInfo holds all diff-related data for changed files. Paths are slash paths
+// relative to the diffed root, exactly as they are on disk.
 type DiffInfo struct {
-	Changed   map[string]bool     // all changed files (modified + untracked)
+	Changed   map[string]bool     // all changed files (modified + deleted + untracked)
 	Untracked map[string]bool     // new/untracked files only
+	Deleted   map[string]bool     // changed files that no longer exist on disk
+	Renamed   map[string]string   // new path -> old path
 	Stats     map[string]DiffStat // +/- line counts
+}
+
+// ValidateGitRef rejects a ref git would read as an option. Refs reach codemap
+// from agents over MCP, and "--output=<file>" makes git diff overwrite a file.
+// Git itself forbids ref names that start with "-".
+func ValidateGitRef(ref string) error {
+	if ref == "" || strings.HasPrefix(ref, "-") {
+		return fmt.Errorf("invalid git ref %q: a ref cannot be empty or start with '-'", ref)
+	}
+	return nil
+}
+
+// gitRecords runs a git command that prints NUL-terminated records (-z). Only
+// that form carries every path verbatim: line output quotes non-ASCII names,
+// and a rename prints as "{old => new}".
+func gitRecords(ctx context.Context, root string, args ...string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = gitContextWaitDelay
+	cmd.Dir = root
+	output, err := cmd.Output()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if detail := strings.TrimSpace(string(exitErr.Stderr)); detail != "" {
+				return nil, fmt.Errorf("%w: %s", err, detail)
+			}
+		}
+		return nil, err
+	}
+	text := strings.TrimSuffix(string(output), "\x00")
+	if text == "" {
+		return nil, nil
+	}
+	return strings.Split(text, "\x00"), nil
 }
 
 // GitDiffInfo returns comprehensive diff information for the repo while
 // honoring cancellation of Git subprocesses.
 func GitDiffInfo(ctx context.Context, root, ref string) (*DiffInfo, error) {
-	if err := ctx.Err(); err != nil {
+	if err := ValidateGitRef(ref); err != nil {
 		return nil, err
 	}
 	info := &DiffInfo{
 		Changed:   make(map[string]bool),
 		Untracked: make(map[string]bool),
+		Deleted:   make(map[string]bool),
+		Renamed:   make(map[string]string),
 		Stats:     make(map[string]DiffStat),
 	}
 
-	// Get modified files vs ref with stats
-	cmd := exec.CommandContext(ctx, "git", "diff", "--numstat", ref)
-	cmd.WaitDelay = gitContextWaitDelay
-	cmd.Dir = root
-	// stdout is numstat rows only; read the error text from stderr.
-	output, err := cmd.Output()
+	// --relative keeps paths relative to root when root is a subdirectory of
+	// the repository; the closing "--" keeps ref from being read as a path.
+	records, err := gitRecords(ctx, root, "diff", "--numstat", "-z", "--relative", ref, "--")
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
-		var detail string
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			detail = strings.TrimSpace(string(exitErr.Stderr))
-		}
-		if detail != "" {
-			return nil, fmt.Errorf("%w: %s", err, detail)
-		}
 		return nil, err
 	}
-
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		if line == "" {
+	for i := 0; i < len(records); i++ {
+		// "<added>\t<removed>\t<path>", or for a rename an empty path followed
+		// by the old and new paths as two more records.
+		parts := strings.SplitN(records[i], "\t", 3)
+		if len(parts) != 3 || !isNumstatCount(parts[0]) || !isNumstatCount(parts[1]) {
 			continue
 		}
-		parts := strings.Fields(line)
-		// numstat rows are "<added>\t<removed>\t<path>"; reject anything else.
-		if len(parts) >= 3 && isNumstatCount(parts[0]) && isNumstatCount(parts[1]) {
-			var added, removed int
-			if parts[0] != "-" {
-				fmt.Sscanf(parts[0], "%d", &added)
+		path := parts[2]
+		if path == "" {
+			if i+2 >= len(records) {
+				break
 			}
-			if parts[1] != "-" {
-				fmt.Sscanf(parts[1], "%d", &removed)
-			}
-			filename := strings.Join(parts[2:], " ")
-			info.Changed[filename] = true
-			info.Stats[filename] = DiffStat{Added: added, Removed: removed}
+			path = records[i+2]
+			info.Renamed[path] = records[i+1]
+			i += 2
+		}
+		// A binary file's counts are "-", which Atoi leaves at 0.
+		added, _ := strconv.Atoi(parts[0])
+		removed, _ := strconv.Atoi(parts[1])
+		info.Changed[path] = true
+		info.Stats[path] = DiffStat{Added: added, Removed: removed}
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(path))); os.IsNotExist(err) {
+			info.Deleted[path] = true
 		}
 	}
 
-	// Get untracked files (new files)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	cmd2 := exec.CommandContext(ctx, "git", "ls-files", "--others", "--exclude-standard")
-	cmd2.WaitDelay = gitContextWaitDelay
-	cmd2.Dir = root
-	output2, err := cmd2.Output()
+	untracked, err := gitRecords(ctx, root, "ls-files", "-z", "--others", "--exclude-standard")
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
 	if err != nil {
-		output2 = nil
+		untracked = nil
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(output2)), "\n") {
-		if line != "" {
-			info.Changed[line] = true
-			info.Untracked[line] = true
+	for _, path := range untracked {
+		info.Changed[path] = true
+		info.Untracked[path] = true
+	}
+	return info, nil
+}
+
+// Unlisted returns the changed files that are missing from shown, sorted: the
+// deleted ones, and the ones the scan left out (ignored or filtered). A file
+// list built from the scan alone would drop both without a word.
+func (d *DiffInfo) Unlisted(shown []FileInfo) (deleted, notScanned []string) {
+	listed := make(map[string]bool, len(shown))
+	for _, f := range shown {
+		listed[filepath.ToSlash(f.Path)] = true
+	}
+	for path := range d.Changed {
+		switch {
+		case listed[path]:
+		case d.Deleted[path]:
+			deleted = append(deleted, path)
+		default:
+			notScanned = append(notScanned, path)
 		}
 	}
-
-	return info, nil
+	sort.Strings(deleted)
+	sort.Strings(notScanned)
+	return deleted, notScanned
 }
 
 // DropUntracked removes untracked files from the change set. A branch or PR
@@ -124,43 +179,6 @@ type DiffStat struct {
 	Removed int
 }
 
-func GitDiffStats(ctx context.Context, root, ref string) (map[string]DiffStat, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, "git", "diff", "--numstat", ref)
-	cmd.WaitDelay = gitContextWaitDelay
-	cmd.Dir = root
-	output, err := cmd.Output()
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
-		return nil, err
-	}
-
-	stats := make(map[string]DiffStat)
-	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
-		if line == "" {
-			continue
-		}
-		parts := strings.Fields(line)
-		if len(parts) >= 3 {
-			var added, removed int
-			if parts[0] != "-" {
-				fmt.Sscanf(parts[0], "%d", &added)
-			}
-			if parts[1] != "-" {
-				fmt.Sscanf(parts[1], "%d", &removed)
-			}
-			// parts[2] is the filename, but could have spaces - rejoin
-			filename := strings.Join(parts[2:], " ")
-			stats[filename] = DiffStat{Added: added, Removed: removed}
-		}
-	}
-	return stats, nil
-}
-
 // FilterToChanged filters a slice of FileInfo to only include changed files
 func FilterToChanged(files []FileInfo, changed map[string]bool) []FileInfo {
 	var result []FileInfo
@@ -174,7 +192,7 @@ func FilterToChanged(files []FileInfo, changed map[string]bool) []FileInfo {
 
 // FilterToChangedWithInfo filters and annotates files with diff info
 func FilterToChangedWithInfo(files []FileInfo, info *DiffInfo) []FileInfo {
-	var result []FileInfo
+	result := []FileInfo{} // never nil: JSON callers iterate "files"
 	for _, f := range files {
 		path := f.Path
 		slashPath := filepath.ToSlash(f.Path)
@@ -188,6 +206,7 @@ func FilterToChangedWithInfo(files []FileInfo, info *DiffInfo) []FileInfo {
 				f.Added = stat.Added
 				f.Removed = stat.Removed
 			}
+			f.RenamedFrom = info.Renamed[slashPath]
 			result = append(result, f)
 		}
 	}
@@ -207,111 +226,137 @@ func FilterAnalysisToChanged(files []FileAnalysis, changed map[string]bool) []Fi
 
 // ImpactInfo describes which changed files are used by other files
 type ImpactInfo struct {
-	File   string // the file that changed
+	File   string // the changed file's path, or "dir/" for a multi-file Go package
 	UsedBy int    // number of other files that import/use this file
 }
 
-// AnalyzeImpact analyzes which changed files are imported by other files,
-// honoring caller cancellation. Uses ast-grep to extract actual imports.
-func AnalyzeImpact(ctx context.Context, root string, changedFiles []FileInfo) ([]ImpactInfo, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(changedFiles) == 0 {
-		return nil, nil
-	}
-
-	// Scan all files to get their imports using ast-grep
-	outcome, err := ScanForDeps(ctx, root, ConfiguredFilters(root))
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
-		return nil, nil
-	}
-	return AnalyzeImpactFromAnalyses(changedFiles, outcome.Analyses), ctx.Err()
+// DiffImpact is the impact of a change plus how far the graph behind it can be
+// trusted for the changed files.
+type DiffImpact struct {
+	Impact         []ImpactInfo
+	CoverageStatus string
+	CoverageNotes  []string
 }
 
-// AnalyzeImpactFromAnalyses computes impact using a pre-computed ast-grep scan,
-// so callers that already hold the analyses can avoid a redundant full-repo
-// ScanForDeps. AnalyzeImpact is the convenience wrapper that performs the scan.
-func AnalyzeImpactFromAnalyses(changedFiles []FileInfo, analyses []FileAnalysis) []ImpactInfo {
+// AnalyzeImpact analyzes which changed files are imported by other files,
+// honoring caller cancellation. A graph that cannot be built is reported as
+// unavailable coverage, not as an empty impact.
+func AnalyzeImpact(ctx context.Context, root string, changedFiles []FileInfo) (DiffImpact, error) {
+	if err := ctx.Err(); err != nil {
+		return DiffImpact{}, err
+	}
 	if len(changedFiles) == 0 {
-		return nil
+		return DiffImpact{}, nil
 	}
 
-	// Build set of changed file base names and directories
-	changedBases := make(map[string]string) // base name -> full path
-	changedDirs := make(map[string]string)  // dir name -> representative file
+	filters := ConfiguredFilters(root)
+	outcome, err := ScanForDeps(ctx, root, filters)
+	var graph *FileGraph
+	if err == nil {
+		graph, err = BuildFileGraphFromOutcome(ctx, root, outcome, filters)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return DiffImpact{}, ctxErr
+	}
+	if err != nil {
+		return DiffImpact{
+			CoverageStatus: string(analysis.CoverageUnavailable),
+			CoverageNotes:  []string{"no import graph, so impact is unknown: " + err.Error()},
+		}, nil
+	}
+
+	result := DiffImpact{Impact: AnalyzeImpactFromGraph(changedFiles, outcome.Analyses, graph)}
+	result.CoverageStatus, result.CoverageNotes = changedCoverage(changedFiles, graph)
+	return result, nil
+}
+
+// changedCoverage folds the changed files' coverage into one status (the worst)
+// and the distinct notes behind it. Files with no import analysis are skipped:
+// a changed README says nothing about the graph.
+func changedCoverage(changedFiles []FileInfo, graph *FileGraph) (string, []string) {
+	status := analysis.CoverageComplete
+	var notes []string
+	seen := make(map[string]bool)
 	for _, f := range changedFiles {
-		base := strings.TrimSuffix(filepath.Base(f.Path), filepath.Ext(f.Path))
-		changedBases[base] = f.Path
-
-		// Also track directories for Go-style package imports
-		dir := filepath.Dir(f.Path)
-		if dir != "." && dir != "" {
-			dirBase := filepath.Base(dir)
-			if _, exists := changedDirs[dirBase]; !exists {
-				changedDirs[dirBase] = f.Path
+		if DetectLanguage(f.Path) == "" {
+			continue
+		}
+		coverage := graph.FileCoverage(filepath.ToSlash(f.Path))
+		switch coverage.EffectiveStatus() {
+		case analysis.CoverageUnavailable:
+			status = analysis.CoverageUnavailable
+		case analysis.CoveragePartial:
+			if status == analysis.CoverageComplete {
+				status = analysis.CoveragePartial
+			}
+		}
+		for _, note := range coverage.Notes {
+			if !seen[note] {
+				seen[note] = true
+				notes = append(notes, note)
 			}
 		}
 	}
+	return string(status), notes
+}
 
-	usageCounts := make(map[string]int)
-	for _, analysis := range analyses {
-		// One importer counts once per target: "from pkg import a, b" is two
-		// import specs that both reduce to "pkg".
-		counted := make(map[string]bool)
-		count := func(target string) {
-			if !counted[target] {
-				counted[target] = true
-				usageCounts[target]++
-			}
+// AnalyzeImpactFromGraph counts each changed file's importers in the resolved
+// import graph, the same edges --importers reports. Matching import names
+// against file names instead counted "import typing" as a use of any typing.py.
+// Files of one Go package share a row, because Go imports name packages.
+func AnalyzeImpactFromGraph(changedFiles []FileInfo, analyses []FileAnalysis, graph *FileGraph) []ImpactInfo {
+	users := make(map[string]map[string]bool)
+	use := func(label, importer string) {
+		if users[label] == nil {
+			users[label] = make(map[string]bool)
 		}
-		// Check each import to see if it references a changed file
-		for _, imp := range analysis.impactImports() {
-			// Extract the last component of the import path
-			impBase := filepath.Base(imp)
-			impBase = strings.TrimSuffix(impBase, filepath.Ext(impBase))
+		users[label][importer] = true
+	}
+	shellNames := make(map[string]string) // stem -> changed shell file
+	for _, f := range changedFiles {
+		path := filepath.ToSlash(f.Path)
+		label := path
+		if _, shared := graph.SharedGoPackage(path); shared {
+			label = pathpkg.Dir(path) + "/"
+		}
+		for _, importer := range graph.Importers[path] {
+			use(label, importer)
+		}
+		if DetectLanguage(path) == "bash" {
+			shellNames[importStem(path)] = path
+		}
+	}
 
-			// Check if this import matches a changed file (by filename)
-			if changedPath, ok := changedBases[impBase]; ok {
-				if analysis.Path != changedPath {
-					count(changedPath)
+	// A shell load built from a variable has no graph edge. Match those by name:
+	// a warning that names too much beats one that misses a bats helper.
+	if len(shellNames) > 0 {
+		for _, a := range analyses {
+			for _, ref := range a.References {
+				if ref.Kind != bashDynamicImport && ref.Kind != bashHelperLoad {
+					continue
+				}
+				if target, ok := shellNames[importStem(ref.Path)]; ok && target != filepath.ToSlash(a.Path) {
+					use(target, filepath.ToSlash(a.Path))
 				}
 			}
-
-			// Also check if import matches a changed directory (Go packages)
-			if changedPath, ok := changedDirs[impBase]; ok {
-				changedDir := filepath.Dir(changedPath)
-				if filepath.Dir(analysis.Path) != changedDir {
-					count(changedDir + "/")
-				}
-			}
 		}
 	}
 
-	// Usage count descending, then full path ascending. usageCounts is a map,
-	// and a sort on count alone left equal counts in map order, so the diff
-	// impact footer and blast-radius JSON reordered between identical runs
-	// and an output budget then showed a different subset each time. The
-	// tie-break is the full path, not the rendered basename, so two changed
-	// files with the same name in different directories still order the same.
-	paths := make([]string, 0, len(usageCounts))
-	for file, count := range usageCounts {
-		if count > 0 {
-			paths = append(paths, file)
-		}
+	impacts := make([]ImpactInfo, 0, len(users))
+	for label, importers := range users {
+		impacts = append(impacts, ImpactInfo{File: label, UsedBy: len(importers)})
 	}
-	sort.Slice(paths, func(i, j int) bool {
-		if usageCounts[paths[i]] != usageCounts[paths[j]] {
-			return usageCounts[paths[i]] > usageCounts[paths[j]]
+	// Count descending, then path, so ties never come out in map order.
+	sort.Slice(impacts, func(i, j int) bool {
+		if impacts[i].UsedBy != impacts[j].UsedBy {
+			return impacts[i].UsedBy > impacts[j].UsedBy
 		}
-		return paths[i] < paths[j]
+		return impacts[i].File < impacts[j].File
 	})
-	impacts := make([]ImpactInfo, 0, len(paths))
-	for _, file := range paths {
-		impacts = append(impacts, ImpactInfo{File: filepath.Base(file), UsedBy: usageCounts[file]})
-	}
 	return impacts
+}
+
+func importStem(path string) string {
+	base := pathpkg.Base(filepath.ToSlash(path))
+	return strings.TrimSuffix(base, pathpkg.Ext(base))
 }

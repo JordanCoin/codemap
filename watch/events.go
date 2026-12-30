@@ -92,15 +92,15 @@ func dirtyPaths(root string, relPaths []string) map[string]bool {
 	if len(relPaths) == 0 {
 		return dirty
 	}
-	args := append([]string{"diff", "--name-only", "--"}, relPaths...)
+	args := append([]string{"diff", "--name-only", "-z", "--relative", "--"}, relPaths...)
 	cmd := exec.Command("git", args...)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
 		return dirty
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+	for _, line := range strings.Split(string(out), "\x00") {
+		if line != "" {
 			dirty[filepath.FromSlash(line)] = true
 		}
 	}
