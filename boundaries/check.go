@@ -72,8 +72,10 @@ type Result struct {
 	Coverage    analysis.CoverageStatus
 	// Gaps says which edges the rules needed and the graph does not have.
 	Gaps []string
-	// NotChecked lists files a symbol rule covers and codemap cannot read.
-	NotChecked   []string
+	// NotChecked lists files the rules cover and codemap did not read.
+	NotChecked []string
+	// SymbolError is set when no symbol rule could be evaluated.
+	SymbolError  error
 	FilesChecked int
 	EdgesChecked int
 	// OutsideRules counts source files no rule covers.

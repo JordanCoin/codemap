@@ -313,3 +313,60 @@ func TestCheckExplain(t *testing.T) {
 		t.Errorf("json: %v\n%s", err, out)
 	}
 }
+
+// A second file in a Go package, or a renamed package directory, changes how
+// the target prints. Neither makes the old import a new violation.
+func TestCheckDiffKeepsGoPackageIdentity(t *testing.T) {
+	if !scanner.NewAstGrepAnalyzer().Available() {
+		t.Skip("ast-grep not available")
+	}
+	root := t.TempDir()
+	runGitMainTestCmd(t, root, "init", "-b", "main")
+	domain := "package domain\n\nimport \"example.com/m/STORE\"\n\nconst D = store.A\n"
+	writeCheckFiles(t, root, map[string]string{
+		"go.mod":                   "module example.com/m\n",
+		"store/a.go":               "package store\n\n// A is long enough for git to see the rename.\nconst A = 1\n",
+		"domain/d.go":              strings.Replace(domain, "STORE", "store", 1),
+		".codemap/boundaries.json": `{"layers":[{"name":"domain","paths":["domain"]},{"name":"store","paths":["store","kept"]}],"forbid":[{"from":"domain","to":"store"}]}`,
+	})
+	commitAllMainTest(t, root)
+	runGitMainTestCmd(t, root, "checkout", "-b", "feature")
+
+	writeCheckFiles(t, root, map[string]string{"store/b.go": "package store\n\nconst B = 1\n"})
+	if code, report := checkJSON(t, root, "--diff"); code != checkExitPass || len(report.Preexisting) != 1 || report.Preexisting[0].To != "store/" {
+		t.Errorf("second file: exit %d, %+v", code, report)
+	}
+	runGitMainTestCmd(t, root, "add", "-A")
+	runGitMainTestCmd(t, root, "mv", "store", "kept")
+	writeCheckFiles(t, root, map[string]string{"domain/d.go": strings.Replace(domain, "STORE", "kept", 1)})
+	if code, report := checkJSON(t, root, "--diff"); code != checkExitPass || len(report.Preexisting) != 1 || report.Preexisting[0].To != "kept/" {
+		t.Errorf("renamed package: exit %d, %+v", code, report)
+	}
+}
+
+// The base could not resolve the import that is a violation today.
+func TestCheckDiffSaysWhatTheBaseMissed(t *testing.T) {
+	root := makeElectronRepo(t)
+	alias, err := os.ReadFile(filepath.Join(root, "tsconfig.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": electronRules, "tsconfig.json": "{}\n", "electron/renderer/app.ts": "import { status } from '../shared/nope'\nexport const app = status\n"})
+	commitAllMainTest(t, root)
+	runGitMainTestCmd(t, root, "checkout", "-b", "feature")
+	writeCheckFiles(t, root, map[string]string{"tsconfig.json": string(alias), "electron/renderer/app.ts": "import { status } from '@shared/ipc'\nexport const app = status\n"})
+	code, report := checkJSON(t, root, "--diff")
+	if code != checkExitViolation || !strings.Contains(strings.Join(report.Notes, "\n"), "not read at main (") {
+		t.Errorf("exit %d, %+v, want a note about the base", code, report)
+	}
+}
+
+// A run that fails after the scan has no verdict.
+func TestCheckErrorIsUnknownInJSON(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": electronRules})
+	code, report := checkJSON(t, root, "--diff", "--ref", "nope")
+	if code != checkExitUnanswered || report.Status != "unknown" || report.Error == "" || len(report.Violations) != 0 {
+		t.Errorf("exit %d, %+v", code, report)
+	}
+}

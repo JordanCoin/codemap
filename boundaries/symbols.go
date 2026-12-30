@@ -142,6 +142,7 @@ func (c *checker) symbols(files []string, find FindFunc, checked map[string]bool
 	sort.Strings(list)
 	scan, err := find(list, symbols)
 	if err != nil {
+		result.SymbolError = err
 		result.Unevaluated = append(result.Unevaluated, fmt.Sprintf("symbol rules in %d file(s): %v", len(list), err))
 		return
 	}

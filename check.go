@@ -85,7 +85,9 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		if *jsonMode {
-			report.Error = err.Error()
+			// Nothing was decided, whatever the scan had found by then.
+			report.Status, report.Error = boundaries.StatusUnknown, err.Error()
+			report.Violations, report.Preexisting = []boundaries.Violation{}, []boundaries.Violation{}
 			_ = writeIndentedJSON(stdout, report)
 		}
 		return checkExitUnanswered
@@ -152,8 +154,11 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 			if err != nil {
 				return fail(err)
 			}
-			added, old, _ := boundaries.Split(report.Violations, before, renamed)
+			added, old, _ := boundaries.Split(report.Violations, boundaries.Entries(before.Violations), renamed)
 			report.Violations, report.Preexisting = append([]boundaries.Violation{}, added...), append(report.Preexisting, old...)
+			if note := baseGapNote(base, before, result); note != "" && len(added) > 0 {
+				report.Notes = append(report.Notes, note)
+			}
 			if len(added) == 0 {
 				report.Status = result.WithoutViolations()
 			}
@@ -268,33 +273,57 @@ func resolveDiffBase(ctx context.Context, root, ref string) (diffBase, error) {
 // violationsAt runs today's rules on the tree of an older commit. It writes the
 // tree to a temporary directory through a private index, so the checkout, its
 // index and .git/worktrees are untouched.
-func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Config, filters scanner.Filters) ([]boundaries.Entry, map[string]string, error) {
+func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Config, filters scanner.Filters) (boundaries.Result, map[string]string, error) {
+	var none boundaries.Result
 	dir, err := os.MkdirTemp("", "codemap-check-*")
 	if err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	defer os.RemoveAll(dir)
 	tree := filepath.Join(dir, "tree")
 	if err := os.Mkdir(tree, 0o700); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index"), "GIT_LFS_SKIP_SMUDGE=1"}
 	if _, err := gitOutput(ctx, root, env, "read-tree", commit); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	if _, err := gitOutput(ctx, root, env, "checkout-index", "--all", "--prefix="+filepath.ToSlash(tree)+"/"); err != nil {
-		return nil, nil, err
+		return none, nil, err
 	}
 	result, err := checkTree(ctx, tree, rules, filters)
 	if err != nil {
-		return nil, nil, fmt.Errorf("at %s: %w", commit, err)
+		return none, nil, fmt.Errorf("at %s: %w", commit, err)
+	}
+	// Without this every old violation would be blamed on the branch.
+	if result.Coverage == analysis.CoverageUnavailable && len(result.Unevaluated) == 0 {
+		return none, nil, fmt.Errorf("no import could be read at %s, so old and new violations cannot be told apart: %s", commit, strings.Join(result.Gaps, "; "))
+	}
+	if result.SymbolError != nil {
+		return none, nil, fmt.Errorf("at %s: %w", commit, result.SymbolError)
 	}
 
 	info, err := scanner.GitDiffInfo(ctx, root, commit)
 	if err != nil {
-		return nil, nil, fmt.Errorf("git diff %s: %w", commit, err)
+		return none, nil, fmt.Errorf("git diff %s: %w", commit, err)
 	}
-	return boundaries.Entries(result.Violations), info.Renamed, nil
+	return result, info.Renamed, nil
+}
+
+// baseGapNote names what the scan of the base missed and today's did not: an
+// old violation there is listed as new.
+func baseGapNote(base diffBase, before, now boundaries.Result) string {
+	var gaps []string
+	known := slices.Concat(now.Gaps, now.NotChecked)
+	for _, gap := range slices.Concat(before.Gaps, before.NotChecked) {
+		if !slices.Contains(known, gap) {
+			gaps = append(gaps, gap)
+		}
+	}
+	if len(gaps) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("not read at %s (%.12s), so violations there count as new: %s", base.ref, base.commit, strings.Join(gaps, "; "))
 }
 
 // checkTree runs the rules on one tree. Without import rules it only lists the
