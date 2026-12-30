@@ -17,6 +17,8 @@ type FileInfo struct {
 	IsNew   bool   `json:"is_new,omitempty"`
 	Added   int    `json:"added,omitempty"`
 	Removed int    `json:"removed,omitempty"`
+	// RenamedFrom is the path the file had at the diff ref (diff mode only).
+	RenamedFrom string `json:"renamed_from,omitempty"`
 }
 
 // Project represents the root of the codebase for tree/skyline mode.
@@ -35,6 +37,13 @@ type Project struct {
 	// DiffTotals describes the whole diff when Files holds only a shown
 	// subset, so a renderer never presents the subset's counts as the total.
 	DiffTotals *DiffTotals `json:"diff_totals,omitempty"`
+	// Deleted and ChangedNotScanned are changed files that Files cannot hold:
+	// gone from disk, or ignored/filtered out of the scan (diff mode only).
+	Deleted           []string `json:"deleted,omitempty"`
+	ChangedNotScanned []string `json:"changed_not_scanned,omitempty"`
+	// CoverageStatus and CoverageNotes qualify Impact (diff mode only).
+	CoverageStatus string   `json:"coverage_status,omitempty"`
+	CoverageNotes  []string `json:"coverage_notes,omitempty"`
 	// ScanBound is set when the walk kept fewer files than matched, so Files
 	// is a prefix of the repository, not the repository (#186).
 	ScanBound *ScanBound `json:"scan_bound,omitempty"`

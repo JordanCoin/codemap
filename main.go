@@ -296,10 +296,21 @@ func main() {
 	flag.Parse()
 	refExplicit := false
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "ref" {
+		switch f.Name {
+		case "ref":
 			refExplicit = true
+		case "importers", "file":
+			// An unset shell variable must not fall through to the tree.
+			if f.Value.String() == "" {
+				fmt.Fprintf(os.Stderr, "Error: --%s needs a file path\n", f.Name)
+				os.Exit(2)
+			}
 		}
 	})
+	if *depthLimit < 0 {
+		fmt.Fprintln(os.Stderr, "Error: --depth must be 0 (unlimited) or more")
+		os.Exit(2)
+	}
 
 	if *helpMode {
 		fmt.Println("codemap - Generate a brain map of your codebase for LLM context")
@@ -438,7 +449,12 @@ func main() {
 	// ("codemap drift"), so fail with directions instead of a path-resolution error.
 	if _, statErr := os.Stat(root); os.IsNotExist(statErr) {
 		fmt.Fprintf(os.Stderr, "Error: path %q does not exist.\n", root)
-		fmt.Fprintln(os.Stderr, "If you meant a subcommand, run 'codemap --help' for the full list.")
+		// "codemap deps" and "codemap hubs" are flags; name the one meant.
+		if flag.Lookup(root) != nil || root == "help" {
+			fmt.Fprintf(os.Stderr, "Did you mean 'codemap --%s'?\n", root)
+		} else {
+			fmt.Fprintln(os.Stderr, "If you meant a subcommand, run 'codemap --help' for the full list.")
+		}
 		os.Exit(1)
 	}
 	if _, err := cmd.ValidateProjectPath(absRoot); err != nil {
@@ -514,6 +530,19 @@ func main() {
 		runHotspotsMode(absRoot, *jsonMode, filters)
 		return
 	}
+	if *jsonMode && *fileMode != "" {
+		runImportersMode(absRoot, *fileMode, true, filters)
+		return
+	}
+	if *jsonMode && *hubsMode {
+		report, err := codemapmcp.BuildHubsReport(context.Background(), absRoot, filters)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error building file graph: %v\n", err)
+			os.Exit(1)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		return
+	}
 	if *hubsMode || *fileMode != "" {
 		text, err := codemapmcp.HubsText(context.Background(), absRoot, filters)
 		if *fileMode != "" {
@@ -565,7 +594,9 @@ func main() {
 		if refExplicit && !*includeUntracked {
 			diffInfo.DropUntracked()
 		}
-		if len(diffInfo.Changed) == 0 {
+		// With --json the empty result falls through to the encoders below, so
+		// a caller always gets an object.
+		if len(diffInfo.Changed) == 0 && !*jsonMode {
 			fmt.Printf("No files changed vs %s\n", *diffRef)
 			os.Exit(0)
 		}
@@ -604,10 +635,12 @@ func main() {
 	}
 
 	// Filter to changed files if --diff specified (with diff info annotations)
-	var impact []scanner.ImpactInfo
+	var impact scanner.DiffImpact
+	var deleted, notScanned []string
 	var activeDiffRef string
 	if diffInfo != nil {
 		files = scanner.FilterToChangedWithInfo(files, diffInfo)
+		deleted, notScanned = diffInfo.Unlisted(files)
 		impact, err = scanner.AnalyzeImpact(context.Background(), absRoot, files)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error analyzing impact: %v\n", err)
@@ -624,11 +657,16 @@ func main() {
 		Animate:   *animateMode,
 		Files:     files,
 		DiffRef:   activeDiffRef,
-		Impact:    impact,
+		Impact:    impact.Impact,
 		Depth:     *depthLimit,
 		Only:      only,
 		Exclude:   exclude,
 		ScanBound: scanBound,
+
+		Deleted:           deleted,
+		ChangedNotScanned: notScanned,
+		CoverageStatus:    impact.CoverageStatus,
+		CoverageNotes:     impact.CoverageNotes,
 	}
 
 	// Render or output JSON

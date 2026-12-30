@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -228,35 +229,36 @@ func (c *GitIgnoreCache) ShouldIgnore(absPath string) bool {
 	relPath, _ := filepath.Rel(c.root, absPath)
 	// go-gitignore matches against forward-slash paths on every OS.
 	relPath = filepath.ToSlash(relPath)
-	parent := filepath.Dir(absPath)
-	if combined, ok := c.combined[parent]; ok {
-		return combined != nil && combined.MatchesPath(relPath)
-	}
+	matcher := c.matcherFor(filepath.Dir(absPath))
+	return matcher != nil && matcher.MatchesPath(relPath)
+}
 
-	// Collect directories from leaf to root
-	var dirs []string
-	for dir := filepath.Dir(absPath); ; dir = filepath.Dir(dir) {
-		dirs = append(dirs, dir)
-		if dir == c.root || dir == filepath.Dir(dir) {
-			break
+// matcherFor returns the matcher for files directly in dir: every ignore file
+// from root to dir combined, so a child's negation can override a parent rule.
+// A directory without its own ignore file shares its parent's matcher, because
+// compiling one per directory was most of a large repository's walk time.
+func (c *GitIgnoreCache) matcherFor(dir string) *ignore.GitIgnore {
+	if matcher, ok := c.combined[dir]; ok {
+		return matcher
+	}
+	parent := filepath.Dir(dir)
+	top := dir == c.root || dir == parent
+
+	var matcher *ignore.GitIgnore
+	if _, own := c.patterns[dir]; own {
+		var patterns []string
+		for d := dir; ; d = filepath.Dir(d) {
+			patterns = append(slices.Clone(c.patterns[d]), patterns...)
+			if d == c.root || d == filepath.Dir(d) {
+				break
+			}
 		}
+		matcher = ignore.CompileIgnoreLines(patterns...)
+	} else if !top {
+		matcher = c.matcherFor(parent)
 	}
-
-	// Combine all patterns from root to leaf into one gitignore.
-	// This allows negation patterns in child .gitignore to override parent rules.
-	var allPatterns []string
-	for i := len(dirs) - 1; i >= 0; i-- {
-		if patterns, ok := c.patterns[dirs[i]]; ok {
-			allPatterns = append(allPatterns, patterns...)
-		}
-	}
-
-	var combined *ignore.GitIgnore
-	if len(allPatterns) > 0 {
-		combined = ignore.CompileIgnoreLines(allPatterns...)
-	}
-	c.combined[parent] = combined
-	return combined != nil && combined.MatchesPath(relPath)
+	c.combined[dir] = matcher
+	return matcher
 }
 
 // IgnoredDirs are directories to skip during scanning

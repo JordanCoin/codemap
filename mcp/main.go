@@ -239,6 +239,7 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: get_structure - Get project tree view
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "get_structure",
+		Annotations:  readOnlyTool,
 		Description:  "Get the project structure as a tree view. Shows files organized by directory with language detection and file sizes; tests are folded into their same-directory source file and numbered sibling runs collapse to one pattern line. Hub counts are in the HUB FILES list below the tree. Use this to understand how a codebase is organized.",
 		OutputSchema: mustSchemaFor[StructureOutput](),
 	}, handleGetStructure)
@@ -246,6 +247,7 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: get_dependencies - Get dependency graph
 	dependenciesTool := &mcp.Tool{
 		Name:         "get_dependencies",
+		Annotations:  readOnlyTool,
 		Description:  "Get the dependency flow of a project. Shows external dependencies by language, internal import chains between files, hub files (most-imported), and function counts. Use this to understand how code connects and which files are most critical.",
 		OutputSchema: mustSchemaFor[scanner.DepsProject](),
 	}
@@ -254,6 +256,7 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: get_diff - Get changed files with impact analysis
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "get_diff",
+		Annotations:  readOnlyTool,
 		Description:  "Get files changed compared to a git branch, with line counts and impact analysis showing which changed files are imported by others. Use this to understand what work has been done and what might break.",
 		OutputSchema: mustSchemaFor[DiffOutput](),
 	}, handleGetDiff)
@@ -261,12 +264,14 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: find_file - Find files by pattern
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "find_file",
+		Annotations: readOnlyTool,
 		Description: "Find files in a project matching a name pattern. Returns file paths with their sizes and languages.",
 	}, handleFindFile)
 
 	// Tool: get_importers - Find what imports a file
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "get_importers",
+		Annotations:  readOnlyTool,
 		Description:  "Find all files that import/depend on a specific file. Use this to understand the impact of changing a file.",
 		OutputSchema: mustSchemaFor[ImportersOutput](),
 	}, handleGetImporters)
@@ -274,18 +279,21 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: find - Rank files against a query using paths and function names
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "find",
+		Annotations: readOnlyTool,
 		Description: "Rank project files by how well their path and function/type names match a query (lexical BM25 over split identifiers). Good for \"where is X defined\" when the query uses words from the code's names. Each hit reports importer count and hub status, so it also says how risky the file is to edit. Also scores file contents; hits that matched only in a body are tagged \"(body)\". For a free-text symptom, grep the body text too.",
 	}, handleFind)
 
 	// Tool: status - Verify MCP connection
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "status",
+		Annotations: readOnlyTool,
 		Description: "Check codemap MCP server status. Returns version and confirms local filesystem access is available.",
 	}, statusHandler(guidance))
 
 	// Tool: list_projects - Discover projects in a directory
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_projects",
+		Annotations: readOnlyTool,
 		Description: "List project directories under a parent path. Use this to discover projects when you only know the general location (e.g., ~/Code) but not the exact folder name. Optionally filter by pattern to find specific projects. Returns directory names with file counts and primary language.",
 	}, handleListProjects)
 
@@ -306,6 +314,7 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: get_activity - Get recent coding activity
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_activity",
+		Annotations: readOnlyTool,
 		Description: "Get recent coding activity for a watched project. Shows what files were edited, when, and how much changed. Use this to understand what the user has been working on. Returns hot files, recent changes, and session summary.",
 	}, handleGetActivity)
 
@@ -314,23 +323,27 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: get_hubs - Get critical hub files
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_hubs",
+		Annotations: readOnlyTool,
 		Description: "Get all hub files in a project (files imported by 3+ other files). These are the critical files where changes have the most impact. Use this before making changes to understand what's important.",
 	}, handleGetHubs)
 
 	// Tool: get_file_context - Get full context for a file
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_file_context",
+		Annotations: readOnlyTool,
 		Description: "Get complete dependency context for a specific file: what it imports, what imports it, whether it's a hub, and all connected files. Use this before editing a file to understand its role in the codebase.",
 	}, handleGetFileContext)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "get_topology",
+		Annotations:  readOnlyTool,
 		Description:  "Get project/module topology from build manifests, including module dependencies, dependents, hubs, membership, evidence, and coverage. Existing file dependency tools remain file-only.",
 		OutputSchema: topologyOutputSchema[TopologyOutput](),
 	}, handleGetTopology)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "get_module_context",
+		Annotations:  readOnlyTool,
 		Description:  "Get dependency context for one exact module ID, unique module name, or repository-relative file owner. Ambiguous names and ownership return candidate IDs without guessing.",
 		OutputSchema: topologyOutputSchema[ModuleContextOutput](),
 	}, handleGetModuleContext)
@@ -345,6 +358,7 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: get_working_set - Get current session's working set
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_working_set",
+		Annotations: readOnlyTool,
 		Description: "Get the current session's working set: files actively being edited, ranked by edit frequency. Shows edit count, net line delta, hub status, and importer count per file. Use this to understand what the user is actively working on right now.",
 	}, handleGetWorkingSet)
 
@@ -353,12 +367,14 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: list_skills - List available skills (metadata only)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_skills",
+		Annotations: readOnlyTool,
 		Description: "List all available skills with their names, descriptions, keywords, and source (builtin/project/global). Returns metadata only — use get_skill for full instructions.",
 	}, handleListSkills)
 
 	// Tool: get_skill - Get full skill instructions
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_skill",
+		Annotations: readOnlyTool,
 		Description: "Load the full instructions for a specific skill by name. Returns the complete markdown body with step-by-step guidance. Use after list_skills to get detailed guidance for a task.",
 	}, handleGetSkill)
 
@@ -619,6 +635,7 @@ func handleGetDiff(ctx context.Context, req *mcp.CallToolRequest, input DiffInpu
 	}
 
 	files = scanner.FilterToChangedWithInfo(files, diffInfo)
+	deleted, notScanned := diffInfo.Unlisted(files)
 	impact, err := scanner.AnalyzeImpact(ctx, absRoot, files)
 	if err != nil {
 		if cancelled := cancellationResult(ctx, "Impact analysis"); cancelled != nil {
@@ -632,7 +649,12 @@ func handleGetDiff(ctx context.Context, req *mcp.CallToolRequest, input DiffInpu
 		Mode:    "tree",
 		Files:   files,
 		DiffRef: ref,
-		Impact:  impact,
+		Impact:  impact.Impact,
+
+		Deleted:           deleted,
+		ChangedNotScanned: notScanned,
+		CoverageStatus:    impact.CoverageStatus,
+		CoverageNotes:     impact.CoverageNotes,
 	}
 
 	var buf bytes.Buffer
@@ -1441,19 +1463,10 @@ func HubsText(ctx context.Context, absRoot string, filters scanner.Filters) (str
 		return "", err
 	}
 
-	hubs := fg.HubFiles()
-	if len(hubs) == 0 {
+	entries := rankedHubEntries(fg)
+	if len(entries) == 0 {
 		return "No hub files found (no files with 3+ importers)." + mcpCoverageText(fg.Coverage) + hiddenSourceText(ctx, absRoot, filters), nil
 	}
-
-	// Sort by importer count
-	sort.Slice(hubs, func(i, j int) bool {
-		if len(fg.Importers[hubs[i]]) != len(fg.Importers[hubs[j]]) {
-			return len(fg.Importers[hubs[i]]) > len(fg.Importers[hubs[j]])
-		}
-		return hubs[i] < hubs[j]
-	})
-	entries := scanner.CollapseGoPackageHubs(hubs, fg.Importers)
 
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("=== Hub Files (%d total) ===\n", len(entries)))
@@ -1475,6 +1488,48 @@ func HubsText(ctx context.Context, absRoot string, filters scanner.Filters) (str
 	}
 
 	return sb.String() + mcpCoverageText(fg.Coverage) + hiddenSourceText(ctx, absRoot, filters), nil
+}
+
+// readOnlyTool marks tools that only read the project, so a client can run them
+// in parallel and without a permission prompt. get_handoff (save=true writes
+// files) and the watch controls do not carry it.
+var readOnlyTool = &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(bool)}
+
+// rankedHubEntries lists the hubs by importer count, then path, with each Go
+// package collapsed to one entry.
+func rankedHubEntries(fg *scanner.FileGraph) []scanner.HubEntry {
+	hubs := fg.HubFiles()
+	sort.Slice(hubs, func(i, j int) bool {
+		if len(fg.Importers[hubs[i]]) != len(fg.Importers[hubs[j]]) {
+			return len(fg.Importers[hubs[i]]) > len(fg.Importers[hubs[j]])
+		}
+		return hubs[i] < hubs[j]
+	})
+	return scanner.CollapseGoPackageHubs(hubs, fg.Importers)
+}
+
+// HubsReport is the --hubs --json document.
+type HubsReport struct {
+	Root           string             `json:"root"`
+	Mode           string             `json:"mode"`
+	Hubs           []scanner.HubEntry `json:"hubs"`
+	CoverageStatus string             `json:"coverage_status"`
+	CoverageNotes  []string           `json:"coverage_notes"`
+}
+
+// BuildHubsReport is the structured form of HubsText.
+func BuildHubsReport(ctx context.Context, absRoot string, filters scanner.Filters) (HubsReport, error) {
+	fg, err := scanner.BuildFileGraph(ctx, absRoot, filters)
+	if err != nil {
+		return HubsReport{}, err
+	}
+	return HubsReport{
+		Root:           absRoot,
+		Mode:           "hubs",
+		Hubs:           rankedHubEntries(fg),
+		CoverageStatus: string(fg.Coverage.EffectiveStatus()),
+		CoverageNotes:  append([]string{}, fg.Coverage.Notes...),
+	}, nil
 }
 
 func hiddenSourceText(ctx context.Context, root string, filters scanner.Filters) string {

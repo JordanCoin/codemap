@@ -553,9 +553,9 @@ func printHubTrailer(w io.Writer, project scanner.Project) {
 		width = max(width, len(fmt.Sprint(h.Importers)))
 	}
 	for _, h := range shown {
-		fmt.Fprintf(w, "  ←%*d  %s%s\n", width, h.Importers, h.Path, strings.Replace(locLabel(project.LineCounts, h.Path), " ", "  ", 1))
+		fmt.Fprintf(w, "  ←%*d  %s%s\n", width, h.Importers, displayPath(h.Path), strings.Replace(locLabel(project.LineCounts, h.Path), " ", "  ", 1))
 	}
-	fmt.Fprintf(w, "Next: codemap --deps · codemap --importers %s\n", project.Hubs[0].Files[0])
+	fmt.Fprintf(w, "Next: codemap --deps · codemap --importers %s\n", displayPath(project.Hubs[0].Files[0]))
 }
 
 const maxTrailerHubs = 10

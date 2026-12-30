@@ -62,6 +62,13 @@ type blastRadiusDiff struct {
 	Exclude           []string             `json:"exclude,omitempty"`
 	ChangedFilesTotal int                  `json:"changed_files_total"`
 	DiffTotals        *scanner.DiffTotals  `json:"diff_totals,omitempty"`
+	Deleted           []string             `json:"deleted,omitempty"`
+	ChangedNotScanned []string             `json:"changed_not_scanned,omitempty"`
+}
+
+// hasUnlisted reports changed files that Files does not hold.
+func (d blastRadiusDiff) hasUnlisted() bool {
+	return len(d.Deleted)+len(d.ChangedNotScanned) > 0
 }
 
 type blastRadiusDeps struct {
@@ -474,23 +481,34 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 	// file graph below. Previously each of those triggered its own full-repo
 	// ScanForDeps, tripling latency on large repositories.
 	var scanOutcome scanner.ScanOutcome
+	var fg *scanner.FileGraph
+	var impact []scanner.ImpactInfo
 	if diffTotal > 0 {
 		scanOutcome, err = scanForDepsOutcomeWithHint(absRoot, filters)
 		if err != nil {
 			return blastRadiusBundle{}, err
 		}
+		fg, err = scanner.BuildFileGraphFromOutcome(context.Background(), absRoot, scanOutcome, filters)
+		if err != nil {
+			return blastRadiusBundle{}, err
+		}
+		impact = scanner.AnalyzeImpactFromGraph(changedFiles, scanOutcome.Analyses, fg)
 	}
 	analyses := scanOutcome.Analyses
+	deleted, notScanned := diffInfo.Unlisted(changedFiles)
 
 	diffProject := scanner.Project{
 		Root:    absRoot,
 		Mode:    "tree",
 		Files:   changedFiles,
 		DiffRef: ref,
-		Impact:  scanner.AnalyzeImpactFromAnalyses(changedFiles, analyses),
+		Impact:  impact,
 		Depth:   cfg.Depth,
 		Only:    cfg.Only,
 		Exclude: cfg.Exclude,
+
+		Deleted:           deleted,
+		ChangedNotScanned: notScanned,
 	}
 	diffCapped := capBlastRadiusProject(diffProject, limits.MaxChangedFiles)
 
@@ -519,11 +537,6 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 			return blastRadiusBundle{}, err
 		}
 		depsTotal = len(depsProject.Files)
-
-		fg, err := scanner.BuildFileGraphFromOutcome(context.Background(), absRoot, scanOutcome, filters)
-		if err != nil {
-			return blastRadiusBundle{}, err
-		}
 
 		// Carry scan provenance into the deps project so a fail-closed scan
 		// never reads as an empty, complete dependency graph.
@@ -576,6 +589,8 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 			Exclude:           diffCapped.Exclude,
 			ChangedFilesTotal: diffTotal,
 			DiffTotals:        diffCapped.DiffTotals,
+			Deleted:           diffCapped.Deleted,
+			ChangedNotScanned: diffCapped.ChangedNotScanned,
 		},
 		Deps: blastRadiusDeps{
 			Root:              depsCapped.Root,
@@ -611,26 +626,24 @@ func capBlastRadiusProject(project scanner.Project, max int) scanner.Project {
 	}
 	project.DiffTotals = totals
 	project.Files = append([]scanner.FileInfo(nil), project.Files[:max]...)
-	// Impact is an independent, usage-sorted list keyed by basename; filter it to
+	// Impact is an independent, usage-sorted list keyed by path; filter it to
 	// the files actually shown rather than slicing it by the changed-file cap,
 	// which would drop or mis-attribute the diff impact footer.
 	project.Impact = filterImpactToShownFiles(project.Impact, project.Files)
 	return project
 }
 
-// filterImpactToShownFiles keeps only impact entries whose basename matches a
-// shown changed file (or its directory, for package-style imports).
+// filterImpactToShownFiles keeps only impact entries that name a shown changed
+// file, or its directory for a Go package.
 func filterImpactToShownFiles(impact []scanner.ImpactInfo, files []scanner.FileInfo) []scanner.ImpactInfo {
 	if len(impact) == 0 {
 		return impact
 	}
 	allowed := make(map[string]bool, len(files)*2)
 	for _, f := range files {
-		allowed[filepath.Base(f.Path)] = true
-		dir := filepath.Dir(f.Path)
-		if dir != "." && dir != "" {
-			allowed[filepath.Base(dir)] = true
-		}
+		slashPath := filepath.ToSlash(f.Path)
+		allowed[slashPath] = true
+		allowed[path.Dir(slashPath)+"/"] = true
 	}
 	var filtered []scanner.ImpactInfo
 	for _, imp := range impact {
@@ -1057,6 +1070,9 @@ func buildBlastRadiusRendered(diffProject scanner.Project, depsProject scanner.D
 				Deps: "Changed files omitted by --max-changed-files.\n",
 			}
 		}
+		if notes := render.DiffNotes(diffProject); notes != "" {
+			return blastRadiusRendered{Diff: notes, Deps: "No changed source files to analyze.\n"}
+		}
 		return blastRadiusRendered{
 			Diff: fmt.Sprintf("No files changed vs %s\n", ref),
 			Deps: "No changed source files to analyze.\n",
@@ -1134,6 +1150,9 @@ func renderBlastRadiusMarkdown(bundle blastRadiusBundle) string {
 
 	if bundle.Summary.ChangedFilesTotal == 0 {
 		empty := fmt.Sprintf("## No Changes\n\n- No files changed vs `%s`.\n- Dependency, snippet, and importer sections are omitted.\n", bundle.Ref)
+		if bundle.Diff.hasUnlisted() {
+			empty = "## No Scanned Files Changed\n\n" + bundle.Rendered.Diff
+		}
 		builder.Append(empty, "no changes")
 		return builder.String()
 	}
@@ -1252,6 +1271,9 @@ func renderBlastRadiusText(bundle blastRadiusBundle) string {
 
 	if bundle.Summary.ChangedFilesTotal == 0 {
 		empty := fmt.Sprintf("[no_changes]\nNo files changed vs %s.\nDependency, snippet, and importer sections are omitted.\n", bundle.Ref)
+		if bundle.Diff.hasUnlisted() {
+			empty = "[no_scanned_files_changed]\n" + bundle.Rendered.Diff
+		}
 		builder.Append(empty, "no changes")
 		return builder.String()
 	}

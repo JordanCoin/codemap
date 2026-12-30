@@ -247,9 +247,10 @@ func TestEvidencePastSizeCapReadsPartial(t *testing.T) {
 }
 
 func TestDiffImpactSeesDynamicShellImports(t *testing.T) {
-	impact := AnalyzeImpactFromAnalyses(
+	impact := AnalyzeImpactFromGraph(
 		[]FileInfo{{Path: "lib/b.sh"}},
 		[]FileAnalysis{{Path: "a.sh", Language: "bash", References: []ImportReference{{Path: "${DIR}/lib/b.sh", Kind: bashDynamicImport}}}},
+		&FileGraph{},
 	)
 	if len(impact) != 1 || impact[0].UsedBy != 1 {
 		t.Fatalf("impact = %+v, want one use of b.sh", impact)
