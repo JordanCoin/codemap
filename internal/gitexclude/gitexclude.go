@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"codemap/internal/runtimefile"
@@ -45,6 +46,10 @@ func InfoExcludePath(root string) (string, error) {
 	return filepath.Join(commonDir, "info", "exclude"), nil
 }
 
+// ignoreRule splits check-ignore's <source>:<line>:<pattern>. A Windows source
+// has a colon of its own.
+var ignoreRule = regexp.MustCompile(`^.*?:\d+:(.*)$`)
+
 // CheckIgnored reports whether git would ignore path at root and, if so, the
 // <source>:<line>:<pattern> rule that matched, across every ignore source
 // (tracked .gitignore, local exclude, global excludes, parent repos).
@@ -56,6 +61,10 @@ func CheckIgnored(root, path string) (bool, string, error) {
 		line := strings.TrimSpace(string(out))
 		if i := strings.IndexByte(line, '\t'); i >= 0 {
 			line = line[:i]
+		}
+		// With -v git also exits 0 when the last matching rule is a "!" one.
+		if rule := ignoreRule.FindStringSubmatch(line); rule != nil && strings.HasPrefix(rule[1], "!") {
+			return false, "", nil
 		}
 		return true, line, nil
 	}

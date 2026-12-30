@@ -124,3 +124,15 @@ func TestTrackedStateFiles(t *testing.T) {
 		t.Fatalf("tracked = %v, want 2 entries", files)
 	}
 }
+
+func TestCheckIgnoredReadsNegatedRules(t *testing.T) {
+	clone := freshClone(t)
+	if err := os.WriteFile(filepath.Join(clone, ".gitignore"), []byte(".codemap/*\n!.codemap/boundaries.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{".codemap/boundaries.json": false, ".codemap/state.json": true, "main.go": false} {
+		if got, rule, err := CheckIgnored(clone, path); err != nil || got != want {
+			t.Errorf("%s: ignored = %v (%s), %v; want %v", path, got, rule, err, want)
+		}
+	}
+}
