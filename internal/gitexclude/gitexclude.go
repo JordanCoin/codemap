@@ -1,6 +1,6 @@
 // Package gitexclude keeps an in-repo .codemap/ out of `git status` without
 // touching the repo's own ignore files: .codemap/ carries its own .gitignore
-// that leaves only config.json, boundaries.json and skills/ committable.
+// that leaves only config.json, the boundaries files and skills/ committable.
 package gitexclude
 
 import (
@@ -84,12 +84,13 @@ func LocalEntry(root string) (string, bool, error) {
 }
 
 // StateIgnore is the .codemap/.gitignore codemap writes: machine state stays
-// out of git while config.json, boundaries.json and skills/ stay committable.
+// out of git while config.json, the boundaries files and skills/ stay committable.
 const StateIgnore = `# Written by codemap. Machine state stays out of git; config and skills can be committed.
 *
 !.gitignore
 !config.json
 !boundaries.json
+!boundaries-baseline.json
 !skills/
 !skills/**
 `

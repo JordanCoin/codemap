@@ -149,10 +149,14 @@ func (c *checker) symbols(files []string, find FindFunc, checked map[string]bool
 	for _, file := range list {
 		checked[file] = true
 	}
+	result.SymbolGaps = map[string]bool{}
 	for _, gap := range []struct {
 		files []string
 		why   string
 	}{{scan.Unparsed, "a syntax error"}, {scan.LongLines, "a line over 16 KiB"}, {scan.UnnamedImports, "an import whose package name the path does not show; give it an alias"}} {
+		for _, file := range gap.files {
+			result.SymbolGaps[file] = true
+		}
 		if len(gap.files) > 0 {
 			result.NotChecked = append(result.NotChecked, fmt.Sprintf("symbol rules in %d file(s) with %s (first: %s)", len(gap.files), gap.why, gap.files[0]))
 		}

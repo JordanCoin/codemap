@@ -314,6 +314,84 @@ func TestCheckExplain(t *testing.T) {
 	}
 }
 
+func TestCheckBaseline(t *testing.T) {
+	root := makeElectronRepo(t)
+	const app = "electron/renderer/app.ts"
+	file := filepath.Join(root, ".codemap", "boundaries-baseline.json")
+	writeCheckFiles(t, root, map[string]string{
+		".codemap/boundaries.json":   timerRules,
+		app:                          "import '../main/git'\nsetTimeout(() => {}, 0)\n",
+		"electron/renderer/list.tsx": "import './app'\nsetTimeout(() => {}, 0)\n",
+	})
+	if code, _, stderr := runSub(t, checkCommand, root, "--baseline", "prune"); code != checkExitUnanswered || !strings.Contains(stderr, "no baseline at") {
+		t.Errorf("prune without a baseline: exit %d, %s", code, stderr)
+	}
+	code, out, stderr := runSub(t, checkCommand, root, "--baseline", "write")
+	if code != checkExitPass || !strings.Contains(stderr, "3 violation(s), 3 added, 0 removed") || !strings.Contains(out, "PASS: 0 new violation(s), 3 baseline (codemap check --debt lists them)") {
+		t.Fatalf("write: exit %d\n%s%s", code, out, stderr)
+	}
+	first, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An old violation that moved is still old; a second one is new.
+	writeCheckFiles(t, root, map[string]string{app: "// moved\nimport '../main/git'\nsetTimeout(() => {}, 0)\nsetTimeout(() => {}, 9)\n"})
+	code, out, _ = runSub(t, checkCommand, root)
+	if code != checkExitViolation || !strings.Contains(out, "NEW no-timers: "+app+":4 calls setTimeout") || strings.Contains(out, app+":3") || !strings.Contains(out, "FAIL: 1 new violation(s), 3 baseline") {
+		t.Errorf("one new: exit %d\n%s", code, out)
+	}
+	// Pruning never accepts a violation.
+	if code, _, stderr = runSub(t, checkCommand, root, "--baseline", "prune"); code != checkExitViolation || !strings.Contains(stderr, "0 removed; 1 new violation(s) not added") {
+		t.Errorf("prune with a new one: exit %d, %s", code, stderr)
+	}
+	if after, _ := os.ReadFile(file); !bytes.Equal(first, after) {
+		t.Errorf("prune changed the entries:\n%s\n%s", first, after)
+	}
+
+	// Debt ranks app.ts first: list.tsx imports it.
+	code, out, _ = runSub(t, checkCommand, root, "--debt")
+	want := "no-timers: 2 in 2 file(s)\n  " + app + ":3 · 1 importer(s)\n  electron/renderer/list.tsx:2 · 0 importer(s)\nrenderer-imports-main: 1 in 1 file(s)\n  " + app + ":2 · 1 importer(s)\nNot listed: 1 new violation(s)"
+	if code != checkExitPass || !strings.Contains(out, want) {
+		t.Errorf("debt: exit %d\n%s", code, out)
+	}
+
+	writeCheckFiles(t, root, map[string]string{app: "export const a = 1\n"})
+	if code, out, _ = runSub(t, checkCommand, root); code != checkExitPass || !strings.Contains(out, "Fixed since the baseline: 2; drop them with: codemap check --baseline prune") {
+		t.Errorf("fixed: exit %d\n%s", code, out)
+	}
+	if code, out, _ = runSub(t, checkCommand, root, "--strict-baseline"); code != checkExitViolation || !strings.Contains(out, "BASELINE no-timers: electron/renderer/list.tsx:2") || !strings.Contains(out, "FAIL: 0 new") {
+		t.Errorf("--strict-baseline: exit %d\n%s", code, out)
+	}
+	if code, _, stderr = runSub(t, checkCommand, root, "--baseline", "prune"); code != checkExitPass || !strings.Contains(stderr, "1 violation(s), 2 removed") {
+		t.Errorf("prune: exit %d, %s", code, stderr)
+	}
+}
+
+// A branch must not pass by recording the violation it adds.
+func TestCheckDiffIgnoresTheBaseline(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": timerRules})
+	commitAllMainTest(t, root)
+	runGitMainTestCmd(t, root, "checkout", "-b", "feature")
+	writeCheckFiles(t, root, map[string]string{"electron/renderer/app.ts": "setTimeout(() => {}, 0)\n"})
+	if code, _, stderr := runSub(t, checkCommand, root, "--baseline", "write"); code != checkExitPass {
+		t.Fatalf("write: exit %d, %s", code, stderr)
+	}
+	if code, out, _ := runSub(t, checkCommand, root, "--diff"); code != checkExitViolation || !strings.Contains(out, "NEW no-timers") {
+		t.Errorf("--diff: exit %d\n%s", code, out)
+	}
+	for _, args := range [][]string{{"--diff", "--debt"}, {"--diff", "--baseline", "write"}, {"--baseline", "wriet"}, {"--baseline-file", "missing.json"}, {"--baseline", "write", "--debt"}} {
+		if code, _, _ := runSub(t, checkCommand, root, args...); code != checkExitUnanswered {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries-baseline.json": `{"violations":[]}`})
+	if code, _, stderr := runSub(t, checkCommand, root); code != checkExitUnanswered || !strings.Contains(stderr, "schema") {
+		t.Errorf("damaged baseline: exit %d, %s", code, stderr)
+	}
+}
+
 // A second file in a Go package, or a renamed package directory, changes how
 // the target prints. Neither makes the old import a new violation.
 func TestCheckDiffKeepsGoPackageIdentity(t *testing.T) {
@@ -399,5 +477,54 @@ func TestCheckSymbolRulesLeaveNoSilentGap(t *testing.T) {
 	writeCheckFiles(t, root, many)
 	if code, report := checkJSON(t, root, "--strict"); code != checkExitUnanswered || !strings.Contains(strings.Join(report.NotChecked, ""), "past max_files") {
 		t.Errorf("max_files: exit %d, %+v", code, report)
+	}
+}
+
+// Only a file that was read shows that a violation is fixed.
+func TestCheckBaselineKeepsWhatWasNotRead(t *testing.T) {
+	root := makeElectronRepo(t)
+	const app = "electron/renderer/app.ts"
+	file := filepath.Join(root, ".codemap", "boundaries-baseline.json")
+	writeCheckFiles(t, root, map[string]string{
+		".codemap/boundaries.json": timerRules,
+		app:                        "import '../main/git'\nsetTimeout(() => {}, 0)\n",
+	})
+	if code, _, stderr := runSub(t, checkCommand, root, "--baseline", "write"); code != checkExitPass {
+		t.Fatalf("write: exit %d, %s", code, stderr)
+	}
+	first, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeCheckFiles(t, root, map[string]string{app: "import '../main/git'\nsetTimeout(() => {}, 0) //" + strings.Repeat("x", 17<<10) + "\n"})
+	for _, mode := range []string{"write", "prune"} {
+		_, _, stderr := runSub(t, checkCommand, root, "--baseline", mode)
+		if after, _ := os.ReadFile(file); !bytes.Equal(first, after) || !strings.Contains(stderr, "1 kept because their files were not read (first: "+app+")") {
+			t.Errorf("%s with a line that is too long: %s\n%s", mode, stderr, after)
+		}
+	}
+	writeCheckFiles(t, root, map[string]string{app: "import '../main/git'\nsetTimeout(() => {}, 0)\n", ".codemap/config.json": `{"max_files": 1}`})
+	runSub(t, checkCommand, root, "--baseline", "write")
+	if after, _ := os.ReadFile(file); !bytes.Equal(first, after) {
+		t.Errorf("write past max_files:\n%s", after)
+	}
+	if err := os.Remove(filepath.Join(root, ".codemap/config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without ast-grep no import is read, and an empty result proves nothing.
+	unavailable := t.TempDir()
+	if git, err := exec.LookPath("git"); err != nil {
+		t.Fatal(err)
+	} else if err := os.Symlink(git, filepath.Join(unavailable, "git")); err != nil {
+		t.Skip("symlinks not available")
+	}
+	t.Setenv("PATH", unavailable)
+	if code, _, stderr := runSub(t, checkCommand, root, "--baseline", "write"); code != checkExitUnanswered {
+		t.Errorf("write without ast-grep: exit %d, %s", code, stderr)
+	}
+	if after, _ := os.ReadFile(file); !bytes.Equal(first, after) {
+		t.Errorf("write without ast-grep:\n%s", after)
 	}
 }

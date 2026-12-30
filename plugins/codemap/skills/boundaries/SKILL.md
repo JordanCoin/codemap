@@ -17,7 +17,9 @@ description: Keep architecture boundaries with codemap check. Use before committ
    - `2`: not evaluated. Fix what the message names; this is not a pass.
 4. Apply the `fix:` line of the violation. If a rule has none, fix an import at the last hop: move the shared code to a layer both sides may import, or pass the value in from the caller.
 
-Do not get past a failure by adding a comment, wrapping the banned function, widening a pattern, deleting a rule, or adding an `allow` or `except` entry. Those change the architecture, so ask the user first.
+Do not get past a failure by adding a comment, wrapping the banned function, widening a pattern, deleting a rule, adding an `allow` or `except` entry, or running `--baseline write`. Those change the architecture, so ask the user first.
+
+Leave violations marked `BASELINE`, or counted as baseline, alone unless asked. If you fixed one, run `codemap check --baseline prune`. When asked to clean up, start at the top of `codemap check --debt`: those files are imported most, so their patterns get copied most.
 
 ## When the repo has none
 
@@ -27,8 +29,8 @@ If the user keeps correcting the same import or function, offer a rule instead o
 2. `codemap layers --suggest` drafts a config from today's import directions. It is a draft: show it to the user and keep only the rules they choose.
 3. Use `"transitive": true` when any route is a bug (server code in a browser bundle). Leave it off when a layer in between is the intended route.
 4. For a banned function, add a `forbid_symbols` rule with an `id`, `symbol`, `in`, `reason` and `fix`.
-5. Run `codemap check` and report existing violations. Do not fix them unasked.
+5. Run `codemap check` and report existing violations. Do not fix them unasked. If the user wants the rule but not the cleanup, `codemap check --baseline write` records them so that only new ones fail.
 
 ## Parsing it
 
-`codemap check --json` has `status` (`pass`, `fail`, `unknown`), `violations`, `preexisting` (with `--diff`), `coverage`, `not_checked` and `unevaluated`. Each violation has `kind` (`import` or `symbol`), `rule` (with `id` and `fix`), `from_file` and `line`, then `to` and `chain`, or `symbol`.
+`codemap check --json` has `status` (`pass`, `fail`, `unknown`), `violations`, `preexisting` (with `--diff`), `baseline`, `coverage`, `not_checked` and `unevaluated`. Each violation has `kind` (`import` or `symbol`), `rule` (with `id` and `fix`), `from_file` and `line`, then `to` and `chain`, or `symbol`.
