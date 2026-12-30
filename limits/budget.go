@@ -6,10 +6,6 @@ const (
 	// Shared text response budgets.
 	MaxStructureOutputBytes = MaxContextOutputBytes
 	MaxDiffOutputBytes      = 30000
-	// MaxTreeOutputBytes caps `codemap .` when no --depth is given. Claude Code
-	// cuts shell output at 30,000 characters by default; the difference leaves
-	// room for the notes printed after the tree.
-	MaxTreeOutputBytes      = 28000
 	MaxHandoffCompactBytes  = 3000
 	MaxHandoffMarkdownBytes = 20000
 	MaxHandoffDetailBytes   = 12000

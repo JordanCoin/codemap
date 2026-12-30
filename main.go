@@ -294,13 +294,11 @@ func main() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Run 'codemap --help' for usage.")
 	}
 	flag.Parse()
-	refExplicit, depthExplicit := false, false
+	refExplicit := false
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "ref":
 			refExplicit = true
-		case "depth", "d":
-			depthExplicit = true
 		case "importers", "file":
 			// An unset shell variable must not fall through to the tree.
 			if f.Value.String() == "" {
@@ -331,7 +329,7 @@ func main() {
 		fmt.Println("  --diff              Only show files changed vs main")
 		fmt.Println("  --ref <branch>      Branch to compare against (default: main)")
 		fmt.Println("  --include-untracked With --diff --ref: also list untracked files")
-		fmt.Println("  --depth, -d <n>     Tree depth, 0 = everything (default: the deepest tree under 28KB)")
+		fmt.Println("  --depth, -d <n>     Limit tree depth (0 = unlimited)")
 		fmt.Println("  --only <exts>       Only show files with these extensions (e.g., 'swift,go')")
 		fmt.Println("  --exclude <patterns> Exclude paths matching patterns (e.g., '.xcassets,Fonts')")
 		fmt.Println("  --stdin             Read JSON file manifest from stdin (use with --deps)")
@@ -498,7 +496,7 @@ func main() {
 		only = projCfg.Only
 	}
 	exclude = config.MergeExcludes(projCfg.Exclude, exclude)
-	if !depthExplicit && projCfg.Depth > 0 {
+	if *depthLimit == 0 && projCfg.Depth > 0 {
 		*depthLimit = projCfg.Depth
 	}
 	if *maxFiles == 0 {
@@ -689,12 +687,7 @@ func main() {
 				project.HubListMax = 3
 			}
 		}
-		// Naming a depth asks for that tree, whatever its size.
-		if diffInfo == nil && !depthExplicit {
-			render.TreeWithin(os.Stdout, project, limits.MaxTreeOutputBytes)
-		} else {
-			render.Tree(os.Stdout, project)
-		}
+		render.Tree(os.Stdout, project)
 		if autoNote != "" {
 			fmt.Println(autoNote)
 		}
