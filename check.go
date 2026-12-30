@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"codemap/analysis"
@@ -42,6 +44,7 @@ type checkReport struct {
 	Violations  []boundaries.Violation `json:"violations"`
 	Preexisting []boundaries.Violation `json:"preexisting"`
 	Unevaluated []string               `json:"unevaluated,omitempty"`
+	NotChecked  []string               `json:"not_checked,omitempty"`
 	UnusedAllow []string               `json:"unused_allow,omitempty"`
 	Notes       []string               `json:"notes,omitempty"`
 	Coverage    checkCoverage          `json:"coverage"`
@@ -49,6 +52,7 @@ type checkReport struct {
 	Transitive  int                    `json:"transitive_rules"`
 	Files       int                    `json:"files_checked"`
 	Edges       int                    `json:"edges_checked"`
+	SymbolRules int                    `json:"symbol_rules"`
 	Outside     int                    `json:"source_files_outside_rules"`
 }
 
@@ -57,12 +61,13 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 	fs.SetOutput(stderr)
 	diff := fs.Bool("diff", false, "Fail only on violations that are not at the merge base with --ref")
 	ref := fs.String("ref", "", "With --diff: branch or commit to compare against (default: main, else origin/main, master, origin/master)")
-	strict := fs.Bool("strict", false, "Exit 2, not 0, when nothing is violated but an import edge is missing")
+	strict := fs.Bool("strict", false, "Exit 2, not 0, when nothing is violated but an import edge is missing or a file could not be checked")
+	explain := fs.String("explain", "", "Print one rule by id, or the rules that cover a file, without checking anything")
 	jsonMode := fs.Bool("json", false, "Emit a single JSON object")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: codemap check [options]")
 		fmt.Fprintln(stderr)
-		fmt.Fprintln(stderr, "Enforce the import rules in .codemap/boundaries.json over the resolved import graph.")
+		fmt.Fprintln(stderr, "Enforce the import and symbol rules in .codemap/boundaries.json.")
 		fmt.Fprintln(stderr, "Exit codes: 0 no violation, 1 violation, 2 could not evaluate.")
 		fmt.Fprintln(stderr, "Start one with: codemap layers --suggest")
 		fmt.Fprintln(stderr)
@@ -102,7 +107,13 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 		return fail(err)
 	}
 	report.Config = configPath
-	report.Rules = len(rules.Forbid)
+	if *explain != "" {
+		if *diff || *strict {
+			return fail(errors.New("--explain runs no check, so it takes no --diff or --strict"))
+		}
+		return explainRules(stdout, stderr, root, configPath, rules, *explain, *jsonMode)
+	}
+	report.Rules, report.SymbolRules = len(rules.Forbid)+len(rules.ForbidSymbols), len(rules.ForbidSymbols)
 	for _, rule := range rules.Forbid {
 		if rule.Transitive {
 			report.Transitive++
@@ -117,11 +128,11 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 		report.Notes = append(report.Notes, fmt.Sprintf("not scanned: paths matching exclude in .codemap/config.json (%s)", strings.Join(filters.Exclude, ", ")))
 	}
 	ctx := context.Background()
-	graph, err := checkGraph(ctx, root, filters)
+	result, err := checkTree(ctx, root, rules, filters)
 	if err != nil {
 		return fail(err)
 	}
-	result := boundaries.Check(rules, graph, isTestPath)
+	report.NotChecked = result.NotChecked
 	report.Status, report.Unevaluated, report.UnusedAllow = result.Status, result.Unevaluated, result.UnusedAllow
 	report.Coverage = checkCoverage{Status: string(result.Coverage), Gaps: result.Gaps}
 	report.Files, report.Edges, report.Outside = result.FilesChecked, result.EdgesChecked, result.OutsideRules
@@ -141,12 +152,10 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 			if err != nil {
 				return fail(err)
 			}
-			splitViolations(&report, before, renamed)
-			if len(report.Violations) == 0 {
-				report.Status = boundaries.StatusPass
-				if len(result.Unevaluated) > 0 || result.Coverage != analysis.CoverageComplete {
-					report.Status = boundaries.StatusUnknown
-				}
+			added, old, _ := boundaries.Split(report.Violations, before, renamed)
+			report.Violations, report.Preexisting = append([]boundaries.Violation{}, added...), append(report.Preexisting, old...)
+			if len(added) == 0 {
+				report.Status = result.WithoutViolations()
 			}
 		}
 	}
@@ -259,7 +268,7 @@ func resolveDiffBase(ctx context.Context, root, ref string) (diffBase, error) {
 // violationsAt runs today's rules on the tree of an older commit. It writes the
 // tree to a temporary directory through a private index, so the checkout, its
 // index and .git/worktrees are untouched.
-func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Config, filters scanner.Filters) (map[string]bool, map[string]string, error) {
+func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Config, filters scanner.Filters) ([]boundaries.Entry, map[string]string, error) {
 	dir, err := os.MkdirTemp("", "codemap-check-*")
 	if err != nil {
 		return nil, nil, err
@@ -276,45 +285,53 @@ func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Co
 	if _, err := gitOutput(ctx, root, env, "checkout-index", "--all", "--prefix="+filepath.ToSlash(tree)+"/"); err != nil {
 		return nil, nil, err
 	}
-	graph, err := checkGraph(ctx, tree, filters)
+	result, err := checkTree(ctx, tree, rules, filters)
 	if err != nil {
 		return nil, nil, fmt.Errorf("at %s: %w", commit, err)
-	}
-	keys := map[string]bool{}
-	for _, violation := range boundaries.Check(rules, graph, isTestPath).Violations {
-		keys[violation.Key()] = true
 	}
 
 	info, err := scanner.GitDiffInfo(ctx, root, commit)
 	if err != nil {
 		return nil, nil, fmt.Errorf("git diff %s: %w", commit, err)
 	}
-	return keys, info.Renamed, nil
+	return boundaries.Entries(result.Violations), info.Renamed, nil
 }
 
-// splitViolations moves the violations that were already there to Preexisting.
-// A renamed file is compared under its old name.
-func splitViolations(report *checkReport, before map[string]bool, renamed map[string]string) {
-	introduced := []boundaries.Violation{}
-	for _, violation := range report.Violations {
-		old := violation
-		if from, ok := renamed[old.From]; ok {
-			old.From = from
+// checkTree runs the rules on one tree. Without import rules it only lists the
+// files: a repository with symbol rules alone needs no import graph.
+func checkTree(ctx context.Context, root string, rules *boundaries.Config, filters scanner.Filters) (boundaries.Result, error) {
+	var graph *scanner.FileGraph
+	if len(rules.Forbid) > 0 {
+		var err error
+		if graph, err = checkGraph(ctx, root, filters); err != nil {
+			return boundaries.Result{}, err
 		}
-		if to, ok := renamed[old.To]; ok {
-			old.To = to
+	} else {
+		files, _, err := scanner.ScanFilesBounded(ctx, root, scanner.NewGitIgnoreCache(root), filters)
+		if err != nil {
+			return boundaries.Result{}, fmt.Errorf("scanning %s: %w", root, err)
 		}
-		if before[old.Key()] {
-			report.Preexisting = append(report.Preexisting, violation)
-		} else {
-			introduced = append(introduced, violation)
+		graph = &scanner.FileGraph{Root: root, KnownFiles: map[string]bool{}}
+		for _, file := range files {
+			graph.KnownFiles[filepath.ToSlash(file.Path)] = true
 		}
 	}
-	report.Violations = introduced
+	return boundaries.Check(rules, graph, isTestPath, func(files, symbols []string) (scanner.SymbolScan, error) {
+		return scanner.FindSymbols(ctx, root, files, symbols)
+	}), nil
 }
 
 func renderCheck(w io.Writer, report checkReport) {
 	for _, v := range report.Violations[:min(len(report.Violations), checkShown)] {
+		if v.Kind == boundaries.KindSymbol {
+			verb := "uses"
+			if v.Call {
+				verb = "calls"
+			}
+			fmt.Fprintf(w, "FAIL %s: %s:%d %s %s\n", v.Rule.ID, printable(v.From), v.Line, verb, v.Symbol)
+			renderRule(w, v.Rule)
+			continue
+		}
 		typeOnly := ""
 		if v.TypeOnly {
 			typeOnly = " (type-only)"
@@ -329,15 +346,7 @@ func renderCheck(w io.Writer, report checkReport) {
 			fmt.Fprintf(w, "FAIL %s -> %s: %s reaches %s through %d other file(s)%s\n", v.Rule.From, v.Rule.To, printable(v.From), printable(v.To), len(v.Chain)-2, typeOnly)
 			fmt.Fprintf(w, "  chain: %s\n", strings.Join(steps, " -> "))
 		}
-		kind := "forbid"
-		if v.Rule.Transitive {
-			kind = "forbid transitive"
-		}
-		fmt.Fprintf(w, "  rule: %s %s -> %s", kind, v.Rule.From, v.Rule.To)
-		if v.Rule.Reason != "" {
-			fmt.Fprintf(w, " (%s)", v.Rule.Reason)
-		}
-		fmt.Fprintln(w)
+		renderRule(w, v.Rule)
 	}
 	if more := len(report.Violations) - checkShown; more > 0 {
 		fmt.Fprintf(w, "... %d more violations: codemap check --json\n", more)
@@ -350,13 +359,126 @@ func renderCheck(w io.Writer, report checkReport) {
 	if report.DiffBase != "" {
 		found = fmt.Sprintf("%d new violation(s) since %s (%.12s), %d already there", len(report.Violations), report.DiffRef, report.DiffBase, len(report.Preexisting))
 	}
-	fmt.Fprintf(w, "%s: %s. %d rule(s), %d of them transitive; %d files and %d imports checked, %d source files in no rule's \"from\" layer.\n",
-		strings.ToUpper(string(report.Status)), found, report.Rules, report.Transitive, report.Files, report.Edges, report.Outside)
-	renderCoverage(w, report.Coverage.Status, report.Coverage.Gaps)
+	fmt.Fprintf(w, "%s: %s. Rules: %d import (%d transitive), %d symbol. Checked %d files and %d imports; no rule covers %d source files.\n",
+		strings.ToUpper(string(report.Status)), found, report.Rules-report.SymbolRules, report.Transitive, report.SymbolRules, report.Files, report.Edges, report.Outside)
+	if report.Rules > report.SymbolRules {
+		renderCoverage(w, report.Coverage.Status, report.Coverage.Gaps)
+	}
+	if len(report.NotChecked) > 0 {
+		fmt.Fprintf(w, "Not checked: %s\n", strings.Join(report.NotChecked, "; "))
+	}
 	for _, line := range report.UnusedAllow {
 		fmt.Fprintf(w, "Unused exception, safe to delete: %s\n", line)
 	}
 	for _, note := range report.Notes {
 		fmt.Fprintf(w, "Note: %s\n", note)
 	}
+}
+
+func renderRule(w io.Writer, rule boundaries.RuleRef) {
+	fmt.Fprintf(w, "  rule: %s", rule.ID)
+	if rule.Transitive {
+		fmt.Fprint(w, ", transitive")
+	}
+	if rule.Reason != "" {
+		fmt.Fprintf(w, " (%s)", rule.Reason)
+	}
+	fmt.Fprintln(w)
+	if rule.Fix != "" {
+		fmt.Fprintf(w, "  fix: %s\n", rule.Fix)
+	}
+}
+
+// explainSchema versions the machine-readable output of --explain.
+const explainSchema = "codemap.check.explain/v1"
+
+type explainReport struct {
+	Schema        string                  `json:"schema"`
+	Config        string                  `json:"config"`
+	File          string                  `json:"file,omitempty"`
+	Layers        []boundaries.Layer      `json:"layers,omitempty"`
+	Forbid        []boundaries.Rule       `json:"forbid"`
+	ForbidSymbols []boundaries.SymbolRule `json:"forbid_symbols"`
+}
+
+// explainRules prints the rule named what, or every rule that covers the file
+// named what.
+func explainRules(stdout, stderr io.Writer, root, configPath string, rules *boundaries.Config, what string, jsonMode bool) int {
+	report := explainReport{Schema: explainSchema, Config: configPath, Forbid: []boundaries.Rule{}, ForbidSymbols: []boundaries.SymbolRule{}}
+	all := rules.IDs()
+	ids := []string{what}
+	if !slices.Contains(all, what) {
+		file := filepath.ToSlash(what)
+		if filepath.IsAbs(what) {
+			if rel, err := filepath.Rel(root, what); err == nil {
+				file = filepath.ToSlash(rel)
+			}
+		}
+		file = path.Clean(file)
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(file))); err != nil || info.IsDir() {
+			fmt.Fprintf(stderr, "Error: %q is not a rule id or a file; rule ids: %s\n", what, strings.Join(all, ", "))
+			return checkExitUnanswered
+		}
+		report.File, ids = file, rules.Covering(file)
+		if rules.IgnoreTests && isTestPath(file) {
+			ids = nil
+		}
+	}
+	layers := map[string]bool{}
+	for _, rule := range rules.Forbid {
+		if slices.Contains(ids, rule.ID) {
+			report.Forbid = append(report.Forbid, rule)
+			layers[rule.From], layers[rule.To] = true, true
+		}
+	}
+	for _, rule := range rules.ForbidSymbols {
+		if slices.Contains(ids, rule.ID) {
+			report.ForbidSymbols = append(report.ForbidSymbols, rule)
+		}
+	}
+	paths := map[string]string{}
+	for _, layer := range rules.Layers {
+		paths[layer.Name] = strings.Join(layer.Paths, ", ")
+		if layers[layer.Name] {
+			report.Layers = append(report.Layers, layer)
+		}
+	}
+	if jsonMode {
+		if err := writeIndentedJSON(stdout, report); err != nil {
+			fmt.Fprintf(stderr, "Error encoding JSON: %v\n", err)
+			return checkExitUnanswered
+		}
+		return checkExitPass
+	}
+	if report.File != "" {
+		fmt.Fprintf(stdout, "%s: %d of %d rules cover this file (%s)\n", printable(report.File), len(ids), len(all), configPath)
+	}
+	note := func(reason, fix string) {
+		if reason != "" {
+			fmt.Fprintf(stdout, "  reason: %s\n", reason)
+		}
+		if fix != "" {
+			fmt.Fprintf(stdout, "  fix: %s\n", fix)
+		}
+		if report.File == "" {
+			fmt.Fprintf(stdout, "  config: %s\n", configPath)
+		}
+	}
+	for _, rule := range report.Forbid {
+		kind := "directly"
+		if rule.Transitive {
+			kind = "directly or through files in neither layer"
+		}
+		fmt.Fprintf(stdout, "%s\n  %s (%s) must not import %s (%s), %s\n", rule.ID, rule.From, paths[rule.From], rule.To, paths[rule.To], kind)
+		note(rule.Reason, rule.Fix)
+	}
+	for _, rule := range report.ForbidSymbols {
+		except := ""
+		if len(rule.Except) > 0 {
+			except = " except " + strings.Join(rule.Except, ", ")
+		}
+		fmt.Fprintf(stdout, "%s\n  %s must not be used in %s%s\n", rule.ID, strings.Join(rule.Symbol, ", "), strings.Join(rule.In, ", "), except)
+		note(rule.Reason, rule.Fix)
+	}
+	return checkExitPass
 }

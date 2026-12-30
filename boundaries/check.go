@@ -25,25 +25,42 @@ const (
 	StatusUnknown Status = "unknown"
 )
 
-// Violation is one file that breaks one rule.
+// Kinds of violation.
+const (
+	KindImport = "import"
+	KindSymbol = "symbol"
+)
+
+// RuleRef is the part of a rule a violation repeats.
+type RuleRef struct {
+	ID         string `json:"id"`
+	From       string `json:"from,omitempty"`
+	To         string `json:"to,omitempty"`
+	Transitive bool   `json:"transitive,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Fix        string `json:"fix,omitempty"`
+}
+
+// Violation is one import, or one use of a symbol, that breaks one rule.
 type Violation struct {
-	Rule Rule `json:"rule"`
+	Kind string  `json:"kind"`
+	Rule RuleRef `json:"rule"`
+	From string  `json:"from_file"`
+	Line int     `json:"line,omitempty"`
+
 	// Direct is true when From itself imports To.
-	Direct bool   `json:"direct"`
-	From   string `json:"from_file"`
-	Line   int    `json:"line,omitempty"`
+	Direct bool `json:"direct,omitempty"`
 	// To is the imported file, or the directory of a multi-file Go package.
-	To        string `json:"to"`
+	To        string `json:"to,omitempty"`
 	Package   string `json:"package,omitempty"`
 	Specifier string `json:"specifier,omitempty"`
 	TypeOnly  bool   `json:"type_only,omitempty"`
-	Chain     []Step `json:"chain"`
-}
+	Chain     []Step `json:"chain,omitempty"`
 
-// Key identifies a violation across two versions of a repository. Lines are
-// left out: an edit above an import does not make it a new violation.
-func (v Violation) Key() string {
-	return strings.Join([]string{v.Rule.From, v.Rule.To, fmt.Sprint(v.Direct), v.From, v.To}, "\x00")
+	Symbol string `json:"symbol,omitempty"`
+	// Call is false when the symbol is passed or re-exported, not called.
+	Call   bool   `json:"call,omitempty"`
+	Source string `json:"source,omitempty"`
 }
 
 // Result is the answer over one graph.
@@ -54,17 +71,20 @@ type Result struct {
 	Unevaluated []string
 	Coverage    analysis.CoverageStatus
 	// Gaps says which edges the rules needed and the graph does not have.
-	Gaps         []string
+	Gaps []string
+	// NotChecked lists files a symbol rule covers and codemap cannot read.
+	NotChecked   []string
 	FilesChecked int
 	EdgesChecked int
-	// OutsideRules counts source files in no rule's "from" layer.
+	// OutsideRules counts source files no rule covers.
 	OutsideRules int
 	// UnusedAllow lists allow entries that exempted nothing.
 	UnusedAllow []string
 }
 
-// Check evaluates every rule. isTest decides what ignore_tests leaves out.
-func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool) Result {
+// Check evaluates every rule. isTest decides what ignore_tests leaves out. find
+// is only called for symbol rules.
+func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool, find FindFunc) Result {
 	c := checker{cfg: cfg, fg: fg, isTest: isTest, allowUsed: make([]bool, len(cfg.Allow))}
 	files := make([]string, 0, len(fg.KnownFiles))
 	for file := range fg.KnownFiles {
@@ -85,7 +105,7 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool) Result 
 
 	var result Result
 	checked, edges, needed := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for i, rule := range cfg.Forbid {
+	for _, rule := range cfg.Forbid {
 		var from []string
 		for _, file := range files {
 			if members[rule.From][file] && c.source(file) {
@@ -93,11 +113,11 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool) Result 
 			}
 		}
 		if len(from) == 0 {
-			result.Unevaluated = append(result.Unevaluated, fmt.Sprintf("forbid[%d] %s -> %s: layer %s matches no scanned source file", i, rule.From, rule.To, rule.From))
+			result.Unevaluated = append(result.Unevaluated, fmt.Sprintf("%s: layer %s matches no scanned source file", rule.ID, rule.From))
 			continue
 		}
 		if len(members[rule.To]) == 0 {
-			result.Unevaluated = append(result.Unevaluated, fmt.Sprintf("forbid[%d] %s -> %s: layer %s matches no scanned file", i, rule.From, rule.To, rule.To))
+			result.Unevaluated = append(result.Unevaluated, fmt.Sprintf("%s: layer %s matches no scanned file", rule.ID, rule.To))
 			continue
 		}
 		result.Violations = append(result.Violations, c.rule(rule, from, members[rule.From], members[rule.To], edges, needed)...)
@@ -105,27 +125,37 @@ func Check(cfg *Config, fg *scanner.FileGraph, isTest func(string) bool) Result 
 			checked[file], needed[file] = true, true
 		}
 	}
+	if len(cfg.ForbidSymbols) > 0 {
+		c.symbols(files, find, checked, &result)
+	}
+	result.FilesChecked = len(checked)
 	for _, file := range files {
 		if c.source(file) && !checked[file] {
 			result.OutsideRules++
 		}
 	}
-	result.FilesChecked, result.EdgesChecked = len(checked), len(edges)
-	result.Coverage, result.Gaps = c.coverage(needed)
+	result.EdgesChecked, result.Coverage = len(edges), analysis.CoverageComplete
+	if len(cfg.Forbid) > 0 {
+		result.Coverage, result.Gaps = c.coverage(needed)
+	}
 	for i, used := range c.allowUsed {
 		if !used {
 			result.UnusedAllow = append(result.UnusedAllow, fmt.Sprintf("allow[%d] %s -> %s", i, cfg.Allow[i].From, cfg.Allow[i].To))
 		}
 	}
-	switch {
-	case len(result.Violations) > 0:
+	result.Status = result.WithoutViolations()
+	if len(result.Violations) > 0 {
 		result.Status = StatusFail
-	case len(result.Unevaluated) > 0 || result.Coverage != analysis.CoverageComplete:
-		result.Status = StatusUnknown
-	default:
-		result.Status = StatusPass
 	}
 	return result
+}
+
+// WithoutViolations is the status when every violation is accounted for.
+func (r Result) WithoutViolations() Status {
+	if len(r.Unevaluated) > 0 || len(r.NotChecked) > 0 || r.Coverage != analysis.CoverageComplete {
+		return StatusUnknown
+	}
+	return StatusPass
 }
 
 type checker struct {
@@ -196,7 +226,7 @@ func (c *checker) rule(rule Rule, from []string, inFrom, inTo map[string]bool, e
 			if inFrom[e.to] {
 				continue
 			}
-			v := Violation{Rule: rule, From: file, Line: e.site.Line, Specifier: e.site.Specifier, TypeOnly: e.site.TypeOnly}
+			v := Violation{Kind: KindImport, Rule: RuleRef{ID: rule.ID, From: rule.From, To: rule.To, Transitive: rule.Transitive, Reason: rule.Reason, Fix: rule.Fix}, From: file, Line: e.site.Line, Specifier: e.site.Specifier, TypeOnly: e.site.TypeOnly}
 			end := e.to
 			if inTo[e.to] {
 				v.Direct = true

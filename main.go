@@ -394,7 +394,7 @@ func main() {
 		fmt.Println("  codemap collide                 # Rank open PRs by shared-file merge-order hazard")
 		fmt.Println("  codemap find <query>            # Where is X defined: rank by path, symbol names, then body text")
 		fmt.Println("  codemap layers                  # Layers the paths encode, and the imports between them")
-		fmt.Println("  codemap check                   # Enforce .codemap/boundaries.json: exit 1 names each forbidden import")
+		fmt.Println("  codemap check                   # Enforce .codemap/boundaries.json: exit 1 names each forbidden import or symbol")
 		fmt.Println()
 		fmt.Println("Project config:")
 		fmt.Println("  codemap config init             # Create .codemap/config.json (auto-detects extensions)")

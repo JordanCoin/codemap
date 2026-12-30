@@ -58,8 +58,8 @@ func TestCheckPrintsTheChainThroughAliasAndReexport(t *testing.T) {
 	for _, want := range []string{
 		"FAIL renderer -> main: electron/renderer/app.ts reaches electron/main/git.ts through 1 other file(s)",
 		"  chain: electron/renderer/app.ts:2 -> electron/shared/ipc.ts:1 -> electron/main/git.ts",
-		"  rule: forbid transitive renderer -> main (git blocks the renderer thread)",
-		"FAIL: 1 violation(s). 1 rule(s), 1 of them transitive;",
+		"  rule: renderer -> main, transitive (git blocks the renderer thread)",
+		"FAIL: 1 violation(s). Rules: 1 import (1 transitive), 0 symbol.",
 		"Coverage: complete",
 	} {
 		if !strings.Contains(out, want) {
@@ -69,7 +69,7 @@ func TestCheckPrintsTheChainThroughAliasAndReexport(t *testing.T) {
 
 	// The same rule without transitive is about app.ts's own imports.
 	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": strings.Replace(electronRules, `"transitive": true, `, "", 1)})
-	if code, out, _ = runSub(t, checkCommand, root, "--strict"); code != checkExitPass || !strings.Contains(out, "PASS: 0 violation(s). 1 rule(s), 0 of them transitive") {
+	if code, out, _ = runSub(t, checkCommand, root, "--strict"); code != checkExitPass || !strings.Contains(out, "PASS: 0 violation(s). Rules: 1 import (0 transitive), 0 symbol.") {
 		t.Errorf("direct rule: exit %d\n%s", code, out)
 	}
 	writeCheckFiles(t, root, map[string]string{"electron/renderer/app.ts": "import type { status } from '../main/git'\n"})
@@ -215,5 +215,101 @@ func TestCheckIsDispatched(t *testing.T) {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != checkExitViolation || !strings.Contains(out, "FAIL renderer -> main") {
 		t.Errorf("check: %v\n%s", err, out)
+	}
+}
+
+const timerRules = `{
+  "layers": [{"name": "main", "paths": ["electron/main/**"]}, {"name": "renderer", "paths": ["electron/renderer/**"]}],
+  "forbid": [{"id": "renderer-imports-main", "from": "renderer", "to": "main", "fix": "move the call behind IPC"}],
+  "forbid_symbols": [
+    {"id": "no-timers", "symbol": ["setTimeout", "requestAnimationFrame"], "in": ["electron/renderer/**"], "except": ["electron/renderer/clock.ts"], "reason": "timers patch over a render bug", "fix": "derive the state during render"}
+  ],
+  "ignore_tests": true
+}`
+
+func TestCheckForbidsSymbols(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{
+		".codemap/boundaries.json":       timerRules,
+		"electron/renderer/app.ts":       "// setTimeout is fine in a comment\nexport const app = () => {\n  setTimeout(app, 0)\n  return requestAnimationFrame\n}\n",
+		"electron/renderer/clock.ts":     "export const tick = (f: () => void) => setTimeout(f, 1000)\n",
+		"electron/renderer/app.test.ts":  "setTimeout(() => {}, 0)\n",
+		"electron/main/window.ts":        "setTimeout(() => {}, 0)\n",
+		"electron/renderer/native.swift": "setTimeout()\n",
+	})
+	code, out, stderr := runSub(t, checkCommand, root)
+	for _, want := range []string{
+		"FAIL no-timers: electron/renderer/app.ts:3 calls setTimeout\n  rule: no-timers (timers patch over a render bug)\n  fix: derive the state during render\n",
+		"FAIL no-timers: electron/renderer/app.ts:4 uses requestAnimationFrame\n",
+		"FAIL: 2 violation(s). Rules: 1 import (0 transitive), 1 symbol.",
+		"Not checked: symbol rules in 1 .swift file(s)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s%s", want, out, stderr)
+		}
+	}
+	if code != checkExitViolation {
+		t.Errorf("exit = %d, want 1", code)
+	}
+
+	// A file nobody could read never turns into a pass.
+	writeCheckFiles(t, root, map[string]string{"electron/renderer/app.ts": "export const app = 1\n"})
+	if code, report := checkJSON(t, root, "--strict"); code != checkExitUnanswered || report.Status != "unknown" || len(report.NotChecked) != 1 {
+		t.Errorf("unread file with --strict: exit %d, %+v", code, report)
+	}
+	// Symbol rules alone need no import graph.
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": `{"forbid_symbols":[{"id":"x","symbol":"setTimeout","in":["electron/main"]}]}`})
+	if code, report := checkJSON(t, root, "--strict"); code != checkExitViolation || len(report.Violations) != 1 || report.Violations[0].Line != 1 || report.Edges != 0 {
+		t.Errorf("symbol rules alone: exit %d, %+v", code, report)
+	}
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": `{"forbid_symbols":[{"id":"x","symbol":"setTimeout","in":["electron/mian"]}]}`})
+	if code, report := checkJSON(t, root); code != checkExitUnanswered || len(report.Unevaluated) != 1 {
+		t.Errorf("typo in a path: exit %d, %+v", code, report)
+	}
+}
+
+func TestCheckDiffCountsSymbolUses(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{
+		".codemap/boundaries.json": timerRules,
+		"electron/renderer/app.ts": "setTimeout(() => {}, 0)\n",
+	})
+	commitAllMainTest(t, root)
+	runGitMainTestCmd(t, root, "checkout", "-b", "feature")
+	writeCheckFiles(t, root, map[string]string{"electron/renderer/app.ts": "// moved\nsetTimeout(() => {}, 5)\n"})
+	if code, report := checkJSON(t, root, "--diff"); code != checkExitPass || len(report.Preexisting) != 1 {
+		t.Errorf("edited use: exit %d, %+v", code, report)
+	}
+	writeCheckFiles(t, root, map[string]string{"electron/renderer/app.ts": "setTimeout(() => {}, 0)\nsetTimeout(() => {}, 1)\n"})
+	if code, report := checkJSON(t, root, "--diff"); code != checkExitViolation || len(report.Violations) != 1 || report.Violations[0].Line != 2 || len(report.Preexisting) != 1 {
+		t.Errorf("second use: exit %d, %+v", code, report)
+	}
+}
+
+func TestCheckExplain(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{".codemap/boundaries.json": timerRules})
+	expect := func(what string, wantCode int, wants ...string) {
+		t.Helper()
+		code, out, stderr := runSub(t, checkCommand, root, "--explain", what)
+		if code != wantCode {
+			t.Errorf("%s: exit %d, want %d", what, code, wantCode)
+		}
+		for _, want := range wants {
+			if !strings.Contains(out+stderr, want) {
+				t.Errorf("%s: lacks %q:\n%s%s", what, want, out, stderr)
+			}
+		}
+	}
+	expect("no-timers", 0, "setTimeout, requestAnimationFrame must not be used in electron/renderer/** except electron/renderer/clock.ts", "reason: timers", "fix: derive", "boundaries.json")
+	expect("renderer-imports-main", 0, "renderer (electron/renderer/**) must not import main (electron/main/**), directly\n")
+	expect("electron/renderer/app.ts", 0, "2 of 2 rules cover this file", "no-timers", "renderer-imports-main")
+	expect("electron/renderer/app.test.ts", 0, "0 of 2 rules cover this file")
+	expect("nope", checkExitUnanswered, "rule ids: renderer-imports-main, no-timers")
+
+	_, out, _ := runSub(t, checkCommand, root, "--explain", "no-timers", "--json")
+	var report explainReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil || len(report.ForbidSymbols) != 1 || len(report.Forbid) != 0 {
+		t.Errorf("json: %v\n%s", err, out)
 	}
 }
