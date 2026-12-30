@@ -12,6 +12,7 @@ Run it from the repository root. Hooks and context resolve from the current dire
 | To find where something is defined | `codemap find "<words from its name>"` |
 | Before you edit a file | `codemap --importers <file>`; if it is a hub, read its dependents first |
 | Before a refactor, a move, or explaining how code connects | `codemap --deps` |
+| Before you commit a change to an import, or a new `fmt.Print` or `os.Exit` | `codemap check` ([rules](.codemap/boundaries.json); CI fails on a violation) |
 | Before you review, summarize or commit | `codemap --diff` (`--ref <branch>` when the base is not main) |
 
 Use `rg` for exact strings once codemap has shown you where to look.
