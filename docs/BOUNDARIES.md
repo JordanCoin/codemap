@@ -88,7 +88,7 @@ Each line number is where that file imports the next one. A transitive violation
 |------|--------|---------|
 | 0 | `pass` | No violation, the graph has every edge the rules needed, and every covered file was read |
 | 0, or 2 with `--strict` | `unknown` | No violation found, but an edge is missing or a file was not checked. The last lines name it |
-| 1 | `fail` | At least one violation |
+| 1 | `fail` | At least one violation that is not in the baseline |
 | 2 | `unknown` | Could not evaluate: no or invalid rules, a layer or symbol rule that matches no file, no graph, or no ast-grep |
 
 Coverage is judged on the files the rules read, not on the whole repository: an unresolved import elsewhere does not make a pass `unknown`. Rust, PHP and Ruby with autoloading, and Go imports of a nested module with an unrelated module path have known gaps, so with `--strict` they exit 2 ([RESOLUTION.md](RESOLUTION.md)).
@@ -100,6 +100,24 @@ Coverage is judged on the files the rules read, not on the whole repository: an 
 A symbol use is matched by file, symbol and source line, then by count: editing the line keeps its history, and a second use in the same file is new.
 
 One limit: a transitive violation is identified by the file and the nearest forbidden file it reaches. A file that already broke the rule can gain a longer second route without being reported as new.
+
+## Baseline and debt
+
+A rule added to an old codebase usually finds violations nobody will fix today. Record them, and only later ones fail:
+
+```bash
+codemap check --baseline write     # records today's violations in .codemap/boundaries-baseline.json
+codemap check                      # NEW violations exit 1; baseline ones are counted
+codemap check --debt               # baseline violations by rule, in the most imported files first
+codemap check --baseline prune     # drops the ones that were fixed, never adds one
+codemap check --strict-baseline    # fails on baseline violations too
+```
+
+Commit the baseline. A verdict has to be the same on every machine, and a baseline kept outside the repository would fail in CI or hide violations on one laptop. `--baseline-file <path>` uses another file. Its entries hold no line numbers: moving or editing a line keeps an entry, while a copy, a second use in the same file, or a file moved to a new path is `NEW`.
+
+`--debt` puts the most imported files first because those are the ones people and agents read and copy. For a Go file the count is of its package's importers.
+
+`--diff` does not read the baseline. Otherwise a branch could pass by recording the violation it adds. Use `--diff` on pull requests and plain `check` on the main branch.
 
 ## CI and pre-commit
 

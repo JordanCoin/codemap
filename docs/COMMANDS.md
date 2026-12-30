@@ -193,6 +193,8 @@ codemap layers --suggest   # draft .codemap/boundaries.json on stdout
 codemap check              # enforce it: exit 0 no violation, 1 violation, 2 could not evaluate
 codemap check --diff       # only violations this branch added (merge base with main, or --ref)
 codemap check --strict     # also exit 2 when an import edge is missing or a file was not checked
+codemap check --baseline write   # record old violations so only NEW ones fail; prune drops fixed ones
+codemap check --debt       # the recorded ones, most imported file first
 codemap check --explain X  # a rule by id, or the rules that cover file X; checks nothing
 ```
 

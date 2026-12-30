@@ -43,17 +43,25 @@ type checkReport struct {
 	DiffBase    string                 `json:"diff_base,omitempty"`
 	Violations  []boundaries.Violation `json:"violations"`
 	Preexisting []boundaries.Violation `json:"preexisting"`
-	Unevaluated []string               `json:"unevaluated,omitempty"`
-	NotChecked  []string               `json:"not_checked,omitempty"`
-	UnusedAllow []string               `json:"unused_allow,omitempty"`
-	Notes       []string               `json:"notes,omitempty"`
-	Coverage    checkCoverage          `json:"coverage"`
-	Rules       int                    `json:"rules"`
-	Transitive  int                    `json:"transitive_rules"`
-	Files       int                    `json:"files_checked"`
-	Edges       int                    `json:"edges_checked"`
-	SymbolRules int                    `json:"symbol_rules"`
-	Outside     int                    `json:"source_files_outside_rules"`
+	// Baseline is the violations the baseline file already lists.
+	Baseline      []boundaries.Violation `json:"baseline"`
+	BaselineFile  string                 `json:"baseline_file,omitempty"`
+	BaselineStale int                    `json:"baseline_stale,omitempty"`
+	Debt          []debtFile             `json:"debt,omitempty"`
+	Unevaluated   []string               `json:"unevaluated,omitempty"`
+	NotChecked    []string               `json:"not_checked,omitempty"`
+	UnusedAllow   []string               `json:"unused_allow,omitempty"`
+	Notes         []string               `json:"notes,omitempty"`
+	Coverage      checkCoverage          `json:"coverage"`
+	Rules         int                    `json:"rules"`
+	Transitive    int                    `json:"transitive_rules"`
+	Files         int                    `json:"files_checked"`
+	Edges         int                    `json:"edges_checked"`
+	SymbolRules   int                    `json:"symbol_rules"`
+
+	HasBaseline  bool `json:"-"`
+	ShowBaseline bool `json:"-"`
+	Outside      int  `json:"source_files_outside_rules"`
 }
 
 func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Writer) int {
@@ -63,6 +71,10 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 	ref := fs.String("ref", "", "With --diff: branch or commit to compare against (default: main, else origin/main, master, origin/master)")
 	strict := fs.Bool("strict", false, "Exit 2, not 0, when nothing is violated but an import edge is missing or a file could not be checked")
 	explain := fs.String("explain", "", "Print one rule by id, or the rules that cover a file, without checking anything")
+	baseline := fs.String("baseline", "", "\"write\": record today's violations so that only later ones fail; \"prune\": drop the fixed ones, add none")
+	baselineFile := fs.String("baseline-file", "", "Baseline to read or write (default: boundaries-baseline.json next to the rules)")
+	strictBaseline := fs.Bool("strict-baseline", false, "Fail on baseline violations too")
+	debt := fs.Bool("debt", false, "List the baseline violations by rule, most imported file first (all violations without a baseline)")
 	jsonMode := fs.Bool("json", false, "Emit a single JSON object")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: codemap check [options]")
@@ -81,7 +93,7 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 		return checkExitUnanswered
 	}
 
-	report := checkReport{Schema: checkSchema, Status: boundaries.StatusUnknown, Violations: []boundaries.Violation{}, Preexisting: []boundaries.Violation{}, Coverage: checkCoverage{Status: string(analysis.CoverageUnavailable)}}
+	report := checkReport{Schema: checkSchema, Status: boundaries.StatusUnknown, Violations: []boundaries.Violation{}, Preexisting: []boundaries.Violation{}, Baseline: []boundaries.Violation{}, Coverage: checkCoverage{Status: string(analysis.CoverageUnavailable)}}
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		if *jsonMode {
@@ -96,6 +108,16 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 	if *ref != "" && !*diff {
 		return fail(errors.New("--ref needs --diff"))
 	}
+	if *baseline != "" && *baseline != "write" && *baseline != "prune" {
+		return fail(fmt.Errorf("--baseline takes write or prune, not %q", *baseline))
+	}
+	// A branch could otherwise pass by recording the violation it adds.
+	if *diff && (*baseline != "" || *baselineFile != "" || *strictBaseline || *debt) {
+		return fail(errors.New("--diff compares with the merge base and does not read a baseline"))
+	}
+	if *baseline != "" && (*debt || *strictBaseline) {
+		return fail(errors.New("--baseline writes a file, so it takes no --debt or --strict-baseline"))
+	}
 
 	root, err := resolveCheckRoot(launchDir)
 	if err != nil {
@@ -108,8 +130,8 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 	}
 	report.Config = configPath
 	if *explain != "" {
-		if *diff || *strict {
-			return fail(errors.New("--explain runs no check, so it takes no --diff or --strict"))
+		if *diff || *strict || *baseline != "" || *baselineFile != "" || *strictBaseline || *debt {
+			return fail(errors.New("--explain runs no check, so it takes only --json"))
 		}
 		return explainRules(stdout, stderr, root, configPath, rules, *explain, *jsonMode)
 	}
@@ -128,7 +150,7 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 		report.Notes = append(report.Notes, fmt.Sprintf("not scanned: paths matching exclude in .codemap/config.json (%s)", strings.Join(filters.Exclude, ", ")))
 	}
 	ctx := context.Background()
-	result, err := checkTree(ctx, root, rules, filters)
+	result, graph, err := checkTree(ctx, root, rules, filters, *debt)
 	if err != nil {
 		return fail(err)
 	}
@@ -160,15 +182,68 @@ func runCheckSubcommand(args []string, launchDir string, stdout, stderr io.Write
 		}
 	}
 
-	if *jsonMode {
+	if !*diff {
+		entries, path, err := loadBaseline(configPath, *baselineFile)
+		if err != nil && *baseline != "write" {
+			return fail(err)
+		}
+		if *baseline != "" {
+			// An unevaluated rule would lose its entries.
+			if len(report.Unevaluated) > 0 {
+				return fail(fmt.Errorf("baseline not written: %s", strings.Join(report.Unevaluated, "; ")))
+			}
+			if *baseline == "prune" && entries == nil {
+				return fail(fmt.Errorf("no baseline at %s to prune", path))
+			}
+			summary, err := writeBaseline(path, entries, report.Violations, *baseline == "prune")
+			if err != nil {
+				return fail(err)
+			}
+			fmt.Fprintln(stderr, summary)
+			if note := ignoredConfigNote(root, path); note != "" {
+				fmt.Fprintf(stderr, "Note: %s\n", note)
+			}
+			if entries, path, err = loadBaseline(configPath, *baselineFile); err != nil {
+				return fail(err)
+			}
+		}
+		if entries != nil {
+			added, old, gone := boundaries.Split(report.Violations, entries, nil)
+			report.HasBaseline, report.BaselineFile, report.BaselineStale = true, path, len(gone)
+			report.Violations, report.Baseline = append([]boundaries.Violation{}, added...), append(report.Baseline, old...)
+			if len(added) == 0 && (!*strictBaseline || len(old) == 0) {
+				report.Status = result.WithoutViolations()
+			}
+			if *baseline == "" {
+				if note := ignoredConfigNote(root, path); note != "" {
+					report.Notes = append(report.Notes, note)
+				}
+			}
+		}
+	}
+	report.ShowBaseline = *strictBaseline
+	if *debt {
+		listed := report.Baseline
+		if !report.HasBaseline {
+			listed = report.Violations
+		}
+		report.Debt = debtOf(listed, graph)
+	}
+
+	switch {
+	case *jsonMode:
 		if err := writeIndentedJSON(stdout, report); err != nil {
 			return fail(err)
 		}
-	} else {
+	case *debt:
+		renderDebt(stdout, report)
+	default:
 		renderCheck(stdout, report)
 	}
 	switch {
-	case len(report.Violations) > 0:
+	case *debt && len(report.Unevaluated) == 0 && result.Coverage != analysis.CoverageUnavailable:
+		return checkExitPass
+	case len(report.Violations) > 0 || *strictBaseline && len(report.Baseline) > 0:
 		return checkExitViolation
 	case len(report.Unevaluated) > 0 || result.Coverage == analysis.CoverageUnavailable:
 		return checkExitUnanswered
@@ -285,7 +360,7 @@ func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Co
 	if _, err := gitOutput(ctx, root, env, "checkout-index", "--all", "--prefix="+filepath.ToSlash(tree)+"/"); err != nil {
 		return nil, nil, err
 	}
-	result, err := checkTree(ctx, tree, rules, filters)
+	result, _, err := checkTree(ctx, tree, rules, filters, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("at %s: %w", commit, err)
 	}
@@ -298,18 +373,19 @@ func violationsAt(ctx context.Context, root, commit string, rules *boundaries.Co
 }
 
 // checkTree runs the rules on one tree. Without import rules it only lists the
-// files: a repository with symbol rules alone needs no import graph.
-func checkTree(ctx context.Context, root string, rules *boundaries.Config, filters scanner.Filters) (boundaries.Result, error) {
+// files: a repository with symbol rules alone needs no import graph, except to
+// rank --debt.
+func checkTree(ctx context.Context, root string, rules *boundaries.Config, filters scanner.Filters, needGraph bool) (boundaries.Result, *scanner.FileGraph, error) {
 	var graph *scanner.FileGraph
-	if len(rules.Forbid) > 0 {
+	if needGraph || len(rules.Forbid) > 0 {
 		var err error
 		if graph, err = checkGraph(ctx, root, filters); err != nil {
-			return boundaries.Result{}, err
+			return boundaries.Result{}, nil, err
 		}
 	} else {
 		files, _, err := scanner.ScanFilesBounded(ctx, root, scanner.NewGitIgnoreCache(root), filters)
 		if err != nil {
-			return boundaries.Result{}, fmt.Errorf("scanning %s: %w", root, err)
+			return boundaries.Result{}, nil, fmt.Errorf("scanning %s: %w", root, err)
 		}
 		graph = &scanner.FileGraph{Root: root, KnownFiles: map[string]bool{}}
 		for _, file := range files {
@@ -318,17 +394,17 @@ func checkTree(ctx context.Context, root string, rules *boundaries.Config, filte
 	}
 	return boundaries.Check(rules, graph, isTestPath, func(files, symbols []string) (scanner.SymbolScan, error) {
 		return scanner.FindSymbols(ctx, root, files, symbols)
-	}), nil
+	}), graph, nil
 }
 
-func renderCheck(w io.Writer, report checkReport) {
-	for _, v := range report.Violations[:min(len(report.Violations), checkShown)] {
+func renderViolations(w io.Writer, label string, violations []boundaries.Violation) {
+	for _, v := range violations[:min(len(violations), checkShown)] {
 		if v.Kind == boundaries.KindSymbol {
 			verb := "uses"
 			if v.Call {
 				verb = "calls"
 			}
-			fmt.Fprintf(w, "FAIL %s: %s:%d %s %s\n", v.Rule.ID, printable(v.From), v.Line, verb, v.Symbol)
+			fmt.Fprintf(w, "%s %s: %s:%d %s %s\n", label, v.Rule.ID, printable(v.From), v.Line, verb, v.Symbol)
 			renderRule(w, v.Rule)
 			continue
 		}
@@ -337,19 +413,30 @@ func renderCheck(w io.Writer, report checkReport) {
 			typeOnly = " (type-only)"
 		}
 		if v.Direct {
-			fmt.Fprintf(w, "FAIL %s -> %s: %s imports %s%s\n", v.Rule.From, v.Rule.To, stepString(v.Chain[0]), printable(v.To), typeOnly)
+			fmt.Fprintf(w, "%s %s -> %s: %s imports %s%s\n", label, v.Rule.From, v.Rule.To, stepString(v.Chain[0]), printable(v.To), typeOnly)
 		} else {
 			steps := make([]string, len(v.Chain))
 			for i, step := range v.Chain {
 				steps[i] = stepString(step)
 			}
-			fmt.Fprintf(w, "FAIL %s -> %s: %s reaches %s through %d other file(s)%s\n", v.Rule.From, v.Rule.To, printable(v.From), printable(v.To), len(v.Chain)-2, typeOnly)
+			fmt.Fprintf(w, "%s %s -> %s: %s reaches %s through %d other file(s)%s\n", label, v.Rule.From, v.Rule.To, printable(v.From), printable(v.To), len(v.Chain)-2, typeOnly)
 			fmt.Fprintf(w, "  chain: %s\n", strings.Join(steps, " -> "))
 		}
 		renderRule(w, v.Rule)
 	}
-	if more := len(report.Violations) - checkShown; more > 0 {
-		fmt.Fprintf(w, "... %d more violations: codemap check --json\n", more)
+	if more := len(violations) - checkShown; more > 0 {
+		fmt.Fprintf(w, "... %d more %s violations: codemap check --json\n", more, label)
+	}
+}
+
+func renderCheck(w io.Writer, report checkReport) {
+	label := "FAIL"
+	if report.HasBaseline || report.DiffBase != "" {
+		label = "NEW"
+	}
+	renderViolations(w, label, report.Violations)
+	if report.ShowBaseline {
+		renderViolations(w, "BASELINE", report.Baseline)
 	}
 	for _, line := range report.Unevaluated {
 		fmt.Fprintf(w, "NOT EVALUATED %s\n", line)
@@ -359,19 +446,33 @@ func renderCheck(w io.Writer, report checkReport) {
 	if report.DiffBase != "" {
 		found = fmt.Sprintf("%d new violation(s) since %s (%.12s), %d already there", len(report.Violations), report.DiffRef, report.DiffBase, len(report.Preexisting))
 	}
+	if report.HasBaseline {
+		found = fmt.Sprintf("%d new violation(s), %d baseline", len(report.Violations), len(report.Baseline))
+		if len(report.Baseline) > 0 && !report.ShowBaseline {
+			found += " (codemap check --debt lists them)"
+		}
+	}
 	fmt.Fprintf(w, "%s: %s. Rules: %d import (%d transitive), %d symbol. Checked %d files and %d imports; no rule covers %d source files.\n",
 		strings.ToUpper(string(report.Status)), found, report.Rules-report.SymbolRules, report.Transitive, report.SymbolRules, report.Files, report.Edges, report.Outside)
-	if report.Rules > report.SymbolRules {
-		renderCoverage(w, report.Coverage.Status, report.Coverage.Gaps)
-	}
-	if len(report.NotChecked) > 0 {
-		fmt.Fprintf(w, "Not checked: %s\n", strings.Join(report.NotChecked, "; "))
+	renderGaps(w, report)
+	if report.BaselineStale > 0 {
+		fmt.Fprintf(w, "Fixed since the baseline: %d; drop them with: codemap check --baseline prune\n", report.BaselineStale)
 	}
 	for _, line := range report.UnusedAllow {
 		fmt.Fprintf(w, "Unused exception, safe to delete: %s\n", line)
 	}
 	for _, note := range report.Notes {
 		fmt.Fprintf(w, "Note: %s\n", note)
+	}
+}
+
+// renderGaps says what the answer above it did not see.
+func renderGaps(w io.Writer, report checkReport) {
+	if report.Rules > report.SymbolRules {
+		renderCoverage(w, report.Coverage.Status, report.Coverage.Gaps)
+	}
+	if len(report.NotChecked) > 0 {
+		fmt.Fprintf(w, "Not checked: %s\n", strings.Join(report.NotChecked, "; "))
 	}
 }
 
