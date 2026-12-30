@@ -28,6 +28,11 @@ type FileGraph struct {
 	PathAliases map[string][]string // TS/JS path aliases from tsconfig.json (e.g., "@modules/*" -> ["src/modules/*"])
 	BaseURL     string              // TS/JS baseUrl from tsconfig.json
 	Coverage    GraphCoverage
+	// Sites is, per file, its import statements, including the ones that
+	// resolved to no project file (no Targets). An edge with no site (Rust,
+	// Swift, CUE, or a graph rebuilt from a cache) has no known line, which is
+	// not line 0.
+	Sites map[string][]ResolvedImport
 	// KnownFiles is every file this graph actually scanned (post filters),
 	// keyed by slash-separated path relative to Root. A path absent here was
 	// never indexed at all — e.g. it lives under an excluded or hidden
@@ -191,6 +196,7 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 		Imports:   make(map[string][]string),
 		Importers: make(map[string][]string),
 		Packages:  make(map[string][]string),
+		Sites:     make(map[string][]ResolvedImport),
 	}
 	hasCargoSource := false
 	for _, source := range sources {
@@ -328,6 +334,7 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 			return nil, err
 		}
 		var resolvedImports []string
+		sites := firstImportSites(a.ImportSites)
 
 		if a.Language == "rust" {
 			resolvedImports = resolveRustReferences(absRoot, a, idx, rustWorkspace)
@@ -376,6 +383,10 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 				// Text renderers that need package granularity collapse these
 				// edges themselves; the graph keeps the file edges.
 				resolvedImports = append(resolvedImports, resolved...)
+				if site, ok := sites[imp]; ok {
+					from := keyPath(a.Path)
+					fg.Sites[from] = append(fg.Sites[from], ResolvedImport{ImportSite: site, Targets: resolved})
+				}
 			}
 		}
 
@@ -430,6 +441,34 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 	}
 	fg.sortEdges()
 	return fg, nil
+}
+
+// firstImportSites keeps the first site of each specifier. One specifier can be
+// imported twice, once for types; it is type-only when every site is, and a
+// site that runs code wins the line.
+func firstImportSites(sites []ImportSite) map[string]ImportSite {
+	first := make(map[string]ImportSite, len(sites))
+	for _, site := range sites {
+		if seen, ok := first[site.Specifier]; !ok || seen.TypeOnly && !site.TypeOnly || seen.TypeOnly == site.TypeOnly && site.Line < seen.Line {
+			first[site.Specifier] = site
+		}
+	}
+	return first
+}
+
+// EdgeSites maps each file that file imports to the statement that imports it.
+// Targets with no recorded statement are absent.
+func (fg *FileGraph) EdgeSites(file string) map[string]ImportSite {
+	edges := make(map[string]ImportSite)
+	for _, imported := range fg.Sites[file] {
+		for _, target := range imported.Targets {
+			target = keyPath(target)
+			if seen, ok := edges[target]; !ok || seen.TypeOnly && !imported.TypeOnly || seen.TypeOnly == imported.TypeOnly && imported.Line < seen.Line {
+				edges[target] = imported.ImportSite
+			}
+		}
+	}
+	return edges
 }
 
 // swiftIdentifier matches one identifier token; type references in Swift are

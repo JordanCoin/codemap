@@ -93,10 +93,11 @@ func TestScanForGraphOutcomeUsesGoFallbackWithoutCargo(t *testing.T) {
 		t.Fatalf("Cargo metadata loads = %d, want 0", loads)
 	}
 	want := []FileAnalysis{{
-		Path:      "main.go",
-		Language:  "go",
-		Functions: []string{"main"},
-		Imports:   []string{"fmt"},
+		Path:        "main.go",
+		Language:    "go",
+		Functions:   []string{"main"},
+		Imports:     []string{"fmt"},
+		ImportSites: []ImportSite{{Specifier: "fmt", Line: 3}},
 	}}
 	if !reflect.DeepEqual(outcome.Analyses, want) {
 		t.Fatalf("analyses = %#v, want %#v", outcome.Analyses, want)
