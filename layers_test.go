@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"codemap/boundaries"
 	"codemap/scanner"
 )
 
@@ -83,8 +84,29 @@ func TestLayersCommand(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil || code != 0 || report.Schema != layersSchema || len(report.Crossings) != 2 {
 		t.Errorf("json: exit %d, err %v, report %+v", code, err, report)
 	}
+	// No pair has the three imports a draft needs.
+	if code, out, stderr = runSub(t, layersCommand, root, "--suggest"); code != 2 || out != "" || !strings.Contains(stderr, "No draft") {
+		t.Errorf("suggest: exit %d\n%s%s", code, out, stderr)
+	}
 	if code, _, _ = runSub(t, layersCommand, root, "extra"); code != 2 {
 		t.Errorf("extra argument: exit %d, want 2", code)
+	}
+}
+
+// A draft has to be a file codemap check accepts, with only JSON on stdout.
+func TestLayersSuggestPrintsAValidConfig(t *testing.T) {
+	root := makeElectronRepo(t)
+	writeCheckFiles(t, root, map[string]string{"electron/renderer/more.ts": "import '@shared/ipc'\n"})
+	code, out, stderr := runSub(t, layersCommand, root, "--suggest")
+	if code != 0 || !strings.Contains(stderr, "Draft only") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	draft, err := boundaries.Parse([]byte(out))
+	if err != nil {
+		t.Fatalf("draft does not parse: %v\n%s", err, out)
+	}
+	if len(draft.Forbid) != 1 || draft.Forbid[0].From != "electron/shared" || draft.Forbid[0].To != "electron/renderer" {
+		t.Errorf("forbid = %+v", draft.Forbid)
 	}
 }
 

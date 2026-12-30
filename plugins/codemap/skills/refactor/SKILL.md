@@ -37,4 +37,5 @@ description: Safe refactoring with dependency awareness. Use when restructuring,
 
 - Run `codemap --deps .` again to verify the graph is clean
 - Run `codemap --importers <moved-file>` to check nothing is broken
+- If `.codemap/boundaries.json` exists, run `codemap check --diff`: exit 1 names each forbidden import
 - Full test suite must pass

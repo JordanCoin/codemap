@@ -116,6 +116,7 @@ codemap --diff              # what changed vs main
 codemap --deps .            # dependency flow
 codemap --importers <file>  # who imports a file
 codemap blast-radius        # review bundle: diff + deps + importers
+codemap check               # fail on forbidden imports, with the chain (.codemap/boundaries.json)
 codemap find "<query>"      # where is X defined
 codemap handoff .           # save a handoff for the next agent
 codemap doctor              # validate agent integrations
@@ -134,6 +135,7 @@ codemap doctor              # validate agent integrations
 | install in CI or from a tarball | [docs/INSTALL.md](docs/INSTALL.md) |
 | wire up my agent | [docs/HOOKS.md](docs/HOOKS.md) |
 | trust the dependency numbers | [docs/RESOLUTION.md](docs/RESOLUTION.md) |
+| forbid imports between layers | [docs/BOUNDARIES.md](docs/BOUNDARIES.md) |
 | see every flag and mode | [docs/COMMANDS.md](docs/COMMANDS.md) |
 | tune what the agent sees | [docs/CONFIG.md](docs/CONFIG.md) |
 | use the MCP tools or Codex | [docs/MCP.md](docs/MCP.md) |
