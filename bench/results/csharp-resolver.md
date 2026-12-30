@@ -43,3 +43,29 @@ Five random disagreeing edges per language, drawn from the pooled false negative
 | csharp | FN | testcontainers/testcontainers-dotnet | `src/Testcontainers.Vault/VaultBuilder.cs` | `src/Testcontainers/Configurations/WaitStrategies/IWaitForContainerOS.cs` |
 | csharp | FP | PowerShell/PowerShell | `src/System.Management.Automation/utils/PowerShellETWTracer.cs` | `src/System.Management.Automation/engine/ErrorPackage.cs` |
 | csharp | FN | testcontainers/testcontainers-dotnet | `src/Testcontainers/Containers/TarOutputMemoryStream.cs` | `src/Testcontainers/Configurations/Volumes/IMount.cs` |
+
+## Misses and false links by cause (held-out, 5 repos)
+
+Classified by a one-off Roslyn script that applies one rule per link; a few samples per large cause were read by hand.
+
+### Missed (4089)
+
+| links | cause |
+|---:|---|
+| 3144 | a member is used without naming its type |
+| 528 | PowerShell: one end is a gitignored generated file (almost all under `gen/`) |
+| 246 | Roslyn over source files cannot bind it either |
+| 117 | the type is written but not matched (alias, nesting, same-named type, visibility) |
+| 33 | a member is used through `using static` |
+| 21 | an extension method call is not matched |
+
+### False (1157)
+
+| links | cause |
+|---:|---|
+| 684 | mostly a method call sharing its name with a visible extension method (`FirstOrDefault`, `Count`) |
+| 296 | PowerShell: the type is used only in an `#if` branch the Unix build does not compile |
+| 150 | a member, local or parameter is named like a type |
+| 17 | same name in a project the source does not reference |
+| 10 | another type has the same name, or other |
+
