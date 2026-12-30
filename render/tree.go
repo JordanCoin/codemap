@@ -22,6 +22,7 @@ type treeNode struct {
 	fileCount  int
 	totalSize  int64
 	statsReady bool
+	shape      string // memo of dirShape
 }
 
 // getDirStats recursively calculates file count and total size
@@ -104,7 +105,9 @@ func formatSize(size int64) string {
 }
 
 // Tree renders the file tree to the given writer
-func Tree(w io.Writer, project scanner.Project) {
+func Tree(w io.Writer, project scanner.Project) { treeWith(w, project, treeCuts{}) }
+
+func treeWith(w io.Writer, project scanner.Project, cuts treeCuts) {
 	files := project.Files
 	projectName := project.Name
 	if projectName == "" {
@@ -214,6 +217,7 @@ func Tree(w io.Writer, project scanner.Project) {
 	root := buildTreeStructure(files)
 	fmt.Fprintf(w, "%s%s%s\n", Bold, projectName, Reset)
 	marks := newTreeMarks(project)
+	marks.treeCuts = cuts
 	printTreeNode(w, root, "", true, marks, 1, maxDepth)
 	if marks.compact {
 		printHubTrailer(w, project)

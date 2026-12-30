@@ -52,7 +52,7 @@ subdirectory; relative setup paths resolve from the project root.
 |------|-------------|
 | `-C, --project-root <dir>` | Operate on exactly `<dir>` (may be a subdirectory of a repository; storage and config discovery still walk up to the git root) |
 | `--setup-root <repo>` | Explicitly reuse policy and runtime state from `<repo>/.codemap` |
-| `--depth, -d <n>` | Limit tree depth (0 = unlimited) |
+| `--depth, -d <n>` | Tree depth, `0` = everything, any size. Without it the config `depth` applies, and piped or captured output is [cut to 28,000 bytes](#large-repos) |
 | `--only <exts>` | Only include files with these extensions |
 | `--exclude <patterns>` | Exclude files matching patterns |
 | `--max-files <n>` | Scan bound: files kept by the tree, and the largest repo a dependency scan runs on (default 100000, or config `max_files`; `-1` = unbounded). Above it the output says `bounded: scanned N of M files` instead of presenting a prefix as the repo |
@@ -78,6 +78,30 @@ subdirectory; relative setup paths resolve from the project root.
 > Flags come before the path/URL: `codemap --json github.com/user/repo`
 
 **Pattern matching** needs no quotes: `.png` matches any `.png` file, `Fonts` matches any `/Fonts/` directory, `*Test*` is a glob.
+
+## Large repos
+
+Four or more sibling directories holding the same file names print once, with
+every directory named (up to 600 bytes of names, then a count):
+
+```
+├── locale/ (270 files, 3.0MB)
+│   ├── 8 directories, same file names in each: de_CH, en_CA, en_IE, es_NI, es_PR, fr_BE, fr_CA, fr_CH (16 files, 8.7KB)
+│   │   └── __init__.py  formats.py
+```
+
+A directory that holds a hub or is untracked always keeps its own line. Sizes and
+line counts inside a folded entry are left out because they differ per directory.
+
+When output is piped or captured, as it is for an agent, and no `--depth` is
+given, `codemap .` also stays under 28,000 bytes. It gives up the insides of tests
+directories first, then depth, and uses the space left to open the smallest closed
+directories. The hub list stays whole and the last line says what was cut. A
+terminal gets the uncut tree; `--depth 0` lifts the limit anywhere, for example in
+`codemap --depth 0 . > tree.txt`.
+
+Folding and the limit only shape the printed tree. `only` and `exclude` in
+[the config](CONFIG.md) are different: they remove files from every command.
 
 ## Modes
 
