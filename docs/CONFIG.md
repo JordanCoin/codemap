@@ -49,6 +49,8 @@ Only `codemap setup`, `codemap config init` and `codemap skill init` create `.co
 }
 ```
 
+When `only` leaves out files of a language codemap can parse, the tree, `--deps`, `--hubs` and their MCP tools end with a `Not scanned:` line that counts them by extension. Codemap never changes the list itself.
+
 All fields are optional. `--only` and `--depth` override the config's values for one run; `--exclude` adds to the config's `exclude` list, so a config exclude keeps applying when you pass more patterns on the command line. Exclude patterns follow `.gitignore` anchors: a bare name (`tool`) matches at any depth, `/tool` only the root entry, `tool/` only directories, and `/tool/` only the root directory, so a built binary at the root can be excluded without losing `cmd/tool/`. When an MCP file search finds real matches hidden by `only`, codemap reports the paths and suggests which extensions to add; set `guidance.missing_extension_hints: false` to disable.
 
 ## Skills
