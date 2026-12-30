@@ -11,7 +11,7 @@ codemap blast-radius   # review bundle: diff + deps + importers
 codemap collide        # rank open PRs by shared-file merge-order hazard
 codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
 codemap layers         # layers the paths encode, and the imports between them (docs/BOUNDARIES.md)
-codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import
+codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import or symbol
 codemap handoff .      # save layered handoff for cross-agent continuation
 codemap context        # machine-readable project context JSON
 codemap doctor         # validate agent integrations
@@ -216,7 +216,8 @@ codemap layers             # directories and filename roles (.client, .server), 
 codemap layers --suggest   # draft .codemap/boundaries.json on stdout
 codemap check              # enforce it: exit 0 no violation, 1 violation, 2 could not evaluate
 codemap check --diff       # only violations this branch added (merge base with main, or --ref)
-codemap check --strict     # also exit 2 when an import edge is missing
+codemap check --strict     # also exit 2 when an import edge is missing or a file was not checked
+codemap check --explain X  # a rule by id, or the rules that cover file X; checks nothing
 ```
 
 Both take `--json`. Rules, exit codes, CI and limits: [BOUNDARIES.md](BOUNDARIES.md).

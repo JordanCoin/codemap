@@ -65,6 +65,12 @@ func TestParseRejectsConfigsThatWouldCheckNothing(t *testing.T) {
 		"absolute path":  `{"layers":[{"name":"ui","paths":["/ui"]},{"name":"db","paths":["db"]}],"forbid":[{"from":"ui","to":"db"}]}`,
 		"bad braces":     `{"layers":[{"name":"ui","paths":["{ui"]},{"name":"db","paths":["db"]}],"forbid":[{"from":"ui","to":"db"}]}`,
 		"negation":       `{"layers":[{"name":"ui","paths":["!ui"]},{"name":"db","paths":["db"]}],"forbid":[{"from":"ui","to":"db"}]}`,
+		"same id twice":  `{` + uiDB + `,"forbid":[{"from":"ui","to":"db"},{"from":"ui","to":"db","transitive":true}]}`,
+		"symbol no id":   `{"forbid_symbols":[{"symbol":"useEffect","in":["src"]}]}`,
+		"symbol nowhere": `{"forbid_symbols":[{"id":"x","symbol":"useEffect"}]}`,
+		"no symbol":      `{"forbid_symbols":[{"id":"x","symbol":[],"in":["src"]}]}`,
+		"a call":         `{"forbid_symbols":[{"id":"x","symbol":"useEffect()","in":["src"]}]}`,
+		"a Go method":    `{"forbid_symbols":[{"id":"x","symbol":"(*DB).Exec","in":["src"]}]}`,
 		"allow no why":   `{` + uiDB + `,"forbid":[{"from":"ui","to":"db"}],"allow":[{"from":"ui/a.ts","to":"db/**"}]}`,
 		"allow no match": `{` + uiDB + `,"forbid":[{"from":"ui","to":"db"}],"allow":[{"from":"","to":"db/**","reason":"x"}]}`,
 	} {
@@ -84,12 +90,12 @@ func TestDirectAndTransitiveRules(t *testing.T) {
 			"shared/deep.ts": {"shared/ipc.ts", "db/git.ts"},
 		})
 	}
-	direct := Check(mustParse(t, `{`+uiDB+`,"forbid":[{"from":"ui","to":"db"}]}`), graph(), scanner.IsTestFile)
+	direct := Check(mustParse(t, `{`+uiDB+`,"forbid":[{"from":"ui","to":"db"}]}`), graph(), scanner.IsTestFile, nil)
 	if direct.Status != StatusPass || direct.FilesChecked != 2 || direct.EdgesChecked != 2 {
 		t.Errorf("direct rule: %+v, want pass: ui never imports db itself", direct)
 	}
 
-	got := Check(mustParse(t, `{`+uiDB+`,"forbid":[{"from":"ui","to":"db","transitive":true}]}`), graph(), scanner.IsTestFile)
+	got := Check(mustParse(t, `{`+uiDB+`,"forbid":[{"from":"ui","to":"db","transitive":true}]}`), graph(), scanner.IsTestFile, nil)
 	// widget.ts leaves the layer; page.ts only imports widget.ts, and reporting
 	// it too would count one mistake twice.
 	if got.Status != StatusFail || len(got.Violations) != 1 {
@@ -111,12 +117,12 @@ func TestAllowTypeImportsTestsAndOverlap(t *testing.T) {
 	})
 	graph.Sites["ui/b.ts"][0].TypeOnly = true
 
-	all := Check(mustParse(t, `{`+uiDB+`,"forbid":[{"from":"ui","to":"db"}]}`), graph, scanner.IsTestFile)
+	all := Check(mustParse(t, `{`+uiDB+`,"forbid":[{"from":"ui","to":"db"}]}`), graph, scanner.IsTestFile, nil)
 	if len(all.Violations) != 3 || !all.Violations[1].TypeOnly {
 		t.Errorf("violations = %+v, want a, b (type-only) and the test", all.Violations)
 	}
 	none := Check(mustParse(t, `{`+uiDB+`,"ignore_tests":true,"forbid":[{"from":"ui","to":"db","ignore_type_imports":true}],
-		"allow":[{"from":"ui/a.ts","to":"db/**","reason":"migration"},{"from":"ui/gone.ts","to":"db/**","reason":"old"}]}`), graph, scanner.IsTestFile)
+		"allow":[{"from":"ui/a.ts","to":"db/**","reason":"migration"},{"from":"ui/gone.ts","to":"db/**","reason":"old"}]}`), graph, scanner.IsTestFile, nil)
 	if none.Status != StatusPass {
 		t.Errorf("exempted: %+v", none.Violations)
 	}
@@ -124,7 +130,7 @@ func TestAllowTypeImportsTestsAndOverlap(t *testing.T) {
 		t.Errorf("unused allow = %v, want the gone.ts entry", none.UnusedAllow)
 	}
 	// .hot files are part of ui too, and may import hot files but not plain ui.
-	overlap := Check(mustParse(t, `{"layers":[{"name":"hot","paths":["**/*.hot.ts"]},{"name":"ui","paths":["ui/**"]}],"forbid":[{"from":"hot","to":"ui"}]}`), graph, scanner.IsTestFile)
+	overlap := Check(mustParse(t, `{"layers":[{"name":"hot","paths":["**/*.hot.ts"]},{"name":"ui","paths":["ui/**"]}],"forbid":[{"from":"hot","to":"ui"}]}`), graph, scanner.IsTestFile, nil)
 	if len(overlap.Violations) != 1 || overlap.Violations[0].To != "ui/a.ts" {
 		t.Errorf("overlap = %+v", overlap.Violations)
 	}
@@ -134,7 +140,7 @@ func TestUnansweredRulesNeverPass(t *testing.T) {
 	rule := `{` + uiDB + `,"forbid":[{"from":"ui","to":"db"}]}`
 	clean := map[string][]string{"ui/a.ts": {"shared/a.ts"}, "db/a.ts": {"shared/a.ts"}}
 
-	if got := Check(mustParse(t, rule), graphOf(nil, map[string][]string{"ui/a.ts": {"ui/b.ts"}}), scanner.IsTestFile); got.Status != StatusUnknown || len(got.Unevaluated) != 1 {
+	if got := Check(mustParse(t, rule), graphOf(nil, map[string][]string{"ui/a.ts": {"ui/b.ts"}}), scanner.IsTestFile, nil); got.Status != StatusUnknown || len(got.Unevaluated) != 1 {
 		t.Errorf("empty layer: %+v, want unknown", got)
 	}
 
@@ -145,20 +151,20 @@ func TestUnansweredRulesNeverPass(t *testing.T) {
 		graph.Coverage.AddSource(analysis.Source{Name: "ast-grep", Status: analysis.SourceAuthoritative})
 		graph.Coverage.AddSource(source)
 		graph.Coverage.Issues = []analysis.Issue{{Code: "unresolved-import", Path: file, Message: "import ./x resolved to no file"}}
-		if got := Check(mustParse(t, rule), graph, scanner.IsTestFile); got.Status != want {
+		if got := Check(mustParse(t, rule), graph, scanner.IsTestFile, nil); got.Status != want {
 			t.Errorf("unresolved import in %s: status = %s (%v), want %s", file, got.Status, got.Gaps, want)
 		}
 	}
 	// A transitive rule reads shared/a.ts as well.
 	graph := graphOf(nil, clean)
 	graph.Coverage.Issues = []analysis.Issue{{Code: "unresolved-import", Path: "shared/a.ts", Message: "m"}}
-	if got := Check(mustParse(t, strings.Replace(rule, `"to":"db"}`, `"to":"db","transitive":true}`, 1)), graph, scanner.IsTestFile); got.Status != StatusUnknown {
+	if got := Check(mustParse(t, strings.Replace(rule, `"to":"db"}`, `"to":"db","transitive":true}`, 1)), graph, scanner.IsTestFile, nil); got.Status != StatusUnknown {
 		t.Errorf("transitive rule with a gap in the middle: %s, want unknown", got.Status)
 	}
 
 	graph = graphOf(nil, clean)
 	graph.Coverage.AddSource(analysis.Source{Name: "ast-grep", Status: analysis.SourceFailed, Detail: "boom"})
-	if got := Check(mustParse(t, rule), graph, scanner.IsTestFile); got.Coverage != analysis.CoverageUnavailable || got.Status != StatusUnknown {
+	if got := Check(mustParse(t, rule), graph, scanner.IsTestFile, nil); got.Coverage != analysis.CoverageUnavailable || got.Status != StatusUnknown {
 		t.Errorf("failed scan: %+v", got)
 	}
 }

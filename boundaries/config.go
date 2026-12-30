@@ -15,10 +15,11 @@ const FileName = "boundaries.json"
 
 // Config is .codemap/boundaries.json.
 type Config struct {
-	Layers []Layer `json:"layers"`
-	Forbid []Rule  `json:"forbid"`
-	Allow  []Allow `json:"allow,omitempty"`
-	// IgnoreTests leaves imports written in test files unchecked.
+	Layers        []Layer      `json:"layers"`
+	Forbid        []Rule       `json:"forbid"`
+	ForbidSymbols []SymbolRule `json:"forbid_symbols,omitempty"`
+	Allow         []Allow      `json:"allow,omitempty"`
+	// IgnoreTests leaves test files unchecked.
 	IgnoreTests bool `json:"ignore_tests,omitempty"`
 }
 
@@ -34,9 +35,13 @@ type Layer struct {
 // about direct imports unless Transitive is set: "ui must not import db" is
 // usually written in a repo where ui reaches db through a service on purpose.
 type Rule struct {
+	// ID defaults to "from -> to".
+	ID     string `json:"id,omitempty"`
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Reason string `json:"reason,omitempty"`
+	// Fix says what to do instead. It is printed with every violation.
+	Fix string `json:"fix,omitempty"`
 	// Transitive also forbids reaching To through files in neither layer.
 	Transitive bool `json:"transitive,omitempty"`
 	// IgnoreTypeImports skips TypeScript type-only imports, which are erased.
@@ -65,8 +70,8 @@ func Parse(data []byte) (*Config, error) {
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("unexpected content after the JSON object")
 	}
-	if len(cfg.Forbid) == 0 {
-		return nil, errors.New(`"forbid" is empty, so there is nothing to check`)
+	if len(cfg.Forbid) == 0 && len(cfg.ForbidSymbols) == 0 {
+		return nil, errors.New(`"forbid" and "forbid_symbols" are empty, so there is nothing to check`)
 	}
 	names := map[string]bool{}
 	for i := range cfg.Layers {
@@ -88,7 +93,9 @@ func Parse(data []byte) (*Config, error) {
 			layer.match = append(layer.match, re)
 		}
 	}
-	for i, rule := range cfg.Forbid {
+	ids := map[string]bool{}
+	for i := range cfg.Forbid {
+		rule := &cfg.Forbid[i]
 		for _, name := range []string{rule.From, rule.To} {
 			if !names[name] {
 				return nil, fmt.Errorf("forbid[%d] names layer %q, which is not in layers", i, name)
@@ -97,6 +104,23 @@ func Parse(data []byte) (*Config, error) {
 		if rule.From == rule.To {
 			return nil, fmt.Errorf("forbid[%d] forbids %q from importing itself", i, rule.From)
 		}
+		if rule.ID == "" {
+			rule.ID = rule.From + " -> " + rule.To
+		}
+		if ids[rule.ID] {
+			return nil, fmt.Errorf("two rules have the id %q", rule.ID)
+		}
+		ids[rule.ID] = true
+	}
+	for i := range cfg.ForbidSymbols {
+		rule := &cfg.ForbidSymbols[i]
+		if err := rule.compile(); err != nil {
+			return nil, fmt.Errorf("forbid_symbols[%d] %w", i, err)
+		}
+		if ids[rule.ID] {
+			return nil, fmt.Errorf("two rules have the id %q", rule.ID)
+		}
+		ids[rule.ID] = true
 	}
 	for i := range cfg.Allow {
 		allow := &cfg.Allow[i]
@@ -114,14 +138,42 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-func (l *Layer) contains(path string) bool {
-	for _, re := range l.match {
-		if re.MatchString(path) {
-			return true
+// Covering returns the rules that apply to file's own code.
+func (c *Config) Covering(file string) []string {
+	file = strings.TrimPrefix(file, "./")
+	layers := map[string]bool{}
+	for i := range c.Layers {
+		if c.Layers[i].contains(file) {
+			layers[c.Layers[i].Name] = true
 		}
 	}
-	return false
+	var ids []string
+	for _, rule := range c.Forbid {
+		if layers[rule.From] {
+			ids = append(ids, rule.ID)
+		}
+	}
+	for i := range c.ForbidSymbols {
+		if c.ForbidSymbols[i].covers(file) {
+			ids = append(ids, c.ForbidSymbols[i].ID)
+		}
+	}
+	return ids
 }
+
+// IDs lists every rule id in config order.
+func (c *Config) IDs() []string {
+	var ids []string
+	for _, rule := range c.Forbid {
+		ids = append(ids, rule.ID)
+	}
+	for _, rule := range c.ForbidSymbols {
+		ids = append(ids, rule.ID)
+	}
+	return ids
+}
+
+func (l *Layer) contains(path string) bool { return matchesAny(l.match, path) }
 
 // compilePattern turns a root-relative path pattern into a regexp. "*" and "?"
 // stay inside one path segment, "**" crosses segments, "{a,b}" is either, and
