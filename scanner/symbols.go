@@ -292,13 +292,6 @@ var jsGlobals = map[string]bool{"window": true, "globalThis": true, "self": true
 var jsRenames = regexp.MustCompile(`([\w$]+)\s+as\s+([\w$]+)`)
 
 func jsSymbolMatches(ctx context.Context, root string, files []string, sources map[string][]byte, symbols []string) (map[string][]ScanMatch, []string, error) {
-	binary := findAstGrepBinary()
-	if isWindowsCmdShim(binary) {
-		binary = resolveCmdShimTarget(binary)
-	}
-	if binary == "" {
-		return nil, nil, ErrAstGrepNotFound
-	}
 	names := map[string]bool{}
 	for _, symbol := range symbols {
 		// A Go symbol such as net/http.Get is not a JavaScript name.
@@ -328,52 +321,8 @@ func jsSymbolMatches(ctx context.Context, root string, files []string, sources m
 	for _, file := range files {
 		languages[jsGrammar(file)] = true
 	}
-	// A rules file, not --inline-rules: the rules grow with the names, and
-	// Windows caps a command line at 32 KiB.
-	dir, err := os.MkdirTemp("", "codemap-symbols-*")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer os.RemoveAll(dir)
-	if err := os.Mkdir(filepath.Join(dir, "rules"), 0o700); err != nil {
-		return nil, nil, err
-	}
-	config := filepath.Join(dir, "sgconfig.yml")
-	for name, body := range map[string]string{
-		config: "ruleDirs:\n  - rules\n",
-		filepath.Join(dir, "rules", "symbols.yml"): jsSymbolRules(ordered, languages),
-	} {
-		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
-			return nil, nil, err
-		}
-	}
-	args := []string{"scan", "--json=compact", "--config", config}
-
-	batches := batchPaths(files, astGrepBatchArgBytes)
-	results, errs := make([][]ScanMatch, len(batches)), make([]error, len(batches))
-	sem := make(chan struct{}, max(1, astGrepParallelism))
-	var wg sync.WaitGroup
-	for i, batch := range batches {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			results[i], errs[i] = runAstGrepBatch(ctx, root, binary, args, batch)
-		}()
-	}
-	wg.Wait()
-	byFile := map[string][]ScanMatch{}
-	for i := range batches {
-		if errs[i] != nil {
-			return nil, nil, errs[i]
-		}
-		for _, match := range results[i] {
-			file := strings.TrimPrefix(filepath.ToSlash(match.File), "./")
-			byFile[file] = append(byFile[file], match)
-		}
-	}
-	return byFile, ordered, nil
+	byFile, err := runAstGrepRules(ctx, root, jsSymbolRules(ordered, languages), files)
+	return byFile, ordered, err
 }
 
 // jsUseRules find a set of names and the imports that bind them.
@@ -635,4 +584,62 @@ func jsRefersTo(symbol, name, object string, aliases map[string]string, module f
 	}
 	// "ownerWindow.setTimeout" also covers this.app.ownerWindow.setTimeout.
 	return object == owner || strings.HasSuffix(object, "."+owner)
+}
+
+// runAstGrepRules runs rules, one YAML document each, over files and groups the
+// matches by root-relative path.
+func runAstGrepRules(ctx context.Context, root, rules string, files []string) (map[string][]ScanMatch, error) {
+	binary := findAstGrepBinary()
+	if isWindowsCmdShim(binary) {
+		binary = resolveCmdShimTarget(binary)
+	}
+	if binary == "" {
+		return nil, ErrAstGrepNotFound
+	}
+	// A rules file, not --inline-rules: symbol rules grow with the names,
+	// and Windows caps a command line at 32 KiB.
+	dir, err := os.MkdirTemp("", "codemap-rules-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Mkdir(filepath.Join(dir, "rules"), 0o700); err != nil {
+		return nil, err
+	}
+	config := filepath.Join(dir, "sgconfig.yml")
+	for name, body := range map[string]string{
+		config:                                   "ruleDirs:\n  - rules\n",
+		filepath.Join(dir, "rules", "rules.yml"): rules,
+	} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	args := []string{"scan", "--json=compact", "--config", config}
+
+	batches := batchPaths(files, astGrepBatchArgBytes)
+	results, errs := make([][]ScanMatch, len(batches)), make([]error, len(batches))
+	sem := make(chan struct{}, max(1, astGrepParallelism))
+	var wg sync.WaitGroup
+	for i, batch := range batches {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			results[i], errs[i] = runAstGrepBatch(ctx, root, binary, args, batch)
+		}()
+	}
+	wg.Wait()
+	byFile := map[string][]ScanMatch{}
+	for i := range batches {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		for _, match := range results[i] {
+			file := strings.TrimPrefix(filepath.ToSlash(match.File), "./")
+			byFile[file] = append(byFile[file], match)
+		}
+	}
+	return byFile, nil
 }

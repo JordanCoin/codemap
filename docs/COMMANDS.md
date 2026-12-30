@@ -12,6 +12,7 @@ codemap collide        # rank open PRs by shared-file merge-order hazard
 codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
 codemap layers         # layers the paths encode, and the imports between them (docs/BOUNDARIES.md)
 codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import or symbol
+codemap comments       # comments that name a workaround or sit next to a banned symbol; --diff for added ones
 codemap handoff .      # save layered handoff for cross-agent continuation
 codemap context        # machine-readable project context JSON
 codemap doctor         # validate agent integrations
@@ -209,7 +210,7 @@ Files are ranked by lines x max(fan-out, 1). A count codemap does not have is le
 
 Test files, ignored directories and gitignored files are skipped. The JSON also has `total_files`, `uncounted_files` (binary, unreadable or over 2MB), `coverage_status` and `coverage_notes`.
 
-### Layers and check
+### Layers, check and comments
 
 ```bash
 codemap layers             # directories and filename roles (.client, .server), with imports between them
@@ -222,7 +223,12 @@ codemap check --debt       # the recorded ones, most imported file first
 codemap check --explain X  # a rule by id, or the rules that cover file X; checks nothing
 ```
 
-Both take `--json`. Rules, exit codes, CI and limits: [BOUNDARIES.md](BOUNDARIES.md).
+```bash
+codemap comments           # comment counts, workaround markers, comments next to a symbol check bans
+codemap comments --diff    # only lines this branch added
+```
+
+All three take `--json`. Rules, exit codes, CI and limits: [BOUNDARIES.md](BOUNDARIES.md).
 
 ### Skyline
 

@@ -19,6 +19,8 @@ description: Keep architecture boundaries with codemap check. Use before committ
 
 Do not get past a failure by adding a comment, wrapping the banned function, widening a pattern, deleting a rule, adding an `allow` or `except` entry, or running `--baseline write`. Those change the architecture, so ask the user first.
 
+`codemap comments --diff` lists comments you added next to a banned symbol. Such a comment is a sign to fix the cause and delete both.
+
 Leave violations marked `BASELINE`, or counted as baseline, alone unless asked. If you fixed one, run `codemap check --baseline prune`. When asked to clean up, start at the top of `codemap check --debt`: those files are imported most, so their patterns get copied most.
 
 ## When the repo has none

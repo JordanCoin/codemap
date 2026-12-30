@@ -428,9 +428,7 @@ func checkTree(ctx context.Context, root string, rules *boundaries.Config, filte
 		}
 		unscanned = total - len(files)
 	}
-	result := boundaries.Check(rules, graph, isTestPath, func(files, symbols []string) (scanner.SymbolScan, error) {
-		return scanner.FindSymbols(ctx, root, files, symbols)
-	})
+	result := boundaries.Check(rules, graph, isTestPath, symbolFinder(ctx, root))
 	if unscanned > 0 {
 		result.NotChecked = append(result.NotChecked, fmt.Sprintf("%d of %d files, past max_files", unscanned, unscanned+len(graph.KnownFiles)))
 		if len(result.Violations) == 0 {
@@ -438,6 +436,12 @@ func checkTree(ctx context.Context, root string, rules *boundaries.Config, filte
 		}
 	}
 	return result, graph, nil
+}
+
+func symbolFinder(ctx context.Context, root string) boundaries.FindFunc {
+	return func(files, symbols []string) (scanner.SymbolScan, error) {
+		return scanner.FindSymbols(ctx, root, files, symbols)
+	}
 }
 
 func renderViolations(w io.Writer, label string, violations []boundaries.Violation) {
