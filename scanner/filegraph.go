@@ -418,10 +418,14 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 	if addSwiftTypeReferenceEdges(absRoot, analyses, fg) {
 		resolved[symbolLevelImportLanguages["swift"]] = true
 	}
-	if addCSharpTypeReferenceEdges(absRoot, files, fg) {
+	roslyn := addCSharpRoslynEdges(ctx, absRoot, files, fg) // experiment, see csharp_roslyn.go
+	if roslyn || addCSharpTypeReferenceEdges(absRoot, files, fg) {
 		resolved[symbolLevelImportLanguages["csharp"]] = true
 	}
 	fg.Coverage.addSymbolLevelImportCoverage(languages.symbolLevel, resolved)
+	if roslyn {
+		fg.Coverage.noteCSharpRoslyn()
+	}
 	// A file resolved via tryExactMatch's on-disk fallback (above) is, by
 	// construction, real and present — it just wasn't part of the scanned
 	// inventory KnownFiles was built from (e.g. gitignored). Now that it has
