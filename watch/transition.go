@@ -35,6 +35,15 @@ func acquireTransitionWithin(root string, timeout time.Duration) (*Transition, e
 	}
 }
 
+// createLockWait bounds how long a claimant waits for a lock file that is being
+// deleted. Windows refuses to create a file of that name until the delete ends.
+const createLockWait = time.Second
+
+// createTransitionFile is a test seam.
+var createTransitionFile = func(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+}
+
 type Transition struct {
 	path  string
 	token string
@@ -59,7 +68,11 @@ func AcquireTransition(root string) (*Transition, error) {
 		if err != nil {
 			return nil, err
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		var file *os.File
+		err = runtimefile.RetryBusy(createLockWait, func() (err error) {
+			file, err = createTransitionFile(path)
+			return err
+		})
 		if err == nil {
 			if _, err := file.Write(payload); err != nil {
 				_ = file.Close()
