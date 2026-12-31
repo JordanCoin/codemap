@@ -305,7 +305,7 @@ func daemonGraphUnusable(root string, state *watch.State, now time.Time) bool {
 		return now.Sub(state.UpdatedAt) > staleGraphRestartAfter
 	}
 	current := watch.NewGraphState(root, config.Load(root), state.Graph.Status, time.Time{}, nil)
-	return state.Graph.FilterFingerprint != current.FilterFingerprint
+	return state.Graph.FilterFingerprint != current.FilterFingerprint || state.Graph.BuilderRevision != current.BuilderRevision
 }
 
 // runSubagentStart never fails a subagent: any error leaves stdout empty.

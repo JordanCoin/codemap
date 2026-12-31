@@ -202,6 +202,11 @@ func TestDaemonGraphUnusable(t *testing.T) {
 			t.Errorf("%s: unusable = %v, want %v", tt.name, got, tt.want)
 		}
 	}
+	graph := watch.NewGraphState(root, config.Load(root), watch.GraphLifecycleAvailable, now, []string{"main.go"})
+	graph.BuilderRevision = "older"
+	if !daemonGraphUnusable(root, &watch.State{Graph: &graph, UpdatedAt: now}, now) {
+		t.Error("a graph from another codemap version is usable")
+	}
 }
 
 // A new daemon's first graph can outlast the hook. The last session's graph is
