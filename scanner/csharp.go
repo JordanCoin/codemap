@@ -26,7 +26,7 @@ var (
 // Bounds every search that starts over at each token, which keeps parsing
 // linear on input no one writes. shortcut: a type argument list or name longer
 // than this is not read.
-const csharpLookahead = 256
+const csharpLookahead = 512
 
 type csharpType struct {
 	namespace string
