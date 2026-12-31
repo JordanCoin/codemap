@@ -102,7 +102,7 @@ func loadClaude(ctx context.Context, path string) (*Session, error) {
 	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	s := newSession(SourceClaude, id, path)
 	s.Agents = []Agent{{Name: "main", Main: true}}
-	if err := s.readClaude(ctx, path, 0); err != nil {
+	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
 	var children []string
@@ -148,6 +148,14 @@ func loadClaude(ctx context.Context, path string) (*Session, error) {
 		}
 		return changed[x].After(changed[y])
 	})
+	// Main can be as long as all the others, so they do not wait for it.
+	var mainErr error
+	wait.Add(1)
+	slots <- struct{}{}
+	go func() {
+		defer func() { <-slots; wait.Done() }()
+		mainErr = s.readClaude(ctx, path, 0)
+	}()
 	for _, i := range newest {
 		child := children[i]
 		wait.Add(1)
@@ -167,6 +175,9 @@ func loadClaude(ctx context.Context, path string) (*Session, error) {
 		}()
 	}
 	wait.Wait()
+	if mainErr != nil {
+		return nil, mainErr
+	}
 	for _, part := range parts {
 		if part == nil {
 			s.Unfinished++
