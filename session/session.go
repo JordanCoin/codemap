@@ -1,0 +1,234 @@
+// Package session reads what coding agents did in one session (which files
+// each agent opened, named or edited, and when) from the transcripts Claude
+// Code and Codex keep on disk. It reports only what a transcript records: a
+// file with no record is unknown, not unopened.
+package session
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Kind is how strongly a record says an agent dealt with a file.
+type Kind string
+
+const (
+	// Named: a search or command named the file without showing its content.
+	Named Kind = "named"
+	// Opened: a read tool or a command such as cat or sed -n showed content.
+	Opened Kind = "opened"
+	// Edited: an edit tool or a command such as sed -i wrote the file.
+	Edited Kind = "edited"
+)
+
+const (
+	SourceClaude = "claude"
+	SourceCodex  = "codex"
+	SourceGit    = "git"
+)
+
+// Touch is one record of one agent and one file.
+type Touch struct {
+	Path  string // absolute, or relative to the agent's directory at the time
+	Dir   string // the agent's directory at the time
+	Kind  Kind
+	Agent int // index into Session.Agents
+	At    time.Time
+	// Compactions is how many times the agent's context had been compacted.
+	Compactions int
+	// Removed and Added hold the text an edit tool replaced and wrote. Both
+	// are empty when the transcript does not say (a whole-file write, a shell
+	// command), and Whole tells the two cases apart from an empty edit.
+	Removed, Added string
+	Whole          bool
+	// Shell marks a touch inferred from a command line.
+	Shell bool
+	// MustExist drops the touch unless the path is a file: shell words are
+	// only candidates.
+	MustExist bool
+}
+
+// Agent is one context window: the main agent or a sub-agent.
+type Agent struct {
+	ID          string    `json:"id,omitempty"`
+	Name        string    `json:"name"`
+	Main        bool      `json:"main,omitempty"`
+	Compactions int       `json:"compactions,omitempty"`
+	Worktree    string    `json:"worktree,omitempty"`
+	Start       time.Time `json:"start"`
+	Last        time.Time `json:"last"`
+}
+
+// Session is everything the transcripts of one session record about files.
+type Session struct {
+	Source  string
+	ID      string
+	Path    string
+	Agents  []Agent
+	Touches []Touch
+	// Unread counts tool calls, by tool, whose file use codemap cannot see.
+	Unread map[string]int
+	// Skipped counts transcript lines that could not be parsed, and sub-agent
+	// transcripts that could not be read.
+	Skipped int
+
+	seen map[string]bool // tool call ids; a forked transcript repeats its parent's
+}
+
+func newSession(source, id, path string) *Session {
+	return &Session{Source: source, ID: id, Path: path, Unread: map[string]int{}, seen: map[string]bool{}}
+}
+
+// Start and Last bound the recorded activity.
+func (s *Session) Start() time.Time {
+	var start time.Time
+	for _, a := range s.Agents {
+		if !a.Start.IsZero() && (start.IsZero() || a.Start.Before(start)) {
+			start = a.Start
+		}
+	}
+	return start
+}
+
+func (s *Session) Last() time.Time {
+	var last time.Time
+	for _, a := range s.Agents {
+		if a.Last.After(last) {
+			last = a.Last
+		}
+	}
+	return last
+}
+
+func (a *Agent) saw(at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	if a.Start.IsZero() || at.Before(a.Start) {
+		a.Start = at
+	}
+	if at.After(a.Last) {
+		a.Last = at
+	}
+}
+
+// finish drops failed calls and orders what is left.
+func (s *Session) finish() {
+	sort.SliceStable(s.Touches, func(i, j int) bool { return s.Touches[i].At.Before(s.Touches[j].At) })
+}
+
+// Candidate is a transcript that may belong to a repository.
+type Candidate struct {
+	Source  string
+	ID      string
+	Path    string
+	ModTime time.Time
+}
+
+// Load reads a candidate and every sub-agent transcript that hangs off it.
+func (c Candidate) Load() (*Session, error) {
+	if c.Source == SourceCodex {
+		return loadCodex(c.Path)
+	}
+	return loadClaude(c.Path)
+}
+
+// Open reads the transcript at path, whichever agent wrote it.
+func Open(path string) (*Session, error) {
+	line, err := firstLine(path)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.Contains(line, []byte(`"session_meta"`)) {
+		return loadCodex(path)
+	}
+	return loadClaude(path)
+}
+
+// Homes are the directories the agents keep their state in.
+type Homes struct{ Claude, Codex string }
+
+// DefaultHomes honours the variables each agent uses to move its directory.
+func DefaultHomes(getenv func(string) string) Homes {
+	home, _ := os.UserHomeDir()
+	pick := func(env, dir string) string {
+		if value := getenv(env); value != "" {
+			return value
+		}
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(home, dir)
+	}
+	return Homes{Claude: pick("CLAUDE_CONFIG_DIR", ".claude"), Codex: pick("CODEX_HOME", ".codex")}
+}
+
+// Find lists the transcripts started in any of dirs or a parent of one,
+// newest first. A session started above the repository may still have worked
+// in it, so the caller checks what a transcript touched.
+func Find(homes Homes, dirs []string) []Candidate {
+	all := map[string]bool{}
+	for _, dir := range dirs {
+		for dir != "" {
+			all[dir] = true
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	found := append(findClaude(homes.Claude, all), findCodex(homes.Codex, all)...)
+	sort.SliceStable(found, func(i, j int) bool { return found[i].ModTime.After(found[j].ModTime) })
+	return found
+}
+
+func firstLine(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(f).ReadBytes('\n')
+	if err == io.EOF {
+		err = nil
+	}
+	return line, err
+}
+
+// eachLine calls fn for every non-empty line, however long: one tool result
+// can be megabytes.
+func eachLine(path string, fn func([]byte)) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	reader := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			fn(line)
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func shorten(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}

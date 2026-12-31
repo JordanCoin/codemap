@@ -11,6 +11,7 @@ codemap blast-radius   # review bundle: diff + deps + importers
 codemap collide        # rank open PRs by shared-file merge-order hazard
 codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
 codemap layers         # layers the paths encode, and the imports between them (docs/BOUNDARIES.md)
+codemap session        # prototype: map one agent session onto the repository
 codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import or symbol
 codemap comments       # comments that name a workaround or sit next to a banned symbol; --diff for added ones
 codemap handoff .      # save layered handoff for cross-agent continuation
@@ -181,6 +182,27 @@ codemap blast-radius --ref main .
 codemap blast-radius --json --ref main .
 codemap blast-radius --text --ref main .
 ```
+
+### Session map (prototype)
+
+What one agent session did to this repository, for an agent that lost the thread or a person checking on several:
+
+```bash
+codemap session                 # this session inside Claude Code or Codex, else the newest that touched the repo
+codemap session --list          # the sessions to choose from
+codemap session --id 1382adcc   # one of them
+codemap session --ref main      # no transcript: map the git changes instead, for any other agent
+```
+
+It reads the transcripts Claude Code and Codex keep on this machine, sub-agents included, and sends nothing. It prints:
+
+- the files each agent edited, when, and in which worktree
+- files one agent looked at and another changed afterwards
+- files edited in more than one worktree
+- files changed on disk that no recorded edit explains
+- files nobody edited that use a name the edits touched, and whether anyone opened them
+
+A transcript records tool calls, not attention. "No record of anyone opening it" means no read tool call and no `cat`, `sed`, `head` or similar command named the file; a script could still have read it. Tool calls codemap cannot interpret are counted on a `Not seen` line. A shared name is a place to look, not a proven break. The transcript formats are not documented as stable, and the output will change.
 
 ### Hotspots
 

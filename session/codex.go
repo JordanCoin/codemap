@@ -1,0 +1,291 @@
+package session
+
+import (
+	"encoding/json"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type codexLine struct {
+	Timestamp time.Time       `json:"timestamp"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
+type codexMeta struct {
+	ID            string          `json:"id"`
+	Cwd           string          `json:"cwd"`
+	AgentNickname string          `json:"agent_nickname"`
+	AgentRole     string          `json:"agent_role"`
+	Source        json.RawMessage `json:"source"`
+}
+
+// parent is the thread that spawned this one, "" for a session of its own.
+func (m codexMeta) parent() string {
+	var source struct {
+		Subagent struct {
+			ThreadSpawn struct {
+				ParentThreadID string `json:"parent_thread_id"`
+			} `json:"thread_spawn"`
+		} `json:"subagent"`
+	}
+	if json.Unmarshal(m.Source, &source) != nil {
+		return "" // a plain string such as "cli"
+	}
+	return source.Subagent.ThreadSpawn.ParentThreadID
+}
+
+type codexItem struct {
+	Type      string          `json:"type"`
+	Name      string          `json:"name"`
+	Arguments string          `json:"arguments"`
+	Input     string          `json:"input"`
+	CallID    string          `json:"call_id"`
+	Output    json.RawMessage `json:"output"`
+	Cwd       string          `json:"cwd"`
+}
+
+// codexNoFiles are tools that touch no repository file themselves.
+var codexNoFiles = map[string]bool{
+	"update_plan": true, "write_stdin": true, "view_image": true, "web_search": true, "request_user_input": true,
+	"spawn_agent": true, "send_input": true, "send_message": true, "followup_task": true, "resume_agent": true,
+	"wait": true, "wait_agent": true, "close_agent": true, "list_agents": true, "interrupt_agent": true,
+}
+
+func codexHead(path string) (codexMeta, bool) {
+	line, err := firstLine(path)
+	if err != nil {
+		return codexMeta{}, false
+	}
+	var head codexLine
+	var meta codexMeta
+	if json.Unmarshal(line, &head) != nil || head.Type != "session_meta" || json.Unmarshal(head.Payload, &meta) != nil {
+		return codexMeta{}, false
+	}
+	return meta, true
+}
+
+type codexFile struct {
+	path string
+	meta codexMeta
+	mod  time.Time
+}
+
+// codexFiles reads the first line of every rollout, which names its directory
+// and its parent.
+func codexFiles(sessions string) []codexFile {
+	var files []codexFile
+	_ = filepath.WalkDir(sessions, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasPrefix(entry.Name(), "rollout-") || !strings.HasSuffix(path, ".jsonl") {
+			return nil
+		}
+		if meta, ok := codexHead(path); ok {
+			if info, err := entry.Info(); err == nil {
+				files = append(files, codexFile{path, meta, info.ModTime()})
+			}
+		}
+		return nil
+	})
+	return files
+}
+
+func findCodex(home string, dirs map[string]bool) []Candidate {
+	if home == "" {
+		return nil
+	}
+	files := codexFiles(filepath.Join(home, "sessions"))
+	newest := map[string]time.Time{}
+	for _, f := range files {
+		if parent := f.meta.parent(); parent != "" && f.mod.After(newest[parent]) {
+			newest[parent] = f.mod
+		}
+	}
+	var found []Candidate
+	for _, f := range files {
+		if f.meta.parent() != "" || !dirs[filepath.Clean(f.meta.Cwd)] {
+			continue
+		}
+		mod := f.mod
+		if newest[f.meta.ID].After(mod) {
+			mod = newest[f.meta.ID]
+		}
+		found = append(found, Candidate{Source: SourceCodex, ID: f.meta.ID, Path: f.path, ModTime: mod})
+	}
+	return found
+}
+
+func loadCodex(path string) (*Session, error) {
+	meta, _ := codexHead(path)
+	s := newSession(SourceCodex, meta.ID, path)
+	s.Agents = []Agent{{ID: meta.ID, Name: "main", Main: true}}
+	if err := s.readCodex(path, 0); err != nil {
+		return nil, err
+	}
+	// Sub-agents are separate rollouts, in the folder of the day they started.
+	sessions := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+	if filepath.Base(sessions) == "sessions" {
+		files := codexFiles(sessions)
+		family := map[string]bool{meta.ID: true}
+		for grew := true; grew; {
+			grew = false
+			for _, f := range files {
+				if family[f.meta.ID] || !family[f.meta.parent()] {
+					continue
+				}
+				family[f.meta.ID], grew = true, true
+				s.addAgent(Agent{ID: f.meta.ID, Name: firstOf(f.meta.AgentNickname, f.meta.AgentRole)})
+				if err := s.readCodex(f.path, len(s.Agents)-1); err != nil {
+					s.Skipped++
+				}
+			}
+		}
+	}
+	s.finish()
+	return s, nil
+}
+
+func (s *Session) readCodex(path string, agent int) error {
+	cwd := ""
+	first := true
+	patches := map[string][]int{} // apply_patch call id -> its touches
+	drop := map[int]bool{}
+	err := eachLine(path, func(line []byte) {
+		var record codexLine
+		if json.Unmarshal(line, &record) != nil {
+			s.Skipped++
+			return
+		}
+		who := &s.Agents[agent]
+		who.saw(record.Timestamp)
+		switch record.Type {
+		case "session_meta":
+			// A forked rollout repeats its parent's meta after its own.
+			var meta codexMeta
+			if first && json.Unmarshal(record.Payload, &meta) == nil {
+				cwd, first = meta.Cwd, false
+			}
+			return
+		case "compacted":
+			who.Compactions++
+			return
+		case "turn_context", "response_item":
+		default:
+			return
+		}
+		var item codexItem
+		if json.Unmarshal(record.Payload, &item) != nil {
+			return
+		}
+		if record.Type == "turn_context" {
+			cwd = firstOf(item.Cwd, cwd)
+			return
+		}
+		switch item.Type {
+		case "function_call", "custom_tool_call":
+			if item.CallID != "" && s.seen[item.CallID] {
+				return
+			}
+			s.seen[item.CallID] = true
+			touches, patch := s.codexTouches(item)
+			for _, touch := range touches {
+				touch.Dir = absDir(cwd, touch.Dir)
+				touch.Agent, touch.At, touch.Compactions = agent, record.Timestamp, who.Compactions
+				if patch {
+					patches[item.CallID] = append(patches[item.CallID], len(s.Touches))
+				}
+				s.Touches = append(s.Touches, touch)
+			}
+		case "function_call_output", "custom_tool_call_output":
+			if touched := patches[item.CallID]; touched != nil && strings.Contains(string(item.Output), "verification failed") {
+				for _, i := range touched {
+					drop[i] = true
+				}
+			}
+		}
+	})
+	if len(drop) > 0 {
+		var kept []Touch
+		for i, touch := range s.Touches {
+			if !drop[i] {
+				kept = append(kept, touch)
+			}
+		}
+		s.Touches = kept
+	}
+	return err
+}
+
+func (s *Session) codexTouches(item codexItem) (touches []Touch, patch bool) {
+	switch item.Name {
+	case "apply_patch":
+		text := item.Input
+		if text == "" {
+			var args struct {
+				Input string `json:"input"`
+			}
+			_ = json.Unmarshal([]byte(item.Arguments), &args)
+			text = args.Input
+		}
+		return patchTouches(text), true
+	case "exec_command", "shell_command", "shell":
+		var args struct {
+			Cmd     string          `json:"cmd"`
+			Command json.RawMessage `json:"command"`
+			Workdir string          `json:"workdir"`
+		}
+		if json.Unmarshal([]byte(item.Arguments), &args) != nil {
+			s.Unread[item.Name]++
+			return nil, false
+		}
+		command := args.Cmd
+		if command == "" && json.Unmarshal(args.Command, &command) != nil {
+			var argv []string
+			if json.Unmarshal(args.Command, &argv) == nil && len(argv) > 0 {
+				command = argv[len(argv)-1] // ["bash", "-lc", "<command>"]
+				if len(argv) != 3 {
+					command = strings.Join(argv, " ")
+				}
+			}
+		}
+		touches := shellTouches(command, args.Workdir)
+		return touches, strings.Contains(command, "*** Begin Patch")
+	}
+	if !codexNoFiles[item.Name] {
+		s.Unread[item.Name]++
+	}
+	return nil, false
+}
+
+func absDir(base, dir string) string {
+	if dir == "" || filepath.IsAbs(dir) {
+		return firstOf(dir, base)
+	}
+	return filepath.Join(base, dir)
+}
+
+// patchTouches reads the file headers and changed lines of an apply_patch body.
+func patchTouches(patch string) []Touch {
+	var touches []Touch
+	for _, line := range strings.Split(patch, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		header := false
+		for _, verb := range []string{"*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "} {
+			if path, ok := strings.CutPrefix(line, verb); ok {
+				touches, header = append(touches, Touch{Path: strings.TrimSpace(path), Kind: Edited}), true
+			}
+		}
+		if header || len(touches) == 0 || line == "" {
+			continue
+		}
+		last := &touches[len(touches)-1]
+		switch line[0] {
+		case '-':
+			last.Removed += line[1:] + "\n"
+		case '+':
+			last.Added += line[1:] + "\n"
+		}
+	}
+	return touches
+}

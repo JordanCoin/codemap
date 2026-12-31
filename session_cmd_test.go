@@ -1,0 +1,78 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// TestSessionMapCLI follows one made-up session from the transcript on disk to
+// the printed map: a file that uses the changed name and was never opened is
+// listed, one opened after the edit is not.
+func TestSessionMapCLI(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"parse.go": "package p\n\nfunc parseEvent() {}\n",
+		"seen.go":  "package p\n\nfunc a() { parseHook() }\n",
+		"miss.go":  "package p\n\nfunc b() { parseHook() }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGitMainTestCmd(t, root, "init", "-q")
+	runGitMainTestCmd(t, root, "add", ".")
+
+	home := t.TempDir()
+	project := filepath.Join(home, "projects", regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(root, "-"))
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	call := func(minute int, tool string, input map[string]string) string {
+		data, _ := json.Marshal(input)
+		cwd, _ := json.Marshal(root)
+		return fmt.Sprintf(`{"type":"assistant","cwd":%s,"timestamp":"2026-01-02T10:%02d:00Z","message":{"content":[{"type":"tool_use","id":"t%d","name":%q,"input":%s}]}}`+"\n", cwd, minute, minute, tool, data)
+	}
+	transcript := call(1, "Edit", map[string]string{"file_path": filepath.Join(root, "parse.go"), "old_string": "func parseHook() {}", "new_string": "func parseEvent() {}"}) +
+		call(2, "Read", map[string]string{"file_path": filepath.Join(root, "seen.go")})
+	if err := os.WriteFile(filepath.Join(project, "abc123.jsonl"), []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+
+	out, stderr, err := runCodemapWithInput("", "-C", root, "session")
+	if err != nil {
+		t.Fatalf("session: %v\n%s", err, stderr)
+	}
+	for _, want := range []string{
+		"Session map: claude abc123",
+		"Edited: 1 file\n  parse.go  main x1",
+		"miss.go  parseHook :3 (gone from the edited files) · no record of anyone opening it",
+		"Left out: 1 file with a shared name, opened after the edit",
+		"Coverage: ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "seen.go") {
+		t.Errorf("seen.go was opened after the edit:\n%s", out)
+	}
+
+	out, _, err = runCodemapWithInput("", "-C", root, "session", "--list")
+	if err != nil || !strings.Contains(out, "abc123  claude") {
+		t.Errorf("--list: %v\n%s", err, out)
+	}
+	if _, stderr, err = runCodemapWithInput("", "-C", root, "session", "--id", "nope"); err == nil || !strings.Contains(stderr, `has id "nope"`) {
+		t.Errorf("unknown id: %v\n%s", err, stderr)
+	}
+}

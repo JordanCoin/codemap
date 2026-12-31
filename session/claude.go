@@ -1,0 +1,271 @@
+package session
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type claudeRecord struct {
+	Type        string    `json:"type"`
+	Subtype     string    `json:"subtype"`
+	AgentID     string    `json:"agentId"`
+	IsSidechain bool      `json:"isSidechain"`
+	Cwd         string    `json:"cwd"`
+	Timestamp   time.Time `json:"timestamp"`
+	Message     struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+type claudeBlock struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+}
+
+type claudeInput struct {
+	FilePath     string `json:"file_path"`
+	NotebookPath string `json:"notebook_path"`
+	Path         string `json:"path"`
+	OldString    string `json:"old_string"`
+	NewString    string `json:"new_string"`
+	NewSource    string `json:"new_source"`
+	Command      string `json:"command"`
+	Edits        []struct {
+		OldString string `json:"old_string"`
+		NewString string `json:"new_string"`
+	} `json:"edits"`
+}
+
+// claudeNoFiles are tools that never read or write a repository file, or whose
+// file use is recorded in a transcript of its own (Agent, Task).
+var claudeNoFiles = map[string]bool{
+	"Agent": true, "Task": true, "TaskCreate": true, "TaskUpdate": true, "TaskGet": true, "TaskList": true,
+	"TaskOutput": true, "TaskStop": true, "TodoWrite": true, "WebFetch": true, "WebSearch": true, "Skill": true,
+	"ToolSearch": true, "AskUserQuestion": true, "EnterPlanMode": true, "ExitPlanMode": true, "BashOutput": true,
+	"KillShell": true, "SendMessage": true, "Glob": true, "EnterWorktree": true, "ExitWorktree": true, "LS": true,
+	"Monitor": true, "ScheduleWakeup": true, "SlashCommand": true,
+}
+
+var notSlug = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+// findClaude looks in projects/<directory with every other character a dash>.
+func findClaude(home string, dirs map[string]bool) []Candidate {
+	if home == "" {
+		return nil
+	}
+	var found []Candidate
+	slugs := map[string]bool{}
+	for dir := range dirs {
+		slugs[notSlug.ReplaceAllString(dir, "-")] = true
+	}
+	for slug := range slugs {
+		paths, _ := filepath.Glob(filepath.Join(escapeGlob(filepath.Join(home, "projects")), slug, "*.jsonl"))
+		for _, path := range paths {
+			if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+				id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+				if strings.HasPrefix(id, "agent-") {
+					continue // a sub-agent of an older Claude Code, which has no parent link here
+				}
+				found = append(found, Candidate{Source: SourceClaude, ID: id, Path: path, ModTime: info.ModTime()})
+			}
+		}
+	}
+	return found
+}
+
+func escapeGlob(path string) string {
+	if os.PathSeparator == '\\' {
+		return path // Glob has no escape there, and [ is rare in a home directory
+	}
+	return regexp.MustCompile(`[\\*?\[]`).ReplaceAllString(path, `\$0`)
+}
+
+func loadClaude(path string) (*Session, error) {
+	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	s := newSession(SourceClaude, id, path)
+	s.Agents = []Agent{{Name: "main", Main: true}}
+	if err := s.readClaude(path, 0); err != nil {
+		return nil, err
+	}
+	children := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	err := filepath.WalkDir(children, func(child string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if !os.IsNotExist(err) {
+				s.Skipped++
+			}
+			return nil
+		}
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "agent-") || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			return nil
+		}
+		agent := Agent{ID: strings.TrimSuffix(strings.TrimPrefix(entry.Name(), "agent-"), ".jsonl")}
+		var meta struct {
+			AgentType    string `json:"agentType"`
+			Description  string `json:"description"`
+			WorktreePath string `json:"worktreePath"`
+		}
+		if data, err := os.ReadFile(strings.TrimSuffix(child, ".jsonl") + ".meta.json"); err == nil {
+			_ = json.Unmarshal(data, &meta)
+		}
+		agent.Name, agent.Worktree = meta.Description, meta.WorktreePath
+		if agent.Name == "" {
+			agent.Name = meta.AgentType
+		}
+		s.addAgent(agent)
+		if err := s.readClaude(child, len(s.Agents)-1); err != nil {
+			s.Skipped++
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.finish()
+	return s, nil
+}
+
+// addAgent keeps names distinct: two sub-agents often share a description.
+func (s *Session) addAgent(agent Agent) {
+	short := agent.ID
+	if len(short) > 6 {
+		short = short[len(short)-6:]
+	}
+	agent.Name = shorten(agent.Name, 40)
+	if agent.Name == "" {
+		agent.Name = "sub-agent " + short
+	}
+	for _, other := range s.Agents {
+		if other.Name == agent.Name {
+			agent.Name = fmt.Sprintf("%s (%s)", agent.Name, short)
+			break
+		}
+	}
+	s.Agents = append(s.Agents, agent)
+}
+
+func (s *Session) readClaude(path string, agent int) error {
+	type call struct {
+		id      string
+		touches []Touch
+	}
+	var calls []call
+	failed := map[string]bool{}
+	inline := map[string]int{} // sub-agents an older version wrote into the main file
+	err := eachLine(path, func(line []byte) {
+		if !bytes.Contains(line, []byte(`"tool_use"`)) && !bytes.Contains(line, []byte(`"is_error"`)) &&
+			!bytes.Contains(line, []byte(`"compact_boundary"`)) {
+			return
+		}
+		var record claudeRecord
+		if json.Unmarshal(line, &record) != nil {
+			s.Skipped++
+			return
+		}
+		who := agent
+		if record.IsSidechain && agent == 0 {
+			index, ok := inline[record.AgentID]
+			if !ok {
+				s.addAgent(Agent{ID: record.AgentID})
+				index = len(s.Agents) - 1
+				inline[record.AgentID] = index
+			}
+			who = index
+		}
+		s.Agents[who].saw(record.Timestamp)
+		if record.Type == "system" && record.Subtype == "compact_boundary" {
+			s.Agents[who].Compactions++
+			return
+		}
+		var blocks []claudeBlock
+		if json.Unmarshal(record.Message.Content, &blocks) != nil {
+			return // a plain-text message
+		}
+		for _, block := range blocks {
+			switch block.Type {
+			case "tool_result":
+				if block.IsError {
+					failed[block.ToolUseID] = true
+				}
+			case "tool_use":
+				if block.ID != "" && s.seen[block.ID] {
+					continue
+				}
+				s.seen[block.ID] = true
+				touches := s.claudeTouches(block)
+				for i := range touches {
+					touches[i].Dir, touches[i].Agent, touches[i].At = absDir(record.Cwd, touches[i].Dir), who, record.Timestamp
+					touches[i].Compactions = s.Agents[who].Compactions
+				}
+				calls = append(calls, call{block.ID, touches})
+			}
+		}
+	})
+	for _, c := range calls {
+		for _, touch := range c.touches {
+			// A command that exits 1 may still have printed or written files.
+			if failed[c.id] && !touch.Shell {
+				continue
+			}
+			s.Touches = append(s.Touches, touch)
+		}
+	}
+	return err
+}
+
+func (s *Session) claudeTouches(block claudeBlock) []Touch {
+	var in claudeInput
+	if json.Unmarshal(block.Input, &in) != nil {
+		s.Unread[block.Name]++
+		return nil
+	}
+	switch block.Name {
+	case "Read":
+		return []Touch{{Path: in.FilePath, Kind: Opened}}
+	case "Edit":
+		return []Touch{{Path: in.FilePath, Kind: Edited, Removed: in.OldString, Added: in.NewString}}
+	case "MultiEdit":
+		touch := Touch{Path: in.FilePath, Kind: Edited}
+		for _, edit := range in.Edits {
+			touch.Removed += edit.OldString + "\n"
+			touch.Added += edit.NewString + "\n"
+		}
+		return []Touch{touch}
+	case "Write":
+		return []Touch{{Path: in.FilePath, Kind: Edited, Whole: true}}
+	case "NotebookEdit":
+		return []Touch{{Path: in.NotebookPath, Kind: Edited, Added: in.NewSource}}
+	case "NotebookRead":
+		return []Touch{{Path: in.NotebookPath, Kind: Opened}}
+	case "Grep":
+		if in.Path != "" {
+			return []Touch{{Path: in.Path, Kind: Named, MustExist: true}}
+		}
+		return nil
+	case "Bash":
+		return shellTouches(in.Command, "")
+	}
+	if !claudeNoFiles[block.Name] {
+		s.Unread[block.Name]++
+	}
+	return nil
+}
+
+func firstOf(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
