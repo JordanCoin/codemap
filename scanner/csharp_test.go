@@ -2,11 +2,9 @@ package scanner
 
 import (
 	"context"
-	"math"
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 // expected-edges.txt was resolved by Roslyn, so this measures the resolver
@@ -77,34 +75,37 @@ delegate Task<T> Run<T>(T x);`
 	}
 }
 
-// Each input once took time quadratic in its length (#329 review). Growth is
-// compared, not seconds, so a slow or race-instrumented run does not fail:
-// four times the input takes 4 to 5 times as long, or 16 if quadratic.
-func TestCSharpParseStaysLinear(t *testing.T) {
-	const n = 2 * csharpLookahead
-	for name, input := range map[string]func(int) string{
-		"open generics":  func(n int) string { return strings.Repeat("a<b,", n) },
-		"closing angles": func(n int) string { return "static class C {" + strings.Repeat("a>(this ", n) + "}" },
-		"dotted chain":   func(n int) string { return strings.Repeat("a.", n) + "a" },
-		"dotted using":   func(n int) string { return "using " + strings.Repeat("a.", n) + "a;" },
-		"delegates":      func(n int) string { return strings.Repeat("delegate ", n) },
-		"mid-line hash":  func(n int) string { return strings.Repeat("x # ", n) },
+// Searches that start over at each token stop after csharpLookahead tokens.
+// Without that, parsing took time quadratic in the input (#329 review). This
+// checks where they stop, not seconds, which vary too much between machines.
+func TestCSharpSearchesStopAtLookahead(t *testing.T) {
+	parse := func(src string) *csharpIndex {
+		ix := &csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
+		ix.parse("A.cs", []byte(src))
+		return ix
+	}
+	list := func(n int) string { return "<" + strings.Repeat("T,", n-1) + "T>" }
+	for name, found := range map[string]func(n int) bool{
+		"type arguments": func(n int) bool {
+			return csharpArity(csharpToken.FindAllString(list(n), -1), 0) == n
+		},
+		"delegate name": func(n int) bool {
+			return len(parse("delegate " + strings.Repeat("a ", n) + "Run(int x);").types["Run"]) == 1
+		},
+		"type parameters before a name": func(n int) bool {
+			return len(parse("static class C { void Ext" + list(n) + "(this int x) {} }").extensions["Ext"]) == 1
+		},
+		"qualified name": func(n int) bool {
+			namespace := strings.Repeat("N.", n-1) + "N"
+			ix := csharpIndex{types: map[string][]csharpType{"T": {{namespace: namespace, path: "T.cs"}}}}
+			return ix.references(ix.parse("A.cs", []byte("class A : "+namespace+".T {}")), nil)["T.cs"]
+		},
 	} {
-		// The fastest of three runs drops pauses from other work.
-		fastest := func(src []byte) time.Duration {
-			best := time.Duration(math.MaxInt64)
-			for range 3 {
-				ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
-				start := time.Now()
-				ix.references(ix.parse("A.cs", src), nil)
-				best = min(best, time.Since(start))
-			}
-			return best
+		if !found(10) {
+			t.Errorf("%s: a short one was not read", name)
 		}
-		small, large := fastest([]byte(input(n))), fastest([]byte(input(4*n)))
-		// Below this, timer noise decides the ratio and nothing is slow.
-		if large > 10*time.Millisecond && large > 9*small {
-			t.Errorf("%s: 4x the input took %.1fx as long (%s, then %s)", name, float64(large)/float64(small), small, large)
+		if found(csharpLookahead + 10) {
+			t.Errorf("%s: read past %d tokens", name, csharpLookahead)
 		}
 	}
 }

@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"context"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,14 +25,16 @@ func TestCompactFactsSayWhenTimeRunsOut(t *testing.T) {
 
 // A slow tree asks for the facts after their time is up; ready ones count.
 func TestCompactFactsReadyInTimeSurviveASlowTree(t *testing.T) {
-	payload := []byte(`{"source":"compact","transcript_path":` + strconv.Quote(filepath.Join(t.TempDir(), "missing.jsonl")) + `}`)
-	for range 20 {
-		ctx, cancel := context.WithCancel(context.Background())
-		facts := startCompactFacts(ctx, payload, nil)
-		time.Sleep(20 * time.Millisecond)
-		cancel()
-		if got := facts(); !strings.Contains(got, "could not be read") {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 100 {
+		done := make(chan string, 1)
+		done <- "ready"
+		if got := awaitCompactFacts(ctx, done, time.Second); got != "ready" {
 			t.Fatalf("ready facts were dropped: %q", got)
 		}
+	}
+	if got := awaitCompactFacts(ctx, make(chan string), time.Second); !strings.Contains(got, "took longer than 1s") {
+		t.Errorf("got %q", got)
 	}
 }
