@@ -58,7 +58,7 @@ Next: codemap --deps · codemap --importers scanner/astgrep.go
    • cmd/config.go
    • cmd/config_more_test.go
    • cmd/config_test.go
-   ... and 37 more
+   … 37 more lines, one per dependent
    Imports 2 hub(s): internal/projectpath/ (2 files), limits/ (2 files)
 Coverage: complete
 ```
