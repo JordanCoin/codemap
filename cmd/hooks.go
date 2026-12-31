@@ -813,14 +813,19 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	fmt.Println()
 	fmt.Printf("📝 Changes on branch '%s' vs %s:\n", branch, base)
 
-	// Unknown file count typically means daemon state is not ready.
+	const notReady = "   (impact analysis not ready within the hook's time limit; run `codemap --diff` for it)"
+	// Unknown file count means the scan was not ready.
 	// Use cheap git-based output in that case to avoid startup blowups.
 	if shouldUseLightweightDiff(fileCount, fileCountKnown) {
+		if fileCountKnown {
+			fmt.Printf("   (impact analysis skipped: %d files is above the %d-file graph limit; run `codemap --diff` for it)\n", fileCount, limits.LargeRepoFileCount)
+		} else {
+			fmt.Println(notReady)
+		}
 		showLightweightDiff(ctx, root, base)
 		return
 	}
 
-	const notReady = "   (impact analysis not ready within the hook's time limit; run `codemap --diff` for it)"
 	// Impact comes from the same graph the hubs do. If that was not ready, a
 	// second build of it next to the first will not be either.
 	if !graphReady {

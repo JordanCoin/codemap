@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ type treeView struct {
 	project    scanner.Project // LineCounts are applied per render
 	lineCounts map[string]int
 	filters    scanner.Filters
+	scanNote   string // how this file list differs from a scan, if it does
 	hiddenNote string
 	rendered   map[string]string
 }
@@ -45,17 +48,45 @@ func within[T any](ctx context.Context, fn func() T) (T, bool) {
 	}
 }
 
-// scanTreeView reads root's files with its project config. It returns nil when
-// ctx ends first or the scan fails. Hubs and line counts are added by addHubs
-// and addLineCounts, so that running out of time for them keeps the tree.
+// scanTreeFiles lists the tree's files; tests replace it.
+var scanTreeFiles = scanner.ScanFilesBounded
+
+// gitListNote is the tree's note when git's file list stood in for the scan.
+const gitListNote = "Files are git's list, because the scan was not ready within the hook's time limit; codemap . has the scan"
+
+// scanTreeView reads root's files with its project config. A scan that is not
+// done in half the time is replaced by git's own file list, which costs far
+// less on a repo with many files and ignore rules. It returns nil when neither
+// is ready. Hubs and line counts are added by addHubs and addLineCounts, so
+// that running out of time for them keeps the tree.
 func scanTreeView(ctx context.Context, root string, cfg config.ProjectConfig) *treeView {
-	view, ok := within(ctx, func() *treeView {
-		filters := scanner.Filters{Only: cfg.Only, Exclude: cfg.Exclude, MaxFiles: cfg.MaxFiles}
+	type listing struct {
+		files []scanner.FileInfo
+		total int
+		err   error
+	}
+	filters := scanner.Filters{Only: cfg.Only, Exclude: cfg.Exclude, MaxFiles: cfg.MaxFiles}
+	scanCtx, cancel := partOfRemaining(ctx)
+	defer cancel()
+	scan := scanTreeFiles // read here: an unfinished scan is left running
+	list, scanned := within(scanCtx, func() listing {
 		treeFilters := filters
 		treeFilters.IncludeSymlinks = true
-		files, total, err := scanner.ScanFilesBounded(ctx, root, scanner.NewGitIgnoreCache(root), treeFilters)
-		if err != nil {
-			return nil
+		files, total, err := scan(scanCtx, root, scanner.NewGitIgnoreCache(root), treeFilters)
+		return listing{files, total, err}
+	})
+	scanned = scanned && scanCtx.Err() == nil
+	if scanned && list.err != nil {
+		return nil
+	}
+	view, ok := within(ctx, func() *treeView {
+		all, gitErr := gitListedFiles(root)
+		files, total := list.files, list.total
+		if !scanned {
+			if gitErr != nil {
+				return nil
+			}
+			files, total = filesFromGitList(root, all, filters)
 		}
 		view := &treeView{
 			filters:  filters,
@@ -68,13 +99,45 @@ func scanTreeView(ctx context.Context, root string, cfg config.ProjectConfig) *t
 		if total > len(files) {
 			view.project.ScanBound = &scanner.ScanBound{Scanned: len(files), Total: total, Limit: limits.ScanFileBound(cfg.MaxFiles)}
 		}
-		view.hiddenNote = scanner.HiddenSourceNote(ctx, root, filters)
+		if !scanned {
+			view.scanNote = gitListNote
+		}
+		if gitErr == nil {
+			view.hiddenNote = scanner.HiddenSourceNoteIn(all, root, filters)
+		}
 		return view
 	})
 	if !ok {
 		return nil
 	}
 	return view
+}
+
+// filesFromGitList is what a scan with filters would return, from git's list.
+// The two differ only on tracked files that an ignore rule matches: git lists
+// them, a scan does not.
+func filesFromGitList(root string, all []scanner.FileInfo, filters scanner.Filters) (files []scanner.FileInfo, total int) {
+	bound := limits.ScanFileBound(filters.MaxFiles)
+	seen := make(map[string]bool, len(all))
+	for _, file := range all {
+		if seen[file.Path] {
+			continue // a file in a merge conflict is listed once per side
+		}
+		seen[file.Path] = true
+		if scanner.IgnoredDirs[filepath.Base(file.Path)] || !scanner.MatchesFilters(file.Path, file.Ext, filters.Only, filters.Exclude) {
+			continue
+		}
+		// Deleted files are still listed, and so are submodules, as one entry.
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(file.Path)))
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if total++; bound <= 0 || total <= bound {
+			file.Size = info.Size()
+			files = append(files, file)
+		}
+	}
+	return files, total
 }
 
 // addLineCounts reads every file, or leaves the counts out when ctx ends first.
@@ -157,8 +220,10 @@ func (v *treeView) notes() string {
 	if v.project.ScanBound != nil {
 		fmt.Fprintf(&out, "  Coverage: partial — %s\n", v.project.ScanBound.Note())
 	}
-	if v.hiddenNote != "" {
-		fmt.Fprintln(&out, v.hiddenNote)
+	for _, note := range []string{v.scanNote, v.hiddenNote} {
+		if note != "" {
+			fmt.Fprintln(&out, note)
+		}
 	}
 	return out.String()
 }
