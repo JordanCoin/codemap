@@ -37,3 +37,4 @@ staticcheck ./...
 - **Skills.** Edit `skills/builtin/*.md` only, then run `go generate ./skills` and commit the result. `.claude/skills/` and `plugins/codemap/skills/` are generated.
 - **Docs.** A new command or flag goes in `codemap --help`, [docs/COMMANDS.md](docs/COMMANDS.md) and, when agents should use it, `skills/builtin/codemap.md`.
 - **State.** Runtime state goes in the per-user state directory, not in the repository. Only files a team shares, such as `.codemap/config.json` and `.codemap/boundaries.json`, belong in `.codemap/`.
+- **Release notes.** Before a release, write `docs/RELEASE_NOTES.md` as [CONTRIBUTING.md](CONTRIBUTING.md#releasing) says. Claim only what has been measured.
