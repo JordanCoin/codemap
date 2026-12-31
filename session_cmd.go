@@ -159,10 +159,22 @@ func pickSession(ctx context.Context, root, launchDir string, trees []session.Wo
 		return nil, "", fmt.Errorf("%d sessions start with %q; give more of the id", len(matches), id)
 	}
 	found := likelySessions(candidates, trees, sessionProbes)
+	// A short session that only looked around is rarely the one meant.
+	var looked *session.Session
 	for _, c := range found {
-		if s, err := c.Load(); err == nil && session.Touches(s, trees) {
-			return s, "newest transcript that touches this repository", nil
+		s, err := c.Load()
+		if err != nil {
+			continue
 		}
+		if session.Edits(s, trees) {
+			return s, "newest transcript with an edit in this repository", nil
+		}
+		if looked == nil && session.Touches(s, trees) {
+			looked = s
+		}
+	}
+	if looked != nil {
+		return looked, "newest transcript that touches this repository; none of those read has an edit here", nil
 	}
 	return nil, "", fmt.Errorf("no Claude Code or Codex transcript touches this repository (%d for this directory and its parents, %d opened); codemap session --ref <ref> maps the git changes instead", len(candidates), len(found))
 }

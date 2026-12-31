@@ -127,12 +127,17 @@ type nameInfo struct {
 }
 
 // Touches reports whether the session has a record of a file in the repository.
-func Touches(s *Session, trees []Worktree) bool {
+func Touches(s *Session, trees []Worktree) bool { return has(s, trees, false) }
+
+// Edits reports whether the session edited a file in the repository.
+func Edits(s *Session, trees []Worktree) bool { return has(s, trees, true) }
+
+func has(s *Session, trees []Worktree, edits bool) bool {
 	l := newLocator(append([]Worktree(nil), trees...))
 	l.addRemoved(s.Added)
 	for _, touch := range s.Touches {
 		path, ok := touch.abs()
-		if !ok {
+		if !ok || (edits && touch.Kind != Edited) {
 			continue
 		}
 		if _, _, ok = l.locate(path); ok && (!touch.MustExist || isFile(path)) {
@@ -197,11 +202,18 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 
 	// A removed worktree has no files left, so a word that names a file in the
 	// main checkout counts as naming the worktree's copy.
+	onDisk := map[string]bool{}
 	exists := func(tree int, rel string) bool {
 		if l.trees[tree].Gone {
 			tree = 0
 		}
-		return isFile(filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel)))
+		path := filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel))
+		found, known := onDisk[path]
+		if !known {
+			found = isFile(path)
+			onDisk[path] = found
+		}
+		return found
 	}
 	editors := map[editKey]map[int]*Editor{}
 	shellOnly := map[editKey]bool{}
@@ -417,6 +429,31 @@ func words(text string) map[string]bool {
 	return found
 }
 
+// plainWord is a capitalised word such as Welcome or Settings: a name in some
+// repositories and interface text in others, so it needs a definition.
+var plainWord = regexp.MustCompile(`^[A-Z][a-z]+$`)
+
+var (
+	defKeyword = regexp.MustCompile(`\b(?:func|function|def|class|type|struct|enum|interface|trait|const|let|var|val|fn|mod|protocol|typealias|static)\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)`)
+	defAssign  = regexp.MustCompile(`^\s*(?:export\s+)?([A-Za-z_]\w*)\s*(?::=|=(?:[^=]|$)|\??:)`)
+	defField   = regexp.MustCompile("^\\s*([A-Z]\\w*)\\s+[\\w\\[\\]*.{}]+(?:\\s+[`/].*)?$")
+	defMethod  = regexp.MustCompile(`^\s*(?:(?:async|public|private|protected|static|export)\s+)*([A-Za-z_]\w*)\([^)]*\)[^;=]*\{\s*$`)
+)
+
+func defines(line, name string) bool {
+	for _, m := range defKeyword.FindAllStringSubmatch(line, -1) {
+		if m[1] == name {
+			return true
+		}
+	}
+	for _, form := range []*regexp.Regexp{defAssign, defField, defMethod} {
+		if m := form.FindStringSubmatch(line); m != nil && m[1] == name {
+			return true
+		}
+	}
+	return false
+}
+
 var trailingComment = regexp.MustCompile(`\s(?://|#)\s.*$`)
 
 // uncomment blanks a comment line and cuts a trailing comment. Capitalised
@@ -526,6 +563,19 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 			}
 		}
 	}
+	defined := map[string]bool{} // plain capitalised words the repository defines
+	for path := range edited {
+		if data, ok := readSmall(filepath.Join(m.Root, filepath.FromSlash(path))); ok {
+			for _, line := range strings.Split(string(data), "\n") {
+				line = uncomment(line)
+				for _, w := range word.FindAllString(line, -1) {
+					if inHand(w) && plainWord.MatchString(w) && defines(line, w) {
+						defined[w] = true
+					}
+				}
+			}
+		}
+	}
 	uses := map[string]map[string]int{} // file -> name -> first line
 	files := map[string]int{}
 	total := 0
@@ -539,16 +589,20 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 		}
 		total++
 		found := map[string]int{}
-		text, line, at := string(data), 1, 0
-		for _, span := range word.FindAllStringIndex(text, -1) {
-			w := text[span[0]:span[1]]
-			if !inHand(w) || found[w] != 0 {
-				continue
+		for i, line := range strings.Split(string(data), "\n") {
+			line = uncomment(line)
+			for _, w := range word.FindAllString(line, -1) {
+				if !inHand(w) {
+					continue
+				}
+				if plainWord.MatchString(w) && defines(line, w) {
+					defined[w] = true
+				}
+				if found[w] == 0 {
+					found[w] = i + 1
+					files[w]++
+				}
 			}
-			line += strings.Count(text[at:span[0]], "\n")
-			at = span[0]
-			found[w] = line
-			files[w]++
 		}
 		uses[path] = found
 	}
@@ -567,7 +621,7 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 		var found []use
 		var changed time.Time
 		for name, line := range uses[path] {
-			if files[name] > maxNameFiles {
+			if files[name] > maxNameFiles || (plainWord.MatchString(name) && !defined[name]) {
 				continue
 			}
 			weight := math.Log(float64(total+1) / float64(files[name]))

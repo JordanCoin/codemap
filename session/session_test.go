@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, path, content string) {
@@ -213,6 +214,8 @@ func TestCodexCompletedItems(t *testing.T) {
 		item("i1", fmt.Sprintf(`"type":"FileChange","status":"completed","changes":{%q:{"type":"update","unified_diff":"@@ -1 +1 @@\n-func parseHook()\n+func parseEvent()\n"}}`, filepath.Join(root, "parse.go")))+
 		item("i2", fmt.Sprintf(`"type":"FileChange","status":"failed","changes":{%q:{"type":"update"}}`, filepath.Join(root, "b.go")))+
 		item("i3", fmt.Sprintf(`"type":"CommandExecution","status":"completed","command":["bash","-lc","cat a.go"],"cwd":"file://%s"`, "/"+strings.TrimPrefix(slash, "/")))+
+		line("response_item", fmt.Sprintf(`{"type":"custom_tool_call","name":"exec","call_id":"c9","input":%q}`, `await tools.exec_command({"cmd":"git worktree add -b x `+filepath.ToSlash(filepath.Dir(root))+`/lost HEAD && ls"})`))+
+		item("i5", fmt.Sprintf(`"type":"FileChange","status":"completed","changes":{%q:{"type":"update","unified_diff":"-x\n+y\n"}}`, filepath.Join(filepath.Dir(root), "lost", "other.go")))+
 		item("i4", `"type":"SubAgentActivity","kind":"started","agent_thread_id":"lost"`))
 	write(t, filepath.Join(root, "parse.go"), "package p\n\nfunc parseEvent() {}\n")
 	s, err := Open(path)
@@ -220,7 +223,7 @@ func TestCodexCompletedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Build(context.Background(), s, Worktrees(context.Background(), root))
-	if len(m.Edits) != 1 || m.Edits[0].Path != "parse.go" || m.Edits[0].By[0].Edits != 1 {
+	if len(m.Edits) != 2 || m.Edits[0].Worktree != "lost" || m.Edits[1].Path != "parse.go" || m.Edits[1].By[0].Edits != 1 {
 		t.Errorf("edits = %+v", m.Edits)
 	}
 	if m.Opened != 1 || len(m.Unread) != 0 || m.Missing != 1 {
@@ -260,5 +263,42 @@ func TestClaudeRemovedWorktreeScriptAndRefusal(t *testing.T) {
 	}
 	if m.Scripts != 1 || m.Opened != 1 {
 		t.Errorf("scripts = %d, opened = %d", m.Scripts, m.Opened)
+	}
+}
+
+func TestScriptWrites(t *testing.T) {
+	for script, want := range map[string]string{
+		"p='a.go'\nopen(p,'w').write(x)\np='b.go'\ns=open(p).read()":       "a.go",
+		"open('a.go', encoding='utf8').read(); open('b.go', 'w').write(s)": "b.go",
+		"from pathlib import Path\np = Path('a.go')\np.write_text(s)":      "a.go",
+		"fs.writeFileSync('a.go', text)":                                   "a.go",
+		"for p in names: open(p,'w').write(s)":                             "?",
+		"print(open('a.go').read())":                                       "",
+	} {
+		touches, blind := scriptWrites(script, "")
+		var got []string
+		for _, touch := range touches {
+			got = append(got, touch.Path)
+		}
+		if blind {
+			got = append(got, "?")
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("%q: got %v, want %q", script, got, want)
+		}
+	}
+}
+
+// A capitalised word is interface text until the repository defines it.
+func TestPlainWordsNeedADefinition(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a.ts"), "const Settings = 1\nshow('Welcome')\n")
+	write(t, filepath.Join(root, "b.ts"), "// Settings here\nshow('Welcome')\n")
+	write(t, filepath.Join(root, "c.ts"), "open(Settings)\n")
+	m := &Map{Root: root, Source: SourceGit, Edits: []Edit{{Path: "a.ts"}}, names: map[string]*nameInfo{}}
+	m.changed("", "const Settings = 1\nshow('Welcome')", time.Time{})
+	m.FindChecks([]string{"a.ts", "b.ts", "c.ts"}, func(string) []string { return nil })
+	if len(m.Checks) != 1 || m.Checks[0].Path != "c.ts" {
+		t.Errorf("checks = %+v", m.Checks)
 	}
 }

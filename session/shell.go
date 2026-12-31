@@ -117,7 +117,8 @@ func addedTrees(command, dir string) []AddedTree {
 var (
 	scriptRunner  = regexp.MustCompile(`\b(?:python[0-9.]*|node|ruby|perl|bun|deno)\b[^\n]*(?:<<|\s-[ce]\b)`)
 	scriptAssign  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:pathlib\.)?(?:Path\()?["']([^"'\n]+)["']`)
-	scriptWriteTo = regexp.MustCompile(`(?:\bopen\(|(?:writeFile|writeFileSync|appendFileSync)\(|\bPath\()\s*(?:["']([^"'\n]+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*(?:,\s*(?:mode\s*=\s*)?["'][wax]|\)\.write_|,\s*[A-Za-z_])`)
+	scriptWriteTo = regexp.MustCompile(`(?:\bopen\(\s*|\bPath\(\s*)(?:["']([^"'\n]+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*(?:,\s*(?:mode\s*=\s*)?["'][wax]|\)\.write_)`)
+	scriptNodeTo  = regexp.MustCompile(`\b(?:writeFile|writeFileSync|appendFile|appendFileSync)\(\s*(?:["']([^"'\n]+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*,`)
 	scriptMethod  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.write_(?:text|bytes)\(`)
 	scriptWrites_ = regexp.MustCompile(`\.write\(|write_text|write_bytes|writeFile|appendFile|File\.write|json\.dump\(`)
 )
@@ -132,28 +133,35 @@ func scriptWrites(command, dir string) (touches []Touch, blind bool) {
 	if at := cdBefore(command); at != "" {
 		dir = absDir(dir, at)
 	}
-	values := map[string][]string{}
-	for _, m := range scriptAssign.FindAllStringSubmatch(command, -1) {
-		values[m[1]] = append(values[m[1]], m[2])
+	// The value a variable has at a write is the last one assigned above it.
+	assigned := scriptAssign.FindAllStringSubmatchIndex(command, -1)
+	valueAt := func(name string, at int) string {
+		value := ""
+		for _, m := range assigned {
+			if m[0] < at && command[m[2]:m[3]] == name {
+				value = command[m[4]:m[5]]
+			}
+		}
+		return value
 	}
-	seen := map[string]bool{}
-	add := func(paths ...string) {
-		for _, path := range paths {
-			if !seen[path] {
-				seen[path] = true
-				touches = append(touches, Touch{Path: path, Dir: dir, Kind: Edited, Shell: true, MustExist: true})
+	seen := map[string]bool{"": true}
+	add := func(path string) {
+		if !seen[path] {
+			seen[path] = true
+			touches = append(touches, Touch{Path: path, Dir: dir, Kind: Edited, Shell: true, MustExist: true})
+		}
+	}
+	for _, form := range []*regexp.Regexp{scriptWriteTo, scriptNodeTo} {
+		for _, m := range form.FindAllStringSubmatchIndex(command, -1) {
+			if m[2] >= 0 {
+				add(command[m[2]:m[3]])
+			} else {
+				add(valueAt(command[m[4]:m[5]], m[0]))
 			}
 		}
 	}
-	for _, m := range scriptWriteTo.FindAllStringSubmatch(command, -1) {
-		if m[1] != "" {
-			add(m[1])
-		} else {
-			add(values[m[2]]...)
-		}
-	}
-	for _, m := range scriptMethod.FindAllStringSubmatch(command, -1) {
-		add(values[m[1]]...)
+	for _, m := range scriptMethod.FindAllStringSubmatchIndex(command, -1) {
+		add(valueAt(command[m[2]:m[3]], m[0]))
 	}
 	return touches, len(touches) == 0
 }

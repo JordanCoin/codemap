@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -93,6 +94,16 @@ type codexEvent struct {
 			MovePath    string `json:"move_path"`
 		} `json:"changes"`
 	} `json:"item"`
+}
+
+var codexScriptCmd = regexp.MustCompile("[\"']?\\bcmd[\"']?\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`[^`]*`)")
+
+func unquoteJS(literal string) string {
+	var value string
+	if json.Unmarshal([]byte(literal), &value) == nil {
+		return value
+	}
+	return strings.NewReplacer(`\'`, `'`, `\"`, `"`, `\n`, "\n").Replace(literal[1 : len(literal)-1])
 }
 
 // filePath turns a file:// URL into a path and leaves a path alone.
@@ -252,7 +263,9 @@ func loadCodex(path string) (*Session, error) {
 func (s *Session) readCodex(path string, agent int) error {
 	cwd := ""
 	first := true
-	events := false               // from the first completed item on, tool calls repeat what events say
+	events := false // from the first completed item on, tool calls repeat what events say
+	unread := map[string]int{}
+	before := len(s.Touches)
 	patches := map[string][]int{} // apply_patch call id -> its touches
 	drop := map[int]bool{}
 	err := eachLine(path, func(line []byte) {
@@ -278,6 +291,12 @@ func (s *Session) readCodex(path string, agent int) error {
 			var event codexEvent
 			if json.Unmarshal(record.Payload, &event) != nil || event.Type != "item_completed" {
 				return
+			}
+			if !events && agent > 0 {
+				// What precedes a sub-agent's first event is its parent's
+				// history, copied in.
+				s.Touches = s.Touches[:before]
+				clear(patches)
 			}
 			events = true
 			key := "item:" + event.Item.ID
@@ -305,11 +324,17 @@ func (s *Session) readCodex(path string, agent int) error {
 		}
 		switch item.Type {
 		case "function_call", "custom_tool_call":
+			// The script a tool call sends is the only record of a worktree add.
+			for _, m := range codexScriptCmd.FindAllStringSubmatch(item.Input, -1) {
+				if command := unquoteJS(m[1]); strings.Contains(command, "worktree") {
+					s.Added = append(s.Added, addedTrees(expandAssigned(command), cwd)...)
+				}
+			}
 			if events || item.CallID != "" && s.seen[item.CallID] {
 				return
 			}
 			s.seen[item.CallID] = true
-			touches, patch := s.codexTouches(item, cwd)
+			touches, patch := s.codexTouches(item, cwd, unread)
 			for _, touch := range touches {
 				touch.Dir = absDir(cwd, touch.Dir)
 				touch.Agent, touch.At, touch.Compactions = agent, record.Timestamp, who.Compactions
@@ -326,6 +351,11 @@ func (s *Session) readCodex(path string, agent int) error {
 			}
 		}
 	})
+	if !events {
+		for name, n := range unread {
+			s.Unread[name] += n
+		}
+	}
 	if len(drop) > 0 {
 		var kept []Touch
 		for i, touch := range s.Touches {
@@ -338,7 +368,7 @@ func (s *Session) readCodex(path string, agent int) error {
 	return err
 }
 
-func (s *Session) codexTouches(item codexItem, cwd string) (touches []Touch, patch bool) {
+func (s *Session) codexTouches(item codexItem, cwd string, unread map[string]int) (touches []Touch, patch bool) {
 	switch item.Name {
 	case "apply_patch":
 		text := item.Input
@@ -357,7 +387,7 @@ func (s *Session) codexTouches(item codexItem, cwd string) (touches []Touch, pat
 			Workdir string          `json:"workdir"`
 		}
 		if json.Unmarshal([]byte(item.Arguments), &args) != nil {
-			s.Unread[item.Name]++
+			unread[item.Name]++
 			return nil, false
 		}
 		command := firstOf(args.Cmd, commandText(args.Command))
@@ -365,7 +395,7 @@ func (s *Session) codexTouches(item codexItem, cwd string) (touches []Touch, pat
 		return touches, strings.Contains(command, "*** Begin Patch")
 	}
 	if !codexNoFiles[item.Name] {
-		s.Unread[item.Name]++
+		unread[item.Name]++
 	}
 	return nil, false
 }

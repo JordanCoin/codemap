@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -68,10 +69,17 @@ type locator struct {
 		path string
 		tree int
 	}
+	known map[string]place // a long session names the same files thousands of times
+}
+
+type place struct {
+	tree int
+	rel  string
+	ok   bool
 }
 
 func newLocator(trees []Worktree) *locator {
-	l := &locator{trees: trees}
+	l := &locator{trees: trees, known: map[string]place{}}
 	for i := range trees {
 		l.addRoot(i)
 	}
@@ -79,6 +87,7 @@ func newLocator(trees []Worktree) *locator {
 }
 
 func (l *locator) addRoot(i int) {
+	clear(l.known)
 	for _, path := range []string{filepath.Clean(l.trees[i].Path), resolve(l.trees[i].Path)} {
 		l.roots = append(l.roots, struct {
 			path string
@@ -91,8 +100,19 @@ func (l *locator) addRoot(i int) {
 
 // locate turns an absolute path into a worktree and a slash-separated path in it.
 func (l *locator) locate(path string) (tree int, rel string, ok bool) {
-	path = filepath.Clean(path)
+	at, known := l.known[path]
+	if !known {
+		at.tree, at.rel, at.ok = l.search(filepath.Clean(path))
+		l.known[path] = at
+	}
+	return at.tree, at.rel, at.ok
+}
+
+func (l *locator) search(path string) (tree int, rel string, ok bool) {
 	for _, root := range l.roots {
+		if runtime.GOOS != "windows" && !strings.HasPrefix(path, root.path) {
+			continue // the common case, without the cost of Rel
+		}
 		rest, err := filepath.Rel(root.path, path)
 		if err != nil || rest == "." || rest == ".." || strings.HasPrefix(rest, ".."+string(filepath.Separator)) || filepath.IsAbs(rest) {
 			continue
