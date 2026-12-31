@@ -301,11 +301,14 @@ func daemonGraphUnusable(root string, state *watch.State, now time.Time) bool {
 	if state.Graph == nil {
 		return false
 	}
+	current := watch.NewGraphState(root, config.Load(root), state.Graph.Status, time.Time{}, nil)
+	if state.Graph.BuilderRevision != current.BuilderRevision {
+		return true
+	}
 	if state.Graph.Status == watch.GraphLifecycleStale {
 		return now.Sub(state.UpdatedAt) > staleGraphRestartAfter
 	}
-	current := watch.NewGraphState(root, config.Load(root), state.Graph.Status, time.Time{}, nil)
-	return state.Graph.FilterFingerprint != current.FilterFingerprint || state.Graph.BuilderRevision != current.BuilderRevision
+	return state.Graph.FilterFingerprint != current.FilterFingerprint
 }
 
 // runSubagentStart never fails a subagent: any error leaves stdout empty.
@@ -479,12 +482,14 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	fileCount, fileCountKnown := 0, view != nil
 	if view != nil {
 		fileCount = len(view.project.Files)
-		hubCtx, cancelHubs := partOfRemaining(ctx)
-		view.addHubs(hubCtx)
-		cancelHubs()
 		countCtx, cancelCount := partOfRemaining(ctx)
 		view.addLineCounts(countCtx)
 		cancelCount()
+		// The graph is the slow step and the one most worth waiting for, so it
+		// comes last and gets all but what the branch's changes need.
+		hubCtx, cancelHubs := allButLast(ctx, diffShare)
+		view.addHubs(hubCtx)
+		cancelHubs()
 	}
 	structureBudget := projCfg.SessionStartOutputBytes()
 	maxHubs := projCfg.HubDisplayLimit()
@@ -545,9 +550,8 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 
 		// Show diff vs main only when we do not already have a recent structured handoff.
 		if !hasRecentHandoffChanges {
-			diffCtx, cancel := partOfRemaining(ctx)
-			defer cancel()
-			showDiffVsMain(diffCtx, root, fileCount, fileCountKnown, projCfg)
+			graphReady := view == nil || view.project.HubNote != hubsNotReady
+			showDiffVsMain(ctx, root, fileCount, fileCountKnown, graphReady, projCfg)
 		}
 
 		// Show last session context only when recent handoff is unavailable/incomplete.
@@ -575,11 +579,17 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 		fmt.Print(fitSessionStart(header, hubBlock+trailer, 1, structureBudget, maxBytes, func(int) string { return entries }))
 		return nil
 	}
-	// Spend the budget on file names first: shed the tree's extras at full
-	// depth before fitSessionStart gives up depth.
-	treeBudget := min(structureBudget, maxBytes-len(header)-len(cutAtLine(trailer, maxBytes/2, "... (truncated to fit the hook output cap)\n")))
-	lean := pickTreeLean(func(level string) string { return view.at(depth, level) }, treeBudget)
-	fmt.Print(fitSessionStart(header, trailer, depth, structureBudget, maxBytes, func(depth int) string { return view.at(depth, lean) }))
+	trailer = cutAtLine(trailer, maxBytes/2, "... (truncated to fit the hook output cap)\n")
+	treeBudget := min(structureBudget, maxBytes-len(header)-len(trailer))
+	tree, ok := within(ctx, func() string { return view.fit(depth, treeBudget) })
+	if !ok {
+		// Fitting takes several renders. The first fn may still be running, so
+		// this one works on its own copy.
+		shallow := *view
+		shallow.rendered = map[string]string{}
+		tree = cutAtLine(shallow.at(1, "2"), treeBudget, "")
+	}
+	fmt.Print(cutAtLine(header+tree+trailer, maxBytes, ""))
 
 	return nil
 }
@@ -590,6 +600,11 @@ const hookStdinWait = time.Second
 
 // topLevelNotice says that the tree is missing and how to get it.
 const topLevelNotice = "(top-level entries only: the tree was not ready within the hook's time limit; run `codemap .` for it)\n\n"
+
+// DiffDaemonGraphEnv lets the session-start child reuse the daemon's graph for
+// its impact analysis. A plain `codemap --diff` builds its own, because it also
+// runs right after an edit the daemon may not have seen yet.
+const DiffDaemonGraphEnv = "CODEMAP_DIFF_DAEMON_GRAPH"
 
 // killedRenderWait bounds the wait for a child stopped by its context: a
 // process it started can still hold its output open.
@@ -697,15 +712,15 @@ const (
 	treeNoHubLegend = "No ⭐️ hub marks:"
 )
 
-// pickTreeLean returns the richest lean level whose render fits budget, or
-// the leanest when none does (depth is cut after that).
-func pickTreeLean(render func(lean string) string, budget int) string {
-	for _, level := range []string{"", "1"} {
+// pickTreeLean returns the richest lean level whose render fits budget. When
+// none does, fits is false and the tree has to give up files or depth.
+func pickTreeLean(render func(lean string) string, budget int) (lean string, fits bool) {
+	for _, level := range []string{"", "1", "2"} {
 		if len(render(level)) <= budget {
-			return level
+			return level, true
 		}
 	}
-	return "2"
+	return "2", false
 }
 
 // sessionStartOutputCap is the whole session-start budget; CODEMAP_HOOK_OUTPUT_CAP
@@ -768,7 +783,7 @@ func cutAtLine(s string, maxBytes int, suffix string) string {
 
 // showDiffVsMain shows files changed on this branch vs main.
 // For large/unknown repos, uses lightweight git output to avoid expensive scans.
-func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKnown bool, projCfg config.ProjectConfig) {
+func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKnown, graphReady bool, projCfg config.ProjectConfig) {
 	// Check if we're on a branch other than main
 	branchCmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
 	branchCmd.Dir = root
@@ -797,6 +812,15 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 		return
 	}
 
+	const notReady = "   (impact analysis not ready within the hook's time limit; run `codemap --diff` for it)"
+	// Impact comes from the same graph the hubs do. If that was not ready, a
+	// second build of it next to the first will not be either.
+	if !graphReady {
+		fmt.Println(notReady)
+		showLightweightDiffVsMain(root)
+		return
+	}
+
 	// Run codemap --diff to show richer impact analysis on manageable repos.
 	diffBudget := projCfg.DiffOutputBytes()
 	args := projectpath.PrependSetupRootArgs("--diff")
@@ -808,6 +832,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	}
 	args = append(args, root)
 	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Env = append(os.Environ(), DiffDaemonGraphEnv+"=1")
 	cmd.WaitDelay = killedRenderWait
 	captureLimit := diffBudget + diffCaptureSlackBytes
 	if captureLimit < diffBudget {
@@ -818,7 +843,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	cmd.Stderr = os.Stderr
 	cmd.Run()
 	if ctx.Err() != nil {
-		fmt.Println("   (impact analysis not ready within the hook's time limit; run `codemap --diff` for it)")
+		fmt.Println(notReady)
 		showLightweightDiffVsMain(root)
 		return
 	}

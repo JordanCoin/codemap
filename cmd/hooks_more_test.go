@@ -273,7 +273,7 @@ func TestShowDiffVsMainUsesLightweightPath(t *testing.T) {
 	runGitTestCmd(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "feature changes")
 
 	stdout, _ := captureOutputAndError(t, func() {
-		showDiffVsMain(context.Background(), root, limits.LargeRepoFileCount+1, true, config.ProjectConfig{})
+		showDiffVsMain(context.Background(), root, limits.LargeRepoFileCount+1, true, true, config.ProjectConfig{})
 	})
 
 	if !strings.Contains(stdout, "Changes on branch 'feature/lightweight-diff' vs main") {

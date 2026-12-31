@@ -29,6 +29,21 @@ func partOfRemaining(ctx context.Context) (context.Context, context.CancelFunc) 
 	return context.WithTimeout(ctx, time.Until(deadline)/2)
 }
 
+// diffShare is what the hub step leaves for the branch's changes, which cost
+// little once the graph is there.
+const diffShare = time.Second
+
+// allButLast bounds one step to the time ctx has left minus share, or minus a
+// quarter of it when that is less. No deadline: no bound.
+func allButLast(ctx context.Context, share time.Duration) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	left := time.Until(deadline)
+	return context.WithTimeout(ctx, left-min(share, left/4))
+}
+
 // runUntil runs cmd and reports whether ctx ended first; cmd is then killed.
 func runUntil(ctx context.Context, cmd *exec.Cmd) (stopped bool) {
 	cmd.WaitDelay = killedRenderWait
