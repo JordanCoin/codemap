@@ -10,16 +10,28 @@ This doc answers: how does codemap decide what imports what, how much of each an
 | **Rust** | `cargo metadata`: workspace membership, target kinds (lib/bin/test/bench/example/build), and `dev-dependencies` reachable from `#[cfg(test)]` blocks |
 | **JS/TS** | `package.json` `exports`/`imports` maps, npm/pnpm/Bun workspaces, Deno import maps, and `tsconfig` `rootDir`/`outDir` remapping (including `extends`) |
 | **Dart/Flutter** | `pubspec.yaml` package names and declared dependencies; `package:` URIs resolve within the owning package's `lib/`, while undeclared or duplicate package names fail closed |
-| **C#** | type names matched within visible namespaces. See [C#](#c) |
+| **C#** | type names matched within visible namespaces, or Roslyn when turned on. See [C#](#c) |
 | **Everything else** | ast-grep import extraction with suffix and directory matching |
 
 ## C#
 
-A `using` names a namespace, not a file, so C# edges come from the names a file uses. Coverage is `partial`, and the C# source is `mixed`.
+A `using` names a namespace, not a file, so C# edges come from the names a file uses. Coverage is `partial`, and the C# source is `mixed`, in both modes.
 
-No .NET is needed. A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file. It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
+**Name matching (default, no .NET needed).** A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file. It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
 
-Measured accuracy and the causes of misses: [results](../bench/results/csharp-resolver.md).
+**Roslyn (opt-in).**
+
+```bash
+CODEMAP_TRY_ROSLYN=true codemap --deps .
+```
+
+- Needs the .NET 10 SDK or later. The first run builds a helper into the user cache directory and restores its NuGet packages.
+- Reads the `.cs` files only: no restore or build of your repository. A name that needs a NuGet package or generated code to bind is missed.
+- `#if` is read for a .NET build with no platform symbols such as `UNIX`.
+- If it fails, codemap prints why and uses name matching. The `Coverage:` line says which mode ran.
+- Only the value `true` turns it on. Hooks, MCP and `watch` read the same variable; restart a running watcher after setting it.
+
+Measured accuracy and the causes of misses: [name matching](../bench/results/csharp-resolver.md), [Roslyn](../bench/results/csharp-roslyn.md).
 
 ## The coverage contract
 
