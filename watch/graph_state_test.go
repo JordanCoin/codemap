@@ -444,6 +444,31 @@ func TestConfiguredEventInvalidatesGraph(t *testing.T) {
 	}
 }
 
+// Java and C# imports name no files, so their graph has no edges however often
+// it is built. Rejecting it made every start build it again.
+func TestValidateCachedGraphKeepsAGraphThatCannotHaveEdges(t *testing.T) {
+	root, cfg := t.TempDir(), config.ProjectConfig{}
+	files := []string{"A.java"}
+	count := len(files)
+	java := analysis.Source{Name: scanner.SymbolImportsSource + "java", Status: analysis.SourceUnavailable, Languages: []string{"java"}}
+	for _, tt := range []struct {
+		name    string
+		sources []analysis.Source
+		usable  bool
+	}{
+		{"java", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceAuthoritative}, java}, true},
+		{"java, some files unparsed", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceMixed}, java}, true},
+		{"java, scan timed out", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceTimeout}, java}, false},
+		{"no language explains it", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceMixed}}, false},
+	} {
+		graph := NewGraphState(root, cfg, GraphLifecycleAvailable, time.Now(), files)
+		state := &State{Graph: &graph, ConfiguredFileCount: &count, Coverage: scanner.GraphCoverage{Status: analysis.CoveragePartial, Sources: tt.sources}}
+		if got, reason := ValidateCachedGraph(state, root, cfg); (got != nil) != tt.usable {
+			t.Errorf("%s: usable = %v (%s), want %v", tt.name, got != nil, reason, tt.usable)
+		}
+	}
+}
+
 func graphStatusMutation(root string, cfg config.ProjectConfig, status GraphLifecycle) func(*State) (string, config.ProjectConfig) {
 	return func(state *State) (string, config.ProjectConfig) {
 		state.Graph.Status = status

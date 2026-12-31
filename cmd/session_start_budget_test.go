@@ -3,10 +3,12 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -176,6 +178,60 @@ func TestAllButLast(t *testing.T) {
 		if got := time.Until(deadline); (got - (left - share)).Abs() > 5*time.Second {
 			t.Errorf("of %s got %s, want about %s", left, got, left-share)
 		}
+	}
+}
+
+// A scan that eats the time costs nothing but its own precision: git's list has
+// the same files, and the tree says where they came from.
+func TestScanTreeViewFallsBackToGitsList(t *testing.T) {
+	root := makeRepoOnBranch(t, "main")
+	for name, body := range map[string]string{
+		".gitignore": "*.log\n", "a/.gitignore": "/out/\n", "a/one.go": "package a\n", "a/out/x.go": "package x\n",
+		"b/two.py": "x = 1\n", "b/run.log": "", "node_modules/m/i.js": "", "gone.go": "package main\n", "docs/c.md": "hi\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGitTestCmd(t, root, "add", "gone.go", "a")
+	if err := os.Remove(filepath.Join(root, "gone.go")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.ProjectConfig{Exclude: []string{"docs"}}
+	names := func(view *treeView) string {
+		var out []string
+		for _, file := range view.project.Files {
+			out = append(out, fmt.Sprintf("%s %d", file.Path, file.Size))
+		}
+		sort.Strings(out)
+		return strings.Join(out, "\n")
+	}
+	want := scanTreeView(context.Background(), root, cfg)
+	if want.scanNote != "" {
+		t.Fatalf("a finished scan has the note %q", want.scanNote)
+	}
+
+	original := scanTreeFiles
+	t.Cleanup(func() { scanTreeFiles = original })
+	scanTreeFiles = func(ctx context.Context, _ string, _ *scanner.GitIgnoreCache, _ scanner.Filters) ([]scanner.FileInfo, int, error) {
+		<-ctx.Done()
+		return nil, 0, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	got := scanTreeView(ctx, root, cfg)
+	if got == nil {
+		t.Fatal("no tree")
+	}
+	if names(got) != names(want) || !strings.Contains(names(got), "b/two.py 6") {
+		t.Errorf("files from git:\n%s\nfrom the scan:\n%s", names(got), names(want))
+	}
+	if out := got.fit(3, 9000); !strings.Contains(out, gitListNote) {
+		t.Errorf("the tree does not say its files are git's list:\n%s", out)
 	}
 }
 
