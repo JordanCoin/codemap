@@ -178,7 +178,7 @@ type PathInput struct {
 
 type DiffInput struct {
 	Path string `json:"path" jsonschema:"Path to the project directory to analyze"`
-	Ref  string `json:"ref,omitempty" jsonschema:"Git branch/ref to compare against (default: main)"`
+	Ref  string `json:"ref,omitempty" jsonschema:"Git branch/ref to compare against (default: main, else the default branch)"`
 }
 
 type FindInput struct {
@@ -219,7 +219,7 @@ type SkillInput struct {
 type HandoffInput struct {
 	Path   string `json:"path" jsonschema:"Path to the project directory"`
 	Since  string `json:"since,omitempty" jsonschema:"Look back window for recent events (Go duration, e.g. 2h, 30m)"`
-	Ref    string `json:"ref,omitempty" jsonschema:"Git base ref for diff (default: main)"`
+	Ref    string `json:"ref,omitempty" jsonschema:"Git base ref for diff (default: main, else the default branch)"`
 	Latest bool   `json:"latest,omitempty" jsonschema:"Read latest saved handoff artifact instead of generating a new one"`
 	Save   bool   `json:"save,omitempty" jsonschema:"When true, persist generated artifact to handoff.latest.json in the project state directory"`
 	JSON   bool   `json:"json,omitempty" jsonschema:"Return raw JSON output"`
@@ -603,14 +603,13 @@ func handleGetDiff(ctx context.Context, req *mcp.CallToolRequest, input DiffInpu
 	if cancelled := cancellationResult(ctx, "Diff analysis"); cancelled != nil {
 		return cancelled, nil, nil
 	}
-	ref := input.Ref
-	if ref == "" {
-		ref = "main"
-	}
-
 	absRoot, invalid := validateProjectPath(input.Path)
 	if invalid != nil {
 		return invalid, nil, nil
+	}
+	ref := input.Ref
+	if ref == "" {
+		ref = scanner.DefaultBaseRef(ctx, absRoot)
 	}
 
 	diffInfo, err := scanner.GitDiffInfo(ctx, absRoot, ref)
@@ -1088,10 +1087,6 @@ func handleGetHandoff(ctx context.Context, req *mcp.CallToolRequest, input Hando
 			return textResult(message), HandoffOutput{Kind: "not_found", Message: message}, nil
 		}
 	} else {
-		baseRef := input.Ref
-		if baseRef == "" {
-			baseRef = handoff.DefaultBaseRef
-		}
 		since := handoff.DefaultSince
 		if input.Since != "" {
 			since, err = time.ParseDuration(input.Since)
@@ -1104,7 +1099,7 @@ func handleGetHandoff(ctx context.Context, req *mcp.CallToolRequest, input Hando
 		}
 
 		artifact, err = buildHandoffForMCP(ctx, absRoot, handoff.BuildOptions{
-			BaseRef: baseRef,
+			BaseRef: input.Ref,
 			Since:   since,
 		})
 		if err != nil {
