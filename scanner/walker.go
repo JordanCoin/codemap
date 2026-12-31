@@ -52,6 +52,44 @@ func NewGitIgnoreCache(root string) *GitIgnoreCache {
 	return c
 }
 
+// compileIgnoreLines compiles gitignore patterns after escaping the regular
+// expression characters that git reads literally. go-gitignore pastes them
+// into its expression as they are, so "*+" and "*$", which hide editor and
+// Jython leftovers, matched every path in the repo.
+func compileIgnoreLines(lines ...string) *ignore.GitIgnore {
+	escaped := make([]string, len(lines))
+	for i, line := range lines {
+		escaped[i] = escapeIgnoreLine(line)
+	}
+	return ignore.CompileIgnoreLines(escaped...)
+}
+
+// escapeIgnoreLine leaves bracket expressions and already escaped characters
+// alone: both mean the same to git and to a regular expression here.
+func escapeIgnoreLine(line string) string {
+	if !strings.ContainsAny(line, "+$^(){}|") {
+		return line
+	}
+	var out strings.Builder
+	inClass, escaped := false, false
+	for i, r := range line {
+		switch {
+		case escaped:
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case inClass:
+			inClass = r != ']'
+		case r == '[':
+			inClass = strings.Contains(line[i:], "]")
+		case strings.ContainsRune("+$^(){}|", r):
+			out.WriteByte('\\')
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
 // loadRepoExcludes compiles the repository-wide ignore sources git applies
 // beneath every .gitignore: the user's core.excludesFile, then the repo's
 // .git/info/exclude (a linked worktree reads its common dir's). It returns
@@ -69,7 +107,7 @@ func loadRepoExcludes(root string) (string, *ignore.GitIgnore) {
 	if len(lines) == 0 {
 		return "", nil
 	}
-	return top, ignore.CompileIgnoreLines(lines...)
+	return top, compileIgnoreLines(lines...)
 }
 
 // findGitDirs walks up from dir to the nearest .git and returns the worktree
@@ -173,7 +211,7 @@ func (c *GitIgnoreCache) tryLoadGitignore(dir string) {
 	lines := append(readIgnoreLines(filepath.Join(dir, ".gitignore")), readIgnoreLines(filepath.Join(dir, ".ignore"))...)
 	if len(lines) > 0 {
 		c.patterns[dir] = rootRelativePatterns(c.root, dir, lines)
-		c.cache[dir] = ignore.CompileIgnoreLines(lines...)
+		c.cache[dir] = compileIgnoreLines(lines...)
 		clear(c.combined)
 	}
 }
@@ -253,7 +291,7 @@ func (c *GitIgnoreCache) matcherFor(dir string) *ignore.GitIgnore {
 				break
 			}
 		}
-		matcher = ignore.CompileIgnoreLines(patterns...)
+		matcher = compileIgnoreLines(patterns...)
 	} else if !top {
 		matcher = c.matcherFor(parent)
 	}
