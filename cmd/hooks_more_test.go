@@ -244,25 +244,23 @@ func TestGetRecentHandoffAndBranchDetection(t *testing.T) {
 	}
 
 	repo := makeRepoOnBranch(t, "feature/current")
-	branch, ok := gitCurrentBranch(repo)
+	branch, ok := gitCurrentBranch(context.Background(), repo)
 	if !ok || branch != "feature/current" {
 		t.Fatalf("gitCurrentBranch() = %q, %v", branch, ok)
 	}
-	if branch, ok := gitCurrentBranch(t.TempDir()); ok || branch != "" {
+	if branch, ok := gitCurrentBranch(context.Background(), t.TempDir()); ok || branch != "" {
 		t.Fatalf("expected non-git root to have unknown branch, got %q, %v", branch, ok)
 	}
 }
 
-// The base is the repo's own default branch, also when no time is left.
+// The base is the repo's own default branch, and never a guess.
 func TestShowDiffNamesTheRepoDefaultBranch(t *testing.T) {
 	root := makeRepoOnBranch(t, "develop")
-	ended, cancel := context.WithCancel(context.Background())
-	cancel()
-	show := func() string {
-		out, _ := captureOutputAndError(t, func() { showDiffVsMain(ended, root, 1, true, false, config.ProjectConfig{}) })
+	show := func(ctx context.Context) string {
+		out, _ := captureOutputAndError(t, func() { showDiffVsMain(ctx, root, 1, true, false, config.ProjectConfig{}) })
 		return out
 	}
-	if out := show(); out != "" {
+	if out := show(context.Background()); out != "" {
 		t.Errorf("the default branch shows a diff:\n%s", out)
 	}
 	runGitTestCmd(t, root, "checkout", "-b", "topic")
@@ -271,11 +269,16 @@ func TestShowDiffNamesTheRepoDefaultBranch(t *testing.T) {
 	}
 	runGitTestCmd(t, root, "add", ".")
 	runGitTestCmd(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "topic")
-	out := show()
+	out := show(context.Background())
 	for _, want := range []string{"Changes on branch 'topic' vs develop:", "impact analysis not ready", "• new.go"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if out := show(ended); !strings.Contains(out, "Changes on this branch: not read") || strings.Contains(out, "vs main") {
+		t.Errorf("with no time left:\n%s", out)
 	}
 }
 

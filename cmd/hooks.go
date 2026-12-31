@@ -527,7 +527,7 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 
 	trailer, err := captureStdout(func() error {
 
-		currentBranch, branchKnown := gitCurrentBranch(root)
+		currentBranch, branchKnown := gitCurrentBranch(ctx, root)
 		recentHandoff := getRecentHandoff(root)
 		recentHandoffMatchesBranch := handoffMatchesBranch(recentHandoff, currentBranch, branchKnown)
 		hasRecentHandoffChanges := recentHandoffMatchesBranch && handoffHasChangedFiles(recentHandoff)
@@ -768,18 +768,24 @@ func cutAtLine(s string, maxBytes int, suffix string) string {
 // showDiffVsMain shows files changed on this branch vs the default branch.
 // For large/unknown repos, uses lightweight git output to avoid expensive scans.
 func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKnown, graphReady bool, projCfg config.ProjectConfig) {
-	// Check if we're on a branch other than main
-	branchCmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
-	branchCmd.Dir = root
-	branchOut, err := branchCmd.Output()
-	if err != nil {
+	const notRead = "\n📝 Changes on this branch: not read within the hook's time limit; run `codemap --diff`"
+	branch, ok := gitCurrentBranch(ctx, root)
+	if !ok {
+		if ctx.Err() != nil {
+			fmt.Println(notRead)
+		}
 		return
 	}
-	branch := strings.TrimSpace(string(branchOut))
-	// Not under ctx: a lookup it stops answers "main", which may not exist.
-	base := scanner.DefaultBaseRef(context.Background(), root)
-	if branch == "main" || branch == "master" || branch == strings.TrimPrefix(base, "origin/") {
+	if branch == "main" || branch == "master" {
 		return // No diff to show on the default branch
+	}
+	base := scanner.DefaultBaseRef(ctx, root)
+	if ctx.Err() != nil {
+		fmt.Println(notRead) // a lookup that ctx stopped answers "main", which may not exist
+		return
+	}
+	if branch == strings.TrimPrefix(base, "origin/") {
+		return
 	}
 
 	// Run codemap --diff to show changes
@@ -794,7 +800,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	// Unknown file count typically means daemon state is not ready.
 	// Use cheap git-based output in that case to avoid startup blowups.
 	if shouldUseLightweightDiff(fileCount, fileCountKnown) {
-		showLightweightDiff(root, base)
+		showLightweightDiff(ctx, root, base)
 		return
 	}
 
@@ -803,7 +809,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	// second build of it next to the first will not be either.
 	if !graphReady {
 		fmt.Println(notReady)
-		showLightweightDiff(root, base)
+		showLightweightDiff(ctx, root, base)
 		return
 	}
 
@@ -830,7 +836,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	cmd.Run()
 	if ctx.Err() != nil {
 		fmt.Println(notReady)
-		showLightweightDiff(root, base)
+		showLightweightDiff(ctx, root, base)
 		return
 	}
 
@@ -853,8 +859,11 @@ func shouldUseLightweightDiff(fileCount int, fileCountKnown bool) bool {
 	return !fileCountKnown || fileCount > limits.LargeRepoFileCount
 }
 
-func showLightweightDiff(root, base string) {
-	cmd := exec.Command("git", "diff", "--name-only", base+"...HEAD", "--")
+func showLightweightDiff(ctx context.Context, root, base string) {
+	// Also the fallback once ctx has ended, so it gets a moment of its own.
+	ctx, cancel := lastMoment(ctx)
+	defer cancel()
+	cmd := gitWithin(ctx, "diff", "--name-only", base+"...HEAD", "--")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
@@ -1009,8 +1018,8 @@ func handoffMatchesBranch(artifact *handoff.Artifact, currentBranch string, bran
 	return strings.TrimSpace(artifact.Branch) == strings.TrimSpace(currentBranch)
 }
 
-func gitCurrentBranch(root string) (string, bool) {
-	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+func gitCurrentBranch(ctx context.Context, root string) (string, bool) {
+	cmd := gitWithin(ctx, "rev-parse", "--abbrev-ref", "HEAD")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
