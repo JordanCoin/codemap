@@ -308,6 +308,9 @@ func TestShowDiffVsMainUsesLightweightPath(t *testing.T) {
 	if !strings.Contains(stdout, "Changes on branch 'feature/lightweight-diff' vs main") {
 		t.Fatalf("expected branch diff header, got:\n%s", stdout)
 	}
+	if !strings.Contains(stdout, "impact analysis skipped: 5001 files is above the 5000-file graph limit") {
+		t.Fatalf("does not say that impact is missing, got:\n%s", stdout)
+	}
 	if !strings.Contains(stdout, "pkg/file00.go") {
 		t.Fatalf("expected first changed file in output, got:\n%s", stdout)
 	}
