@@ -5,8 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"codemap/watch"
 )
 
 // slowGraphEnv puts an ast-grep that never finishes a scan first on PATH.
@@ -61,11 +65,43 @@ func deadlineRepo(t *testing.T, root string) {
 	runGitMainTestCmd(t, root, append(commit, "two")...)
 }
 
+// stopRefreshers ends the background renders that subagent-start launched under
+// env's home. Theirs never finish, and one still writing its state would make
+// removing the temporary directory fail.
+func stopRefreshers(t *testing.T, env []string) {
+	t.Helper()
+	pattern := filepath.Join(strings.TrimPrefix(env[0], "HOME="), ".codemap", "state", "*", "subagent-start.lock")
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		running := false
+		locks, _ := filepath.Glob(pattern)
+		for _, lock := range locks {
+			data, err := os.ReadFile(lock)
+			if err != nil {
+				continue // finished meanwhile
+			}
+			pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+			if pid <= 0 {
+				running = true // launched, and about to record its pid
+			} else if watch.ProcessAlive(pid) {
+				running = true
+				if proc, err := os.FindProcess(pid); err == nil {
+					_ = proc.Kill()
+				}
+			}
+		}
+		if !running {
+			return
+		}
+	}
+	t.Error("a background render is still running")
+}
+
 // When the dependency graph never finishes, every start hook still gives the
 // agent the map it can make, in Claude Code and in Codex, and says what is
 // missing (#281).
 func TestStartHooksPrintWhatIsReadyWhenTheGraphNeverFinishes(t *testing.T) {
 	env := slowGraphEnv(t)
+	t.Cleanup(func() { stopRefreshers(t, env) })
 	for agent, agentArgs := range map[string][]string{"claude": nil, "codex": {"--agent=codex"}} {
 		t.Run(agent, func(t *testing.T) {
 			t.Parallel()
