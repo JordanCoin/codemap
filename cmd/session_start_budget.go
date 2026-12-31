@@ -44,6 +44,23 @@ func allButLast(ctx context.Context, share time.Duration) (context.Context, cont
 	return context.WithTimeout(ctx, left-min(share, left/4))
 }
 
+// gitWithin is a git command that ends with ctx: past the hook's limit even a
+// finished map is lost, so no late step may outlive it.
+func gitWithin(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = killedRenderWait
+	return cmd
+}
+
+// lastMoment outlives ctx by a fraction of the time kept back for printing.
+func lastMoment(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(200*time.Millisecond))
+}
+
 // runUntil runs cmd and reports whether ctx ended first; cmd is then killed.
 func runUntil(ctx context.Context, cmd *exec.Cmd) (stopped bool) {
 	cmd.WaitDelay = killedRenderWait
