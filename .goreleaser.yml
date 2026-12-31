@@ -98,9 +98,9 @@ winget:
     package_identifier: JordanCoin.codemap
     homepage: https://github.com/JordanCoin/codemap
     description: |
-      codemap generates a compact, structured "brain map" of your codebase
-      that LLMs can instantly understand. One command gives instant
-      architectural context without burning tokens.
+      Structural ground truth for coding agents. codemap resolves what your
+      code actually imports, tells you what breaks if you change it, and is
+      explicit about what it couldn't figure out.
     license_url: https://github.com/JordanCoin/codemap/blob/main/LICENSE
     tags:
       - cli

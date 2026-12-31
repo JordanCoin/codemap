@@ -20,6 +20,7 @@ import (
 	"codemap/analysis"
 	"codemap/cmd"
 	"codemap/config"
+	"codemap/limits"
 	"codemap/render"
 	"codemap/scanner"
 )
@@ -201,7 +202,7 @@ func executeBlastRadiusSubcommand(args []string) int {
 		}
 	}
 	var help bool
-	ref := fs.String("ref", "main", "Branch/ref to compare against")
+	ref := fs.String("ref", "", "Branch/ref to compare against (default: main, else the repository's default branch)")
 	fs.BoolFunc("json", "Emit a single JSON object", chooseFormat(blastRadiusFormatJSON))
 	fs.BoolFunc("markdown", "Emit Markdown output", chooseFormat(blastRadiusFormatMarkdown))
 	fs.BoolFunc("md", "Emit Markdown output", chooseFormat(blastRadiusFormatMarkdown))
@@ -255,6 +256,11 @@ func executeBlastRadiusSubcommand(args []string) int {
 		return 1
 	}
 
+	refExplicit := false
+	fs.Visit(func(f *flag.Flag) { refExplicit = refExplicit || f.Name == "ref" })
+	if !refExplicit {
+		*ref = scanner.DefaultBaseRef(context.Background(), absRoot)
+	}
 	bundle, err := buildBlastRadiusBundle(absRoot, *ref, limits)
 	if err != nil {
 		var diffErr *blastRadiusDiffError
@@ -1432,7 +1438,7 @@ func renderDepsProject(project scanner.DepsProject) string {
 
 func renderImportersReportString(report scanner.ImportersReport) string {
 	var buf bytes.Buffer
-	renderImportersReport(&buf, report)
+	renderImportersReport(&buf, report, bundleImporterNames)
 	return buf.String()
 }
 
@@ -1440,6 +1446,16 @@ func renderImportersReportString(report scanner.ImportersReport) string {
 // token-budgeted blast-radius bundle (which omits empty sections), a human ran
 // this command and deserves an explanation when the answer is "none".
 func renderImportersReportCLI(w io.Writer, report scanner.ImportersReport) {
+	// Every name prints. Captured output has the tree's limit, because the
+	// agent's shell would cut a longer list without a count.
+	maxNameBytes := limits.MaxTreeOutputBytes
+	if render.StdoutIsTerminal() {
+		maxNameBytes = 0
+	}
+	renderImportersReportWithin(w, report, maxNameBytes)
+}
+
+func renderImportersReportWithin(w io.Writer, report scanner.ImportersReport, maxNameBytes int) {
 	if len(report.Importers) == 0 && len(report.HubImports) == 0 {
 		if report.NotIndexed {
 			// Distinct from "scanned and found zero importers": codemap never
@@ -1475,7 +1491,7 @@ func renderImportersReportCLI(w io.Writer, report scanner.ImportersReport) {
 		renderCoverage(w, report.CoverageStatus, report.CoverageNotes)
 		return
 	}
-	renderImportersReport(w, report)
+	renderImportersReport(w, report, importersThatFit(report.Importers, maxNameBytes))
 }
 
 // importersGranularity names the unit an importer count was measured at when
@@ -1496,29 +1512,46 @@ func pluralFiles(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-func renderImportersReport(w io.Writer, report scanner.ImportersReport) {
+// bundleImporterNames is how many importers the blast-radius bundle names per
+// changed file, to fit its character budget.
+const bundleImporterNames = 5
+
+// importersThatFit is how many names print within maxBytes, all of them when
+// maxBytes is 0.
+func importersThatFit(importers []string, maxBytes int) int {
+	if maxBytes <= 0 {
+		return len(importers)
+	}
+	for i, imp := range importers {
+		if maxBytes -= len("   • \n") + len(imp); maxBytes < 0 {
+			return i
+		}
+	}
+	return len(importers)
+}
+
+// renderImporterNames lists the first maxNames importers and says how many it
+// left out.
+func renderImporterNames(w io.Writer, file string, importers []string, maxNames int) {
+	for _, imp := range importers[:min(len(importers), maxNames)] {
+		fmt.Fprintf(w, "   • %s\n", imp)
+	}
+	if more := len(importers) - maxNames; more > 0 {
+		fmt.Fprintf(w, "   ... and %d more (all: codemap --json --importers %s)\n", more, file)
+	}
+}
+
+func renderImportersReport(w io.Writer, report scanner.ImportersReport, maxNames int) {
 	if report.Package != "" && report.PackageSiblings > 0 && len(report.Importers) > 0 {
 		fmt.Fprintf(w, "📍 File: %s\n", report.File)
 		fmt.Fprintf(w, "   Package %s is imported by %s (Go imports name packages, not files)\n", report.Package, pluralFiles(len(report.Importers), "file"))
-		for i, imp := range report.Importers {
-			if i >= 5 {
-				fmt.Fprintf(w, "   ... and %d more\n", len(report.Importers)-5)
-				break
-			}
-			fmt.Fprintf(w, "   • %s\n", imp)
-		}
+		renderImporterNames(w, report.File, report.Importers, maxNames)
 	} else if scanner.CountHubImporters(report.Importers) >= scanner.HubThreshold {
 		fmt.Fprintf(w, "⚠️  HUB FILE: %s\n", report.File)
 		fmt.Fprintf(w, "   Imported by %d files%s - changes have wide impact!\n", len(report.Importers), importersGranularity(report))
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "   Dependents:")
-		for i, imp := range report.Importers {
-			if i >= 5 {
-				fmt.Fprintf(w, "   ... and %d more\n", len(report.Importers)-5)
-				break
-			}
-			fmt.Fprintf(w, "   • %s\n", imp)
-		}
+		renderImporterNames(w, report.File, report.Importers, maxNames)
 	} else if len(report.Importers) > 0 {
 		fmt.Fprintf(w, "📍 File: %s\n", report.File)
 		fmt.Fprintf(w, "   Imported by %d file(s)%s\n", len(report.Importers), importersGranularity(report))

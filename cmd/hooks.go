@@ -781,19 +781,27 @@ func cutAtLine(s string, maxBytes int, suffix string) string {
 	return s[:strings.LastIndex(s[:limit], "\n")+1] + suffix
 }
 
-// showDiffVsMain shows files changed on this branch vs main.
+// showDiffVsMain shows files changed on this branch vs the default branch.
 // For large/unknown repos, uses lightweight git output to avoid expensive scans.
 func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKnown, graphReady bool, projCfg config.ProjectConfig) {
-	// Check if we're on a branch other than main
+	const notRead = "\n📝 Changes on this branch: not read within the hook's time limit; run `codemap --diff`"
 	branch, ok := gitCurrentBranch(ctx, root)
 	if !ok {
 		if ctx.Err() != nil {
-			fmt.Println("\n📝 Changes vs main: not read within the hook's time limit; run `codemap --diff`")
+			fmt.Println(notRead)
 		}
 		return
 	}
 	if branch == "main" || branch == "master" {
-		return // No diff to show on main branch
+		return // No diff to show on the default branch
+	}
+	base := scanner.DefaultBaseRef(ctx, root)
+	if ctx.Err() != nil {
+		fmt.Println(notRead) // a lookup that ctx stopped answers "main", which may not exist
+		return
+	}
+	if branch == strings.TrimPrefix(base, "origin/") {
+		return
 	}
 
 	// Run codemap --diff to show changes
@@ -803,12 +811,12 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	}
 
 	fmt.Println()
-	fmt.Printf("📝 Changes on branch '%s' vs main:\n", branch)
+	fmt.Printf("📝 Changes on branch '%s' vs %s:\n", branch, base)
 
 	// Unknown file count typically means daemon state is not ready.
 	// Use cheap git-based output in that case to avoid startup blowups.
 	if shouldUseLightweightDiff(fileCount, fileCountKnown) {
-		showLightweightDiffVsMain(ctx, root)
+		showLightweightDiff(ctx, root, base)
 		return
 	}
 
@@ -817,7 +825,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	// second build of it next to the first will not be either.
 	if !graphReady {
 		fmt.Println(notReady)
-		showLightweightDiffVsMain(ctx, root)
+		showLightweightDiff(ctx, root, base)
 		return
 	}
 
@@ -844,7 +852,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	cmd.Run()
 	if ctx.Err() != nil {
 		fmt.Println(notReady)
-		showLightweightDiffVsMain(ctx, root)
+		showLightweightDiff(ctx, root, base)
 		return
 	}
 
@@ -867,11 +875,11 @@ func shouldUseLightweightDiff(fileCount int, fileCountKnown bool) bool {
 	return !fileCountKnown || fileCount > limits.LargeRepoFileCount
 }
 
-func showLightweightDiffVsMain(ctx context.Context, root string) {
+func showLightweightDiff(ctx context.Context, root, base string) {
 	// Also the fallback once ctx has ended, so it gets a moment of its own.
 	ctx, cancel := lastMoment(ctx)
 	defer cancel()
-	cmd := gitWithin(ctx, "diff", "--name-only", "main...HEAD")
+	cmd := gitWithin(ctx, "diff", "--name-only", base+"...HEAD", "--")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {

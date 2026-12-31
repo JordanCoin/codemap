@@ -338,7 +338,7 @@ func TestSessionStartPrintsTheTreeWhenGitIsSlow(t *testing.T) {
 	out := captureOutput(func() {
 		withStdinInput(t, `{"session_id":"s"}`, func() { hookErr = RunHookWithTimeout("session-start", root, 4*time.Second) })
 	})
-	if hookErr != nil || !strings.Contains(out, "main.go") || !strings.Contains(out, "Changes vs main: not read") {
+	if hookErr != nil || !strings.Contains(out, "main.go") || !strings.Contains(out, "Changes on this branch: not read") {
 		t.Errorf("err %v, output:\n%s", hookErr, out)
 	}
 }
