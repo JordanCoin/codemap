@@ -56,7 +56,7 @@ func runSessionSubcommand(args []string, launchDir string, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, "Prototype. Map one agent session onto this repository: the files each agent and")
 		fmt.Fprintln(stderr, "sub-agent edited, in which worktree, whose view of a file is out of date, and the")
 		fmt.Fprintln(stderr, "files tied to those edits that the transcript does not show anyone opening.")
-		fmt.Fprintln(stderr, "Reads Claude Code and Codex transcripts on this machine and sends nothing.")
+		fmt.Fprintln(stderr, "Reads Claude Code, Codex and Cursor transcripts on this machine and sends nothing.")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Options:")
 		fs.PrintDefaults()
@@ -144,6 +144,13 @@ func pickSession(ctx context.Context, root, launchDir string, trees []session.Wo
 			}
 		}
 	}
+	if value := os.Getenv("CURSOR_TRANSCRIPT_PATH"); id == "" && value != "" {
+		for _, c := range candidates {
+			if c.Source == session.SourceCursor && c.Path == value {
+				id, picked = c.ID, "CURSOR_TRANSCRIPT_PATH"
+			}
+		}
+	}
 	if id != "" {
 		var matches []session.Candidate
 		for _, c := range candidates {
@@ -178,7 +185,7 @@ func pickSession(ctx context.Context, root, launchDir string, trees []session.Wo
 	if looked != nil {
 		return looked, "newest transcript that touches this repository; none of those read has an edit here", nil
 	}
-	return nil, "", fmt.Errorf("no Claude Code or Codex transcript touches this repository (%d for this directory and its parents, %d opened); codemap session --ref <ref> maps the git changes instead", len(candidates), len(found))
+	return nil, "", fmt.Errorf("no Claude Code, Codex or Cursor transcript touches this repository (%d for this directory and its parents, %d opened); codemap session --ref <ref> maps the git changes instead", len(candidates), len(found))
 }
 
 // likelySessions keeps the newest transcripts that were started in the
@@ -300,6 +307,8 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 				line += " · no record of anyone opening it"
 			case session.RecordNamed:
 				line += " · named in a command, no record of anyone opening it"
+			case session.RecordOpened:
+				line += fmt.Sprintf(" · %s opened it about %s, no record of whether that was before the edit", printable(check.OpenedBy), cmd.Clock(*check.OpenedAt, r.Last))
 			case session.RecordOpenedBefore:
 				line += fmt.Sprintf(" · %s opened it %s, before the edit", printable(check.OpenedBy), cmd.Clock(*check.OpenedAt, r.Last))
 			}
@@ -336,6 +345,9 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 	}
 	if r.Scripts > 0 {
 		fmt.Fprintf(w, "Not seen: files written by %s whose target codemap could not read, and by formatters, git apply or git merge\n", cmd.Count(r.Scripts, "inline script"))
+	}
+	if r.Unconfirmed {
+		fmt.Fprintln(w, "Not known: which of these edits failed, and exact times; Cursor records neither, so a time is that of the message the agent was working on")
 	}
 	if r.Missing > 0 {
 		fmt.Fprintf(w, "Not seen: anything done by %s the transcript says started, with no transcript on this machine\n", cmd.Count(r.Missing, "sub-agent"))

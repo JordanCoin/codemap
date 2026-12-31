@@ -202,13 +202,13 @@ file pair.
 What one agent session did to this repository, for an agent that lost the thread or a person checking on several:
 
 ```bash
-codemap session                 # this session inside Claude Code or Codex, else the newest that touched the repo
+codemap session                 # this session inside Claude Code or Codex, else the newest that touched the repo (Cursor too)
 codemap session --list          # the sessions to choose from
 codemap session --id 1382adcc   # one of them
 codemap session --ref main      # no transcript: map the git changes instead, for any other agent
 ```
 
-It reads the transcripts Claude Code and Codex keep on this machine, sub-agents included, and sends nothing. It prints:
+It reads the transcripts Claude Code, Codex and Cursor keep on this machine, sub-agents included, and sends nothing. It prints:
 
 - the files each agent edited, when, and in which worktree
 - files one agent looked at and another changed while the first was still working
@@ -217,6 +217,9 @@ It reads the transcripts Claude Code and Codex keep on this machine, sub-agents 
 - files nobody edited that use a name the edits touched, and whether anyone opened them; a session with more than 20 edited files is judged by the 20 edited last
 
 A transcript records tool calls, not attention. "No record of anyone opening it" means no read tool call and no `cat`, `sed`, `head` or similar command named the file; a script could still have read it. Tool calls codemap cannot interpret are counted on a `Not seen` line. A shared name is a place to look, not a proven break. The transcript formats are not documented as stable, and the output will change.
+
+Cursor records less than the others: not whether an edit succeeded, and a time only on the user's messages. An edit in its map is one the agent asked for, a time is that of the message it was working on, and a file is listed as out of date only when the order is certain. Compactions are not recorded.
+
 ### Hotspots
 
 Which files carry the most size and the most connections, top 10:

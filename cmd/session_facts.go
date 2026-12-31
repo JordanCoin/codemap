@@ -156,8 +156,12 @@ func WriteSessionHeader(w io.Writer, m *session.Map, picked string) {
 	for _, agent := range m.Agents {
 		compactions += agent.Compactions
 	}
+	compacted := Count(compactions, "compaction")
+	if m.Source == session.SourceCursor {
+		compacted = "compactions not recorded"
+	}
 	fmt.Fprintf(w, "=== Session map: %s %.8s · %s to %s · %s · edits in %s · %s ===\n", m.Source, printable(m.ID),
-		Clock(m.Start, time.Time{}), Clock(m.Last, m.Start), Count(len(m.Agents), "agent"), Count(len(trees), "worktree"), Count(compactions, "compaction"))
+		Clock(m.Start, time.Time{}), Clock(m.Last, m.Start), Count(len(m.Agents), "agent"), Count(len(trees), "worktree"), compacted)
 	fmt.Fprintf(w, "Picked by: %s\n", picked)
 }
 
