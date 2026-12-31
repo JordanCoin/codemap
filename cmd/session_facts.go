@@ -69,19 +69,24 @@ func startCompactFacts(ctx context.Context, payload []byte, roots []string) func
 	go func() { done <- compactFacts(ctx, limit, start, roots) }()
 	return func() string {
 		defer cancel()
-		// The tree can take longer than the limit. Facts that were ready in
-		// time still count, and a select with both ready picks either.
-		select {
-		case facts := <-done:
-			return facts
-		default:
-		}
-		select {
-		case facts := <-done:
-			return facts
-		case <-ctx.Done():
-			return fmt.Sprintf("ℹ️  No session map: the transcript took longer than %s to read; run `codemap session` for what this session edited\n\n", limit.Round(100*time.Millisecond))
-		}
+		return awaitCompactFacts(ctx, done, limit)
+	}
+}
+
+// awaitCompactFacts prefers facts that were ready in time over saying that time
+// ran out: the tree can take longer than the limit, and a select with both
+// ready picks either.
+func awaitCompactFacts(ctx context.Context, done <-chan string, limit time.Duration) string {
+	select {
+	case facts := <-done:
+		return facts
+	default:
+	}
+	select {
+	case facts := <-done:
+		return facts
+	case <-ctx.Done():
+		return fmt.Sprintf("ℹ️  No session map: the transcript took longer than %s to read; run `codemap session` for what this session edited\n\n", limit.Round(100*time.Millisecond))
 	}
 }
 
