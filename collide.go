@@ -346,20 +346,8 @@ func collideGraphLookup(root string, fg *scanner.FileGraph, analyses []scanner.F
 // live in the package, so they are matched by directory and counted as
 // siblings of it rather than falling back to a file-level 0.
 func collidePackageOf(fg *scanner.FileGraph, path string) (string, bool) {
-	if fg == nil || fg.Module == "" || len(fg.Packages) == 0 {
-		return "", false
-	}
-	if !strings.EqualFold(filepath.Ext(path), ".go") {
-		return "", false
-	}
-	pkg := fg.Module
-	if dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(path))); dir != "" && dir != "." {
-		pkg += "/" + dir
-	}
-	if _, ok := fg.Packages[pkg]; !ok {
-		return "", false
-	}
-	return pkg, true
+	pkg, _, ok := fg.GoPackage(path)
+	return pkg, ok
 }
 
 // collidePackageImporterCounts counts, per package, the files that import it.
@@ -373,7 +361,7 @@ func collidePackageOf(fg *scanner.FileGraph, path string) (string, bool) {
 // A file importing its own package is not counted: a package is not a second
 // party to a collision inside itself. Its siblings are counted separately.
 func collidePackageImporterCounts(fg *scanner.FileGraph, analyses []scanner.FileAnalysis) map[string]int {
-	if fg == nil || fg.Module == "" || len(fg.Packages) == 0 {
+	if fg == nil || len(fg.Packages) == 0 {
 		return nil
 	}
 	importers := make(map[string]map[string]bool)
@@ -383,7 +371,7 @@ func collidePackageImporterCounts(fg *scanner.FileGraph, analyses []scanner.File
 		}
 		ownPackage, hasOwn := collidePackageOf(fg, a.Path)
 		for _, imported := range a.Imports {
-			// Only a package this module actually contains is in fg.Packages,
+			// Only a package this project actually contains is in fg.Packages,
 			// so this lookup also rejects every third-party import.
 			pkg := strings.Trim(imported, "\"'`")
 			if _, tracked := fg.Packages[pkg]; !tracked {
