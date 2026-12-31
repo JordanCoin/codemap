@@ -663,6 +663,8 @@ func TestAutoFilterNoteStaysOutOfAgentOutput(t *testing.T) {
 	t.Cleanup(func() { _, _ = codemapIn(t, root, env, "", "watch", "stop", root) })
 	if out, _ := codemapIn(t, root, env, "", "."); !strings.Contains(out, "auto filter: only go") {
 		t.Fatalf("human tree has no auto filter note (docs/x.md is hidden):\n%s", out)
+	} else if !strings.Contains(out, "hides 2 files (1 .md, 1 .mod)") || !strings.Contains(out, "Start here (at the root, not in the tree because of `only`): go.mod\n") {
+		t.Fatalf("tree does not say what the filter hid:\n%s", out)
 	}
 	runs := map[string][]string{"json": {"--json", "."}}
 	for _, lean := range []string{"0", "1", "2", "dirs"} {
@@ -673,7 +675,7 @@ func TestAutoFilterNoteStaysOutOfAgentOutput(t *testing.T) {
 		if strings.HasPrefix(name, "lean ") {
 			runEnv = append(append([]string{}, env...), "CODEMAP_TREE_LEAN="+strings.TrimPrefix(name, "lean "))
 		}
-		if out, _ := codemapIn(t, root, runEnv, "", args...); strings.Contains(out, "auto filter") {
+		if out, _ := codemapIn(t, root, runEnv, "", args...); strings.Contains(out, "auto filter") || strings.Contains(out, "Start here") {
 			t.Fatalf("%s output carries the auto filter note:\n%s", name, out)
 		}
 	}

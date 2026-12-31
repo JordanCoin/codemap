@@ -311,7 +311,7 @@ func TestRefreshAutoConfigFollowsTheFileMix(t *testing.T) {
 	if got := config.Load(root).Only; !slices.Contains(got, "go") {
 		t.Fatalf("stored only = %v, want go added", got)
 	}
-	if note := AutoFilterNote(config.Load(root), listed); !strings.HasPrefix(note, "auto filter: only go,py") {
+	if note := AutoFilterNote(config.Load(root), listed); note != "auto filter: only go,py hides 1 file (1 .md); codemap config show" {
 		t.Fatalf("note = %q", note)
 	}
 }
@@ -415,5 +415,27 @@ func TestAutoConfigSkipsCompiledTranslations(t *testing.T) {
 	var result configInitResult
 	if got := strings.Join(configFromFiles(files, &result).Only, ","); got != "po,py" {
 		t.Fatalf("only = %q, want po,py", got)
+	}
+}
+
+func TestStartHereNote(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"README.md", "AGENTS.md", "CLAUDE.md", "go.mod", "Makefile", "main.go"} {
+		mustWriteConfigFixture(t, filepath.Join(root, name), "x\n")
+	}
+	mustWriteConfigFixture(t, filepath.Join(root, ".gitignore"), "CLAUDE.md\n")
+	const prefix = "Start here (at the root, not in the tree because of `only`): "
+	for _, tc := range []struct {
+		filters scanner.Filters
+		want    string
+	}{
+		{scanner.Filters{Only: []string{"go"}}, prefix + "README.md, AGENTS.md, go.mod, Makefile"},
+		{scanner.Filters{Only: []string{"go", "md", "mod"}}, prefix + "Makefile"},
+		{scanner.Filters{Only: []string{"go"}, Exclude: []string{"README.md", "Makefile"}}, prefix + "AGENTS.md, go.mod"},
+		{scanner.Filters{}, ""},
+	} {
+		if got := StartHereNote(root, tc.filters, scanner.NewGitIgnoreCache(root)); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.filters, got, tc.want)
+		}
 	}
 }

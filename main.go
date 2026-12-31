@@ -720,6 +720,11 @@ func main() {
 		} else {
 			render.Tree(os.Stdout, project)
 		}
+		if diffInfo == nil && *onlyExts == "" && os.Getenv(cmd.TreeLeanEnv) == "" {
+			if note := cmd.StartHereNote(absRoot, filters, gitCache); note != "" {
+				fmt.Println(note)
+			}
+		}
 		if autoNote != "" {
 			fmt.Println(autoNote)
 		}
