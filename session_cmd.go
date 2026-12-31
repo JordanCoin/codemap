@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"codemap/cmd"
 	"codemap/config"
 	"codemap/scanner"
 	"codemap/session"
@@ -215,7 +216,7 @@ func listSessions(w io.Writer, launchDir string, trees []session.Worktree) int {
 		if !c.Own {
 			where = "started in a parent directory"
 		}
-		fmt.Fprintf(w, "  %s  %-6s  last written %s  %s\n", printable(c.ID), c.Source, clock(c.ModTime, time.Time{}), where)
+		fmt.Fprintf(w, "  %s  %-6s  last written %s  %s\n", printable(c.ID), c.Source, cmd.Clock(c.ModTime, time.Time{}), where)
 	}
 	if len(found) == 0 {
 		fmt.Fprintln(w, "  none found")
@@ -245,117 +246,21 @@ func findSessionChecks(ctx context.Context, root string, m *session.Map) checkCo
 	graph, _ := watch.ValidateCachedGraph(watch.ReadState(root), root, cfg)
 	if graph == nil {
 		if graph, err = checkGraph(ctx, root, scanner.ConfiguredFilters(root)); err != nil {
-			m.FindChecks(inventory, func(string) []string { return nil })
+			m.FindChecks(ctx, inventory, func(string) []string { return nil })
 			return checkCoverage{Status: "unavailable", Gaps: []string{"no import graph, names only: " + err.Error()}}
 		}
 	}
-	m.FindChecks(inventory, func(path string) []string { return graph.Importers[path] })
+	m.FindChecks(ctx, inventory, func(path string) []string { return graph.Importers[path] })
 	return checkCoverage{Status: string(graph.Coverage.EffectiveStatus()), Gaps: graph.Coverage.Notes}
 }
 
-func count(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
-}
-
-// clock prints a local time, with the date when it is not the day of ref.
-func clock(at, ref time.Time) string {
-	if at.IsZero() {
-		return "unknown time"
-	}
-	at = at.Local()
-	if ref = ref.Local(); at.YearDay() == ref.YearDay() && at.Year() == ref.Year() {
-		return at.Format("15:04")
-	}
-	return at.Format("Jan 2 15:04")
-}
-
 func renderSession(w io.Writer, r sessionReport, rows int) {
-	git := r.Source == session.SourceGit
+	cmd.WriteSessionHeader(w, r.Map, r.Picked)
+	cmd.WriteSessionFacts(w, r.Map, rows)
 	more := func(total int) {
 		if total > rows {
 			fmt.Fprintf(w, "  ... %d more: codemap session --all\n", total-rows)
 		}
-	}
-	inTree := func(name string) string {
-		if name == "" {
-			return ""
-		}
-		return " [worktree " + printable(name) + "]"
-	}
-
-	if git {
-		fmt.Fprintf(w, "=== Changes since %s (from git; no transcript, so who edited or opened a file is unknown) ===\n", printable(r.ID))
-	} else {
-		trees, compactions := map[string]bool{}, 0
-		for _, edit := range r.Edits {
-			trees[edit.Worktree] = true
-		}
-		for _, agent := range r.Agents {
-			compactions += agent.Compactions
-		}
-		fmt.Fprintf(w, "=== Session map: %s %.8s · %s to %s · %s · edits in %s · %s ===\n", r.Source, printable(r.ID),
-			clock(r.Start, time.Time{}), clock(r.Last, r.Start), count(len(r.Agents), "agent"), count(len(trees), "worktree"), count(compactions, "compaction"))
-		fmt.Fprintf(w, "Picked by: %s\n", r.Picked)
-	}
-
-	if len(r.Edits) == 0 {
-		fmt.Fprintf(w, "Edited: no edit recorded in this repository; %s opened\n", count(r.Opened, "file"))
-	} else {
-		fmt.Fprintf(w, "Edited: %s\n", count(len(r.Edits), "file"))
-	}
-	for _, edit := range r.Edits[:min(len(r.Edits), rows)] {
-		line := "  " + printable(edit.Path) + inTree(edit.Worktree)
-		if !git {
-			var by []string
-			for _, e := range edit.By {
-				by = append(by, fmt.Sprintf("%s x%d %s", printable(e.Agent), e.Edits, clock(e.Last, r.Last)))
-			}
-			line += "  " + strings.Join(by, ", ")
-		}
-		if edit.Gone {
-			line += " · no longer on disk"
-		}
-		if edit.BeforeCompaction {
-			line += " · main has not opened it since its context was compacted"
-		}
-		fmt.Fprintln(w, line)
-	}
-	more(len(r.Edits))
-	if r.Ignored > 0 {
-		fmt.Fprintf(w, "Left out: %s that git ignores\n", count(r.Ignored, "edited file"))
-	}
-
-	if len(r.Stale) > 0 {
-		fmt.Fprintln(w, "Out of date: changed by another agent after this one last opened it, while it was still working")
-		for _, s := range r.Stale[:min(len(r.Stale), rows)] {
-			fmt.Fprintf(w, "  %s%s  %s saw it %s, %s changed it %s\n", printable(s.Path), inTree(s.Worktree),
-				printable(s.Agent), clock(s.Seen, r.Last), printable(s.ChangedBy), clock(s.Changed, r.Last))
-		}
-		more(len(r.Stale))
-	}
-	if len(r.Overlaps) > 0 {
-		fmt.Fprintln(w, "Edited in more than one worktree, and the copies differ now")
-		for _, o := range r.Overlaps[:min(len(r.Overlaps), rows)] {
-			var names []string
-			for _, name := range o.Worktrees {
-				if name == "" {
-					name = "this checkout"
-				}
-				names = append(names, printable(name))
-			}
-			fmt.Fprintf(w, "  %s  %s\n", printable(o.Path), strings.Join(names, ", "))
-		}
-		more(len(r.Overlaps))
-	}
-	if len(r.Unattributed) > 0 {
-		fmt.Fprintln(w, "Changed on disk since the start, with no edit recorded (a script, a person or another session)")
-		for _, path := range r.Unattributed[:min(len(r.Unattributed), rows)] {
-			fmt.Fprintf(w, "  %s\n", printable(path))
-		}
-		more(len(r.Unattributed))
 	}
 
 	var checks []session.Check
@@ -395,17 +300,17 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 			case session.RecordNamed:
 				line += " · named in a command, no record of anyone opening it"
 			case session.RecordOpenedBefore:
-				line += fmt.Sprintf(" · %s opened it %s, before the edit", printable(check.OpenedBy), clock(*check.OpenedAt, r.Last))
+				line += fmt.Sprintf(" · %s opened it %s, before the edit", printable(check.OpenedBy), cmd.Clock(*check.OpenedAt, r.Last))
 			}
 			fmt.Fprintln(w, line)
 		}
 		more(len(checks))
 	}
 	if after > 0 {
-		fmt.Fprintf(w, "Left out: %s with a shared name, opened after the edit\n", count(after, "file"))
+		fmt.Fprintf(w, "Left out: %s with a shared name, opened after the edit\n", cmd.Count(after, "file"))
 	}
 	if r.ImportOnly > 0 {
-		fmt.Fprintf(w, "Left out: %s that import an edited file and share no rare name with the edits; codemap --importers <file>\n", count(r.ImportOnly, "file"))
+		fmt.Fprintf(w, "Left out: %s that import an edited file and share no rare name with the edits; codemap --importers <file>\n", cmd.Count(r.ImportOnly, "file"))
 	}
 
 	if len(r.Unread) > 0 {
@@ -429,13 +334,13 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 		fmt.Fprintf(w, "Not seen: files used through %s\n", shown)
 	}
 	if r.Scripts > 0 {
-		fmt.Fprintf(w, "Not seen: files written by %s whose target codemap could not read, and by formatters, git apply or git merge\n", count(r.Scripts, "inline script"))
+		fmt.Fprintf(w, "Not seen: files written by %s whose target codemap could not read, and by formatters, git apply or git merge\n", cmd.Count(r.Scripts, "inline script"))
 	}
 	if r.Missing > 0 {
-		fmt.Fprintf(w, "Not seen: anything done by %s the transcript says started, with no transcript on this machine\n", count(r.Missing, "sub-agent"))
+		fmt.Fprintf(w, "Not seen: anything done by %s the transcript says started, with no transcript on this machine\n", cmd.Count(r.Missing, "sub-agent"))
 	}
 	if r.Skipped > 0 {
-		fmt.Fprintf(w, "Not read: %s of the transcript\n", count(r.Skipped, "record"))
+		fmt.Fprintf(w, "Not read: %s of the transcript\n", cmd.Count(r.Skipped, "record"))
 	}
 	for _, edit := range r.Edits {
 		if edit.Worktree != "" {

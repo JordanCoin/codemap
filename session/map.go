@@ -110,8 +110,9 @@ type Map struct {
 	// for all of them.
 	Focus int `json:"focus,omitempty"`
 
-	names map[string]*nameInfo
-	looks map[string][]look // path -> every record of it, in time order
+	readWhole func(context.Context)
+	names     map[string]*nameInfo
+	looks     map[string][]look // path -> every record of it, in time order
 }
 
 type look struct {
@@ -275,32 +276,35 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 	m.Opened = len(opened)
 	m.Worktrees = l.trees
 
-	// What a whole-file write or a shell command changed is only in git.
-	for tree, paths := range whole {
-		if l.trees[tree].Gone {
-			continue
-		}
-		base := s.ID
-		if s.Source != SourceGit {
-			base = commitBefore(ctx, l.trees[tree].Path, m.Start)
-		}
-		removed, added := changedLines(ctx, l.trees[tree].Path, base, paths)
-		for _, rel := range paths {
-			var last time.Time
-			for _, editor := range editors[editKey{tree, rel}] {
-				if editor.Last.After(last) {
-					last = editor.Last
-				}
+	// What a whole-file write or a shell command changed is only in git, and
+	// only the checks need it.
+	m.readWhole = func(ctx context.Context) {
+		for tree, paths := range whole {
+			if l.trees[tree].Gone {
+				continue
 			}
-			if removed[rel] == "" && added[rel] == "" {
-				// Untracked, so git shows no diff: every line is new.
-				if data, ok := readSmall(filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel))); ok {
-					if _, err := git(ctx, l.trees[tree].Path, "ls-files", "--error-unmatch", "--", rel); err != nil {
-						added[rel] = string(data)
+			base := s.ID
+			if s.Source != SourceGit {
+				base = commitBefore(ctx, l.trees[tree].Path, m.Start)
+			}
+			removed, added := changedLines(ctx, l.trees[tree].Path, base, paths)
+			for _, rel := range paths {
+				var last time.Time
+				for _, editor := range editors[editKey{tree, rel}] {
+					if editor.Last.After(last) {
+						last = editor.Last
 					}
 				}
+				if removed[rel] == "" && added[rel] == "" {
+					// Untracked, so git shows no diff: every line is new.
+					if data, ok := readSmall(filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel))); ok {
+						if _, err := git(ctx, l.trees[tree].Path, "ls-files", "--error-unmatch", "--", rel); err != nil {
+							added[rel] = string(data)
+						}
+					}
+				}
+				m.changed(removed[rel], added[rel], last)
 			}
-			m.changed(removed[rel], added[rel], last)
 		}
 	}
 
@@ -524,7 +528,10 @@ func looksLikeCode(name string) bool {
 // FindChecks ranks the files in inventory that the session did not edit by
 // the rare names they share with its edits, then by an import of an edited
 // file. importers maps an edited file to the files that import it.
-func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
+func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func(string) []string) {
+	if m.readWhole != nil {
+		m.readWhole(ctx)
+	}
 	edited, editedAt := map[string]bool{}, map[string]time.Time{}
 	for _, edit := range m.Edits {
 		edited[edit.Path] = true

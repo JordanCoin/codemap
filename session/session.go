@@ -53,6 +53,7 @@ type Touch struct {
 	// MustExist drops the touch unless the path is a file: shell words are
 	// only candidates.
 	MustExist bool
+	call      string // tool call id
 }
 
 // AddedTree is a git worktree add the session ran in Dir.
@@ -91,6 +92,7 @@ type Session struct {
 	Skipped int
 
 	seen    map[string]bool // tool call ids; a forked transcript repeats its parent's
+	child   bool            // read on its own, to be joined to its parent
 	started map[string]bool // Codex threads this session spawned
 }
 

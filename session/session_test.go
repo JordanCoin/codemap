@@ -115,7 +115,7 @@ func TestClaudeSessionWithSubagentAndWorktree(t *testing.T) {
 		t.Errorf("unread = %v", m.Unread)
 	}
 
-	m.FindChecks([]string{"a.go", "b.go", "c.go", "other.go", "parse.go"}, func(string) []string { return nil })
+	m.FindChecks(context.Background(), []string{"a.go", "b.go", "c.go", "other.go", "parse.go"}, func(string) []string { return nil })
 	want := map[string]string{"a.go": RecordOpenedBefore, "b.go": RecordNamed, "c.go": RecordNone}
 	if len(m.Checks) != len(want) {
 		t.Fatalf("checks = %+v", m.Checks)
@@ -229,7 +229,7 @@ func TestCodexCompletedItems(t *testing.T) {
 	if m.Opened != 1 || len(m.Unread) != 0 || m.Missing != 1 {
 		t.Errorf("opened = %d, unread = %v, missing = %d", m.Opened, m.Unread, m.Missing)
 	}
-	m.FindChecks([]string{"a.go", "c.go"}, func(string) []string { return nil })
+	m.FindChecks(context.Background(), []string{"a.go", "c.go"}, func(string) []string { return nil })
 	if c := find(m.Checks, "c.go"); c == nil || c.Record != RecordNone || !c.Names[0].Removed {
 		t.Errorf("checks = %+v", m.Checks)
 	}
@@ -297,7 +297,7 @@ func TestPlainWordsNeedADefinition(t *testing.T) {
 	write(t, filepath.Join(root, "c.ts"), "open(Settings)\n")
 	m := &Map{Root: root, Source: SourceGit, Edits: []Edit{{Path: "a.ts"}}, names: map[string]*nameInfo{}}
 	m.changed("", "const Settings = 1\nshow('Welcome')", time.Time{})
-	m.FindChecks([]string{"a.ts", "b.ts", "c.ts"}, func(string) []string { return nil })
+	m.FindChecks(context.Background(), []string{"a.ts", "b.ts", "c.ts"}, func(string) []string { return nil })
 	if len(m.Checks) != 1 || m.Checks[0].Path != "c.ts" {
 		t.Errorf("checks = %+v", m.Checks)
 	}

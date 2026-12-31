@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -101,41 +103,83 @@ func loadClaude(path string) (*Session, error) {
 	if err := s.readClaude(path, 0); err != nil {
 		return nil, err
 	}
-	children := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
-	err := filepath.WalkDir(children, func(child string, entry fs.DirEntry, err error) error {
+	var children []string
+	err := filepath.WalkDir(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents"), func(child string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if !os.IsNotExist(err) {
 				s.Skipped++
 			}
 			return nil
 		}
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "agent-") || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			return nil
-		}
-		agent := Agent{ID: strings.TrimSuffix(strings.TrimPrefix(entry.Name(), "agent-"), ".jsonl")}
-		var meta struct {
-			AgentType    string `json:"agentType"`
-			Description  string `json:"description"`
-			WorktreePath string `json:"worktreePath"`
-		}
-		if data, err := os.ReadFile(strings.TrimSuffix(child, ".jsonl") + ".meta.json"); err == nil {
-			_ = json.Unmarshal(data, &meta)
-		}
-		agent.Name, agent.Worktree = meta.Description, meta.WorktreePath
-		if agent.Name == "" {
-			agent.Name = meta.AgentType
-		}
-		s.addAgent(agent)
-		if err := s.readClaude(child, len(s.Agents)-1); err != nil {
-			s.Skipped++
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), "agent-") && strings.HasSuffix(entry.Name(), ".jsonl") {
+			children = append(children, child)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	// A long session has a thousand sub-agents: read them side by side, then
+	// add them in order so that a call copied from the parent counts once.
+	parts := make([]*Session, len(children))
+	var wait sync.WaitGroup
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for i, child := range children {
+		wait.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wait.Done() }()
+			part := newSession(SourceClaude, "", child)
+			part.Agents = []Agent{claudeAgent(child)}
+			part.child = true
+			if part.readClaude(child, 0) != nil {
+				part.Skipped++
+			}
+			parts[i] = part
+		}()
+	}
+	wait.Wait()
+	for _, part := range parts {
+		s.join(part)
+	}
 	s.finish()
 	return s, nil
+}
+
+// claudeAgent names a sub-agent from the file beside its transcript.
+func claudeAgent(path string) Agent {
+	agent := Agent{ID: strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "agent-"), ".jsonl")}
+	var meta struct {
+		AgentType    string `json:"agentType"`
+		Description  string `json:"description"`
+		WorktreePath string `json:"worktreePath"`
+	}
+	if data, err := os.ReadFile(strings.TrimSuffix(path, ".jsonl") + ".meta.json"); err == nil {
+		_ = json.Unmarshal(data, &meta)
+	}
+	agent.Name, agent.Worktree = firstOf(meta.Description, meta.AgentType), meta.WorktreePath
+	return agent
+}
+
+// join adds a sub-agent read on its own, minus the calls already seen.
+func (s *Session) join(part *Session) {
+	s.addAgent(part.Agents[0])
+	index := len(s.Agents) - 1
+	for _, touch := range part.Touches {
+		if touch.call == "" || !s.seen[touch.call] {
+			touch.Agent = index
+			s.Touches = append(s.Touches, touch)
+		}
+	}
+	for id := range part.seen {
+		s.seen[id] = true
+	}
+	for tool, n := range part.Unread {
+		s.Unread[tool] += n
+	}
+	s.Added = append(s.Added, part.Added...)
+	s.Scripts += part.Scripts
+	s.Skipped += part.Skipped
 }
 
 // addAgent keeps names distinct: two sub-agents often share a description.
@@ -179,7 +223,7 @@ func (s *Session) readClaude(path string, agent int) error {
 			return // a copy of a request, without a time or a directory
 		}
 		who := agent
-		if record.IsSidechain && agent == 0 {
+		if record.IsSidechain && !s.child {
 			index, ok := inline[record.AgentID]
 			if !ok {
 				s.addAgent(Agent{ID: record.AgentID})
@@ -226,6 +270,7 @@ func (s *Session) readClaude(path string, agent int) error {
 			if refused[c.id] || (failed[c.id] && !touch.Shell) {
 				continue
 			}
+			touch.call = c.id
 			s.Touches = append(s.Touches, touch)
 		}
 	}

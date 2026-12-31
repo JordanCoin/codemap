@@ -435,8 +435,22 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	// Check this before the git guard so that non-repo parent directories
 	// still get multi-repo context.
 	childRepos := findChildRepos(root)
+	// A host that keeps stdin open must not spend the time the map needs.
+	stdinCtx, cancelStdin := context.WithTimeout(ctx, hookStdinWait)
+	payload, _ := readHookPayload(stdinCtx)
+	cancelStdin()
 	if len(childRepos) > 1 {
-		return hookSessionStartMultiRepo(ctx, root, childRepos)
+		var roots []string
+		for _, repo := range childRepos {
+			roots = append(roots, filepath.Join(root, repo))
+		}
+		facts := startCompactFacts(ctx, payload, roots)()
+		if facts == "" {
+			return hookSessionStartMultiRepo(ctx, root, childRepos)
+		}
+		trees, err := captureStdout(func() error { return hookSessionStartMultiRepo(ctx, root, childRepos) })
+		fmt.Print(cutAtLine(facts+trees, sessionStartOutputCap(), "... (truncated to fit the hook output cap)\n"))
+		return err
 	}
 
 	// Guard: require git repo for single-repo analysis
@@ -450,16 +464,13 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	// Check for previous session context before starting new daemon
 	lastSessionEvents := getLastSessionEvents(root)
 
-	// A host that keeps stdin open must not spend the time the map needs.
-	stdinCtx, cancelStdin := context.WithTimeout(ctx, hookStdinWait)
-	sessionID, _ := hookSessionIDFromStdinContext(stdinCtx)
-	cancelStdin()
+	compactFacts := startCompactFacts(ctx, payload, []string{root})
 	// Before the daemon starts: its graph is reusable only when both sides
 	// read the same filters.
 	configCtx, cancelConfig := partOfRemaining(ctx)
 	within(configCtx, func() []scanner.FileInfo { return RefreshAutoConfig(root) })
 	cancelConfig()
-	ensureSessionDaemon(root, sessionID)
+	ensureSessionDaemon(root, sessionIDFromHookInput(payload))
 
 	projCfg := config.Load(root)
 	view := scanTreeView(ctx, root, projCfg)
@@ -477,6 +488,7 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	maxHubs := projCfg.HubDisplayLimit()
 
 	header, err := captureStdout(func() error {
+		fmt.Print(compactFacts())
 		fmt.Println("📍 Project Context:")
 		fmt.Println()
 		showConfigSetupHint(root)
