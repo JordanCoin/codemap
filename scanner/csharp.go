@@ -23,6 +23,11 @@ var (
 	csharpUsingItem = regexp.MustCompile(`<Using\s+Include="([^"]+)"`)
 )
 
+// Bounds every search that starts over at each token, which keeps parsing
+// linear on input no one writes. shortcut: a type argument list or name longer
+// than this is not read.
+const csharpLookahead = 256
+
 type csharpType struct {
 	namespace string
 	enclosing string // innermost enclosing type, "" at namespace level
@@ -171,7 +176,7 @@ func (ix *csharpIndex) parse(file string, src []byte) *csharpFile {
 			}
 			if t[i] == "delegate" {
 				// The name precedes the parameter list, after the return type.
-				for n < len(t) && t[n] != "(" && t[n] != "{" && t[n] != ";" {
+				for n < min(len(t), i+csharpLookahead) && t[n] != "(" && t[n] != "{" && t[n] != ";" {
 					n++
 				}
 				if at(n) != "(" || at(n-1) == "delegate" { // anonymous method
@@ -255,7 +260,7 @@ func (ix *csharpIndex) references(f *csharpFile, usings []string) map[string]boo
 	// qualified resolves Namespace.Type written in full or relative to an
 	// enclosing namespace, and returns how many segments it consumed.
 	qualified := func(chain []string, arity int) int {
-		for i := len(chain) - 1; i > 0; i-- {
+		for i := min(len(chain)-1, csharpLookahead); i > 0; i-- {
 			prefix := strings.Join(chain[:i], ".")
 			segment := 0
 			if i == len(chain)-1 {
@@ -432,7 +437,7 @@ func csharpArity(t []string, i int) int {
 		return 0
 	}
 	depth, arity := 0, 1
-	for ; i < len(t); i++ {
+	for end := min(len(t), i+csharpLookahead); i < end; i++ {
 		switch t[i] {
 		case "<", "(", "[":
 			depth++
@@ -457,7 +462,7 @@ func csharpBeforeTypeParams(t []string, i int) int {
 	if i < 0 || t[i] != ">" {
 		return i
 	}
-	for depth := 0; i > 0; i-- {
+	for depth, start := 0, max(0, i-csharpLookahead); i > start; i-- {
 		switch t[i] {
 		case ">":
 			depth++
@@ -475,11 +480,11 @@ func csharpDotted(t []string, i int) (string, int) {
 	if i >= len(t) || !csharpIsName(t[i]) {
 		return "", i
 	}
-	name := t[i]
-	for i++; i+1 < len(t) && t[i] == "." && csharpIsName(t[i+1]); i += 2 {
-		name += "." + t[i+1]
+	end := i + 1
+	for end+1 < len(t) && t[end] == "." && csharpIsName(t[end+1]) {
+		end += 2
 	}
-	return name, i
+	return strings.Join(t[i:end], ""), end
 }
 
 func csharpIsName(token string) bool {
@@ -509,7 +514,7 @@ func blankCSharpCode(b []byte, i, braces int) int {
 		switch c := b[i]; {
 		case c == '/' && i+1 < len(b) && b[i+1] == '/':
 			i = blankCSharpLine(b, i)
-		case c == '#' && len(bytes.TrimSpace(b[bytes.LastIndexByte(b[:i], '\n')+1:i])) == 0:
+		case c == '#' && csharpStartsLine(b, i):
 			i = blankCSharpLine(b, i)
 		case c == '/' && i+1 < len(b) && b[i+1] == '*':
 			next := len(b) // unterminated
@@ -544,6 +549,12 @@ func blankCSharpCode(b []byte, i, braces int) int {
 		}
 	}
 	return i
+}
+
+// csharpStartsLine reports only blanks between the line's start and b[i].
+func csharpStartsLine(b []byte, i int) bool {
+	head := bytes.TrimRight(b[:i], " \t")
+	return len(head) == 0 || head[len(head)-1] == '\n'
 }
 
 func blankCSharpLine(b []byte, i int) int {

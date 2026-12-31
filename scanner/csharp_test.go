@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // expected-edges.txt was resolved by Roslyn, so this measures the resolver
@@ -72,5 +73,25 @@ delegate Task<T> Run<T>(T x);`
 	ix.parse("A.cs", []byte(src))
 	if len(ix.types["Run"]) != 1 || ix.types["Run"][0].arity != 1 || len(ix.types["Task"]) != 0 {
 		t.Fatalf("delegate declarations = %v", ix.types)
+	}
+}
+
+// Each input once took time quadratic in its length (#329 review).
+func TestCSharpParseStaysLinear(t *testing.T) {
+	const n = 50000
+	for name, src := range map[string]string{
+		"open generics":  strings.Repeat("a<b,", n),
+		"closing angles": "static class C {" + strings.Repeat("a>(this ", n) + "}",
+		"dotted chain":   strings.Repeat("a.", n) + "a",
+		"dotted using":   "using " + strings.Repeat("a.", n) + "a;",
+		"delegates":      strings.Repeat("delegate ", n),
+		"mid-line hash":  strings.Repeat("x # ", n),
+	} {
+		ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
+		start := time.Now()
+		ix.references(ix.parse("A.cs", []byte(src)), nil)
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%s: %s for %d bytes", name, took, len(src))
+		}
 	}
 }
