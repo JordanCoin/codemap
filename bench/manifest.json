@@ -355,6 +355,98 @@
       ]
      }
     }
+   ],
+   "csharp": [
+    {
+     "repo": "RicoSuter/NSwag",
+     "url": "https://github.com/RicoSuter/NSwag",
+     "sha": "9fa77c87ad2653e8f29903b1c0bdecc96d3df165",
+     "slug": "RicoSuter__NSwag",
+     "solution": "src/NSwag.sln",
+     "build": {
+      "setup": [
+       "dotnet restore build/_build.csproj"
+      ]
+     }
+    },
+    {
+     "repo": "testcontainers/testcontainers-dotnet",
+     "url": "https://github.com/testcontainers/testcontainers-dotnet",
+     "sha": "13a7827b3d122e85525b586d7ca918e540f1069e",
+     "slug": "testcontainers__testcontainers-dotnet",
+     "solution": "Testcontainers.slnx"
+    },
+    {
+     "repo": "DevToys-app/DevToys",
+     "url": "https://github.com/DevToys-app/DevToys",
+     "sha": "2dbbc8aa594978d11165a0e8112243c96a277dbc",
+     "slug": "DevToys-app__DevToys",
+     "solution": "src/DevToys-Linux.sln",
+     "build": {
+      "setup": [
+       "dotnet build src/generators/ResxHelperGenerator"
+      ]
+     }
+    },
+    {
+     "repo": "jellyfin/jellyfin",
+     "url": "https://github.com/jellyfin/jellyfin",
+     "sha": "035e2cdfbd61feb6505a238b8f33558d233ae576",
+     "slug": "jellyfin__jellyfin",
+     "solution": "Jellyfin.slnx",
+     "source_files": 2320
+    },
+    {
+     "repo": "PowerShell/PowerShell",
+     "url": "https://github.com/PowerShell/PowerShell",
+     "sha": "c9f042ffde6e177d8cb855a48e985e53c603a4f3",
+     "slug": "PowerShell__PowerShell",
+     "solution": "src/powershell-unix/powershell-unix.csproj",
+     "source_files": 1277,
+     "build": {
+      "setup": [
+       "export RestoreSources=https://api.nuget.org/v3/index.json",
+       "(cd src/ResGen && dotnet run)",
+       "(cd src/Microsoft.PowerShell.SDK && dotnet msbuild Microsoft.PowerShell.SDK.csproj /t:_GetDependencies '/property:DesignTimeBuild=true;_DependencyFile=/repo/src/TypeCatalogGen/powershell.inc' /nologo)",
+       "(cd src/TypeCatalogGen && dotnet run -- ../System.Management.Automation/CoreCLR/CorePsTypeCatalog.cs powershell.inc)",
+       "dotnet build src/System.Management.Automation/SourceGenerators/PSVersionInfoGenerator"
+      ]
+     },
+     "properties": {
+      "ProductVersion": "7.7.0",
+      "PSCoreBuildVersion": "7.7.0",
+      "PowerShellVersion": "v7.7.0-0-gc9f042ffd",
+      "ReleaseTag": "v7.7.0"
+     }
+    },
+    {
+     "repo": "files-community/Files",
+     "url": "https://github.com/files-community/Files",
+     "sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9",
+     "slug": "files-community__Files",
+     "solution": "Files.slnx",
+     "source_files": 1242,
+     "truth_unavailable": "Windows only: the build runs cswinrt.exe and the XAML compiler"
+    },
+    {
+     "repo": "ShareX/ShareX",
+     "url": "https://github.com/ShareX/ShareX",
+     "sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4",
+     "slug": "ShareX__ShareX",
+     "solution": "ShareX.sln",
+     "source_files": 1777,
+     "chosen": "by hand on 2026-12-31, after the resolver was written",
+     "truth_unavailable": "needs the 12.2.1-sharex.1 Avalonia packages, which are published on no feed; ShareX builds them from its own fork, and that was not done"
+    },
+    {
+     "repo": "KnifeLemon/Filee",
+     "url": "https://github.com/KnifeLemon/Filee",
+     "sha": "992450ee54d3f5cc59d399ebf2650e664587ffab",
+     "slug": "KnifeLemon__Filee",
+     "solution": "Filee.slnx",
+     "source_files": 1770,
+     "chosen": "by hand on 2026-12-31, after the resolver was written"
+    }
    ]
   },
   "tuned": {
@@ -419,6 +511,22 @@
      "sha": "2adaad1ab68312fa46efb07ff072b15b720e2444",
      "source_files": 142,
      "slug": "pallets__werkzeug"
+    }
+   ],
+   "csharp": [
+    {
+     "repo": "App-vNext/Polly",
+     "url": "https://github.com/App-vNext/Polly",
+     "sha": "289f29808f70f49d3d46de57f42fcd1139bc2bd0",
+     "slug": "App-vNext__Polly",
+     "solution": "Polly.slnx"
+    },
+    {
+     "repo": "jbogard/MediatR",
+     "url": "https://github.com/jbogard/MediatR",
+     "sha": "62010baf12851770553f275ce4047e93f4471e79",
+     "slug": "jbogard__MediatR",
+     "solution": "MediatR.slnx"
     }
    ]
   }
@@ -1154,12 +1262,41 @@
      }
     ]
    }
+  },
+  "csharp": {
+   "search": "search-csharp.json",
+   "query": "language:C# stars:>5000 archived:false fork:false pushed:>2025-12-30",
+   "substitution": "none",
+   "rule": "the first three that pass are added to the held-out set:\n  1. skip a repo already in the manifest under csharp, or dropped from it\n  2. skip a collection topic (the list in select_ccrust.py)\n  3. SHA = default branch head at selection time\n  4. a .sln or .slnx at the repo root\n  5. 100 to 3000 .cs files outside the directories select_ccrust.py skips\nNo substitution: a repo whose truth cannot be built is reported as such.",
+   "screen_log": [
+    {
+     "rank": 1,
+     "repo": "2dust/v2rayN",
+     "decision": "excluded: no solution at root"
+    },
+    {
+     "rank": 2,
+     "repo": "jellyfin/jellyfin",
+     "decision": "accepted"
+    },
+    {
+     "rank": 3,
+     "repo": "PowerShell/PowerShell",
+     "decision": "accepted"
+    },
+    {
+     "rank": 4,
+     "repo": "files-community/Files",
+     "decision": "accepted"
+    }
+   ]
   }
  },
  "languages_since": {
   "c": "4.7.1",
   "cpp": "4.7.1",
-  "rust": "4.7.1"
+  "rust": "4.7.1",
+  "csharp": "4.9.0"
  },
  "languages_since_note": "A language is benchmarked only against codemap releases at or above its version here, so a rerun of an earlier release reproduces the report that release had (go, typescript, javascript and python have no entry and are always run).",
  "build_note": "groups.*.*[].build lists the Ubuntu 24.04 packages (apt) and the setup commands (run in the clone, after checkout, before truth) a repository needs; bench/run.sh runs them when BENCH_INSTALL_DEPS=1 (the CI workflow sets it) and skips apt otherwise. Go, TypeScript, JavaScript and Python repositories need none beyond their language toolchain."

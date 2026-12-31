@@ -151,7 +151,7 @@ Install codemap first ([INSTALL.md](INSTALL.md)). Commit `.codemap/boundaries.js
 - Imports of external packages, including runtime modules such as `electron` or `fs`.
 - Imports whose path is computed at run time, such as `import(name)`.
 - Python `if TYPE_CHECKING:` imports count as imports.
-- The line of a Rust, Swift or CUE import. The file is named without one.
+- The line of a Rust, Swift, C# or CUE import. The file is named without one.
 - Whether an imported function is called. An import rule is about imports.
 - A banned symbol behind another object (`ownerWindow.setTimeout`), unless you list it with that owner; a computed member (`React['useEffect']`); a Go method on a value.
 - A wrapper: if `except` holds a file that re-exports `useEffect` as `useFx`, calls to `useFx` elsewhere pass.

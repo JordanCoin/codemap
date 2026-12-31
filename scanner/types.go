@@ -92,8 +92,8 @@ type FileAnalysis struct {
 	Types      []string          `json:"types,omitempty"`
 	Imports    []string          `json:"imports"`
 	References []ImportReference `json:"-"`
-	// ImportSites says where each spec in Imports is written. Rust, Swift and
-	// CUE edges do not come from one spelled import, so they have none.
+	// ImportSites says where each spec in Imports is written. Rust, Swift, C#
+	// and CUE edges do not come from one spelled import, so they have none.
 	ImportSites []ImportSite `json:"-"`
 	swiftDecls  []swiftDecl
 }

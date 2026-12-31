@@ -30,8 +30,9 @@ TARGET_EXTS = {
     "c": (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tcc"),
     "cpp": (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tcc"),
     "rust": (".rs",),
+    "csharp": (".cs",),
 }
-ALL_LANGS = ("go", "typescript", "javascript", "python", "c", "cpp", "rust")
+ALL_LANGS = ("go", "typescript", "javascript", "python", "c", "cpp", "rust", "csharp")
 
 
 def wilson(k, n, z=1.959964):
@@ -169,7 +170,10 @@ def main(manifest_path, results_dir, out_json, out_md, version, only_lang=None):
             agg["recall"] = wilson(agg["tp"], agg["n_truth"])
             agg["precision"] = wilson(agg["tp"], agg["n_codemap"])
         report["groups"][group] = {"repos": [{k: v for k, v in row.items() if k not in ("fn_edges", "fp_edges")} for row in rows], "pooled": pooled}
-        title = "Held-out (pre-registered, never used to tune codemap)" if group == "held_out" else "Tuned (repos earlier fixes were tuned on; reported separately, never in headline numbers)"
+        held_out = "Held-out (pre-registered, never used to tune codemap)"
+        if only_lang == "csharp":
+            held_out = "Held-out (not fully pre-registered; see bench/README.md)"
+        title = held_out if group == "held_out" else "Tuned (repos earlier fixes were tuned on; reported separately, never in headline numbers)"
         md += [f"## {title}", "", "| lang | repo | sha | sources | n truth | n codemap | tp | fn | fp | recall [95% CI] | precision [95% CI] | fp via workspace package | codemap edges to out-of-universe targets |", "|---|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|"]
         for row in rows:
             if row["status"].get("status") not in ("ok", "codemap_failed"):

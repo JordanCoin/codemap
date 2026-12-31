@@ -40,6 +40,8 @@ const symbolLevelCoverageNote = "imports name modules, not files, and same-packa
 // knows it is name-matched rather than compiler-resolved.
 const swiftTypeReferenceNote = "intra-project edges resolved by type-name reference; extensions, same-name types, nested types used without naming their outer type, and protocol-only or generic references may be missed"
 
+const csharpTypeReferenceNote = "intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge; an edge can be wrong: a call links to every visible extension method with its name, a member named like a type links to that type, and same-named types in separate projects are not told apart"
+
 // ResolvesFileLevelImports reports whether import resolution can produce
 // file-to-file edges for a language.
 func ResolvesFileLevelImports(language string) bool {
@@ -94,7 +96,7 @@ const SymbolImportsSource = "symbol-imports/"
 // symbolLevelSources renders one source per symbol-level language present, so
 // the source list names which slice of the project the graph cannot see rather
 // than emitting a bare "partial" with nothing to point at.
-func symbolLevelSources(counts map[string]int, resolved map[string]bool) []analysis.Source {
+func symbolLevelSources(counts map[string]int, resolved map[string]string) []analysis.Source {
 	if len(counts) == 0 {
 		return nil
 	}
@@ -107,8 +109,8 @@ func symbolLevelSources(counts map[string]int, resolved map[string]bool) []analy
 	sources := make([]analysis.Source, 0, len(displays))
 	for _, display := range displays {
 		status, note := analysis.SourceUnavailable, symbolLevelCoverageNote
-		if resolved[display] {
-			status, note = analysis.SourceMixed, swiftTypeReferenceNote
+		if resolved[display] != "" {
+			status, note = analysis.SourceMixed, resolved[display]
 		}
 		sources = append(sources, analysis.Source{
 			Name:      SymbolImportsSource + strings.ToLower(display),
@@ -150,9 +152,10 @@ func (c *GraphCoverage) AddSymbolLevelImportCoverage(files []FileInfo) {
 	c.addSymbolLevelImportCoverage(symbolLevelInventory(files), nil)
 }
 
-// resolved names the display languages whose intra-project edges a symbol
-// resolver produced; they are reported mixed rather than unavailable.
-func (c *GraphCoverage) addSymbolLevelImportCoverage(counts map[string]int, resolved map[string]bool) {
+// resolved maps each display language whose intra-project edges a symbol
+// resolver produced to that resolver's note; they are reported mixed rather
+// than unavailable.
+func (c *GraphCoverage) addSymbolLevelImportCoverage(counts map[string]int, resolved map[string]string) {
 	if c == nil {
 		return
 	}

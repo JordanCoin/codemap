@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Shop.Domain/Shop.Domain.csproj" />
+  <Project Path="src/Shop.Infrastructure/Shop.Infrastructure.csproj" />
+  <Project Path="src/Shop.App/Shop.App.csproj" />
+</Solution>

@@ -341,7 +341,9 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 
 		if a.Language == "rust" {
 			resolvedImports = resolveRustReferences(absRoot, a, idx, rustWorkspace)
-		} else {
+		} else if a.Language != "csharp" {
+			// A C# using names a namespace, so matching it to a directory
+			// linked every file there. addCSharpTypeReferenceEdges does C#.
 			sourceLanguage := DetectLanguage(a.Path)
 			angleIncludes := angleOnlyIncludes(a.References)
 			pythonMembers := pythonFromMembers(a.References)
@@ -413,8 +415,8 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 	}
 	// Languages whose imports name modules rather than files cannot produce
 	// intra-project edges from imports, so an empty graph over them is a blind
-	// spot rather than a finding. Swift gets type-name reference edges instead
-	// and is reported mixed; the rest stay unavailable. Recording it here is
+	// spot rather than a finding. Swift and C# get type-name reference edges
+	// instead and are reported mixed; the rest stay unavailable. Recording it here is
 	// what keeps --importers and blast-radius honest too: both read this
 	// graph's provenance.
 	for _, source := range unresolved.sources() {
@@ -429,9 +431,12 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 			fg.Coverage.AddSource(source)
 		}
 	}
-	resolved := map[string]bool{}
+	resolved := map[string]string{}
 	if addSwiftTypeReferenceEdges(absRoot, analyses, fg) {
-		resolved[symbolLevelImportLanguages["swift"]] = true
+		resolved[symbolLevelImportLanguages["swift"]] = swiftTypeReferenceNote
+	}
+	if addCSharpTypeReferenceEdges(absRoot, files, fg) {
+		resolved[symbolLevelImportLanguages["csharp"]] = csharpTypeReferenceNote
 	}
 	fg.Coverage.addSymbolLevelImportCoverage(languages.symbolLevel, resolved)
 	// A file resolved via tryExactMatch's on-disk fallback (above) is, by
