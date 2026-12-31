@@ -52,8 +52,8 @@ func stubTreeGraph(t *testing.T, fn func(context.Context) error) *atomic.Int32 {
 func TestSessionStartPrintsTheTreeWhenTheGraphOutlastsTheTimeout(t *testing.T) {
 	root := makeRepoOnBranch(t, "main")
 	withHookRuntimeStubs(t, nil, nil, func(string) bool { return true }, func(time.Duration) {})
-	stubTreeGraph(t, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
-	for _, codex := range []string{"", "1"} {
+	builds := stubTreeGraph(t, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	for i, codex := range []string{"", "1"} {
 		t.Setenv("CODEX", codex)
 		var hookErr error
 		out := captureOutput(func() {
@@ -61,6 +61,12 @@ func TestSessionStartPrintsTheTreeWhenTheGraphOutlastsTheTimeout(t *testing.T) {
 		})
 		if hookErr != nil {
 			t.Fatalf("CODEX=%q: %v", codex, hookErr)
+		}
+		// The hook leaves the build running, and the stub must outlive it.
+		for wait := time.Now().Add(10 * time.Second); int(builds.Load()) <= i; time.Sleep(time.Millisecond) {
+			if time.Now().After(wait) {
+				t.Fatalf("CODEX=%q: the graph build never started", codex)
+			}
 		}
 		if codex == "1" {
 			var envelope struct {
