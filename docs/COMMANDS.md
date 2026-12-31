@@ -182,6 +182,20 @@ codemap blast-radius --json --ref main .
 codemap blast-radius --text --ref main .
 ```
 
+It lists every file outside the diff that imports a changed file, one path each:
+
+```
+- 2 files depend on changed file `pkg/math/math.go`:
+  - `internal/service/service.go`
+  - `internal/worker/worker.go`
+```
+
+The list does not count toward `--max-total-chars` unless you set that flag, or
+`CODEMAP_BLAST_MAX_TOTAL_CHARS`, yourself. `--max-affected N` caps the list at N
+files. Either cut states how many affected files it left out.
+In `--json`, `impacted_outside_diff` holds one entry per affected and changed
+file pair.
+
 ### Hotspots
 
 Which files carry the most size and the most connections, top 10:

@@ -1,5 +1,7 @@
 # Import-accuracy benchmark
 
+Whether codemap saves an agent tokens is measured separately, in [agent/](agent/README.md).
+
 Measures how well a released `codemap` binary recovers file-to-file import edges, against truth produced by each language's own toolchain. One command, pinned inputs, full census, pre-registered repositories.
 
 ```bash

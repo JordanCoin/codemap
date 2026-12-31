@@ -396,7 +396,7 @@ func main() {
 		fmt.Println("  session-start starts 'codemap watch daemon <root>' when none is running and writes")
 		fmt.Println("  runtime state under the project's .codemap/ directory. 'codemap watch stop' ends it.")
 		fmt.Println("  codemap handoff [path]          # Build handoff artifact for agent switching")
-		fmt.Println("  codemap blast-radius [path]     # Compact bounded blast-radius bundle")
+		fmt.Println("  codemap blast-radius [path]     # Review bundle that lists every affected file")
 		fmt.Println("  codemap collide                 # Rank open PRs by shared-file merge-order hazard")
 		fmt.Println("  codemap find <query>            # Where is X defined: rank by path, symbol names, then body text")
 		fmt.Println("  codemap layers                  # Layers the paths encode, and the imports between them")

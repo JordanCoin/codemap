@@ -1,0 +1,32 @@
+package payments_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"example.com/orders/payments"
+)
+
+type failing struct{ at []time.Time }
+
+func (f *failing) Charge(context.Context, string, int) error {
+	f.at = append(f.at, time.Now())
+	return errors.New("declined")
+}
+
+func TestHiddenBackoff(t *testing.T) {
+	p := &failing{}
+	if err := payments.New(p).Charge(context.Background(), "a1", 1); err == nil {
+		t.Fatal("want an error")
+	}
+	if len(p.at) != 3 {
+		t.Fatalf("attempts = %d, want 3", len(p.at))
+	}
+	for i := 1; i < len(p.at); i++ {
+		if gap := p.at[i].Sub(p.at[i-1]); gap < 190*time.Millisecond || gap > 2*time.Second {
+			t.Errorf("gap before attempt %d = %v, want about 200ms", i+1, gap)
+		}
+	}
+}
