@@ -67,11 +67,25 @@ def collect_per_file(binary, root, files, jobs):
 def find_state(root):
     base = os.path.join(root, ".codemap", "projects")
     if not os.path.isdir(base):
-        return None
+        return find_user_state(root)
     for d in sorted(os.listdir(base)):
         p = os.path.join(base, d, "state.json")
         if os.path.isfile(p):
             return p
+    return find_user_state(root)
+
+
+def find_user_state(root):
+    """Where codemap keeps the state since it left the repository:
+    ~/.codemap/state/<key>/state.json, which names its project root."""
+    base = os.path.join(os.path.expanduser("~"), ".codemap", "state")
+    for d in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        p = os.path.join(base, d, "state.json")
+        try:
+            if json.load(open(p)).get("canonical_root") == os.path.realpath(root):
+                return p
+        except (json.JSONDecodeError, OSError):
+            continue
     return None
 
 
@@ -87,6 +101,9 @@ def collect_daemon(binary, root, timeout_s=3600):
     # state (not its config) so the graph is built fresh by this run.
     import shutil
     shutil.rmtree(os.path.join(root, ".codemap", "projects"), ignore_errors=True)
+    old = find_user_state(root)
+    if old:
+        os.remove(old)
     log = open(os.path.join(root, ".codemap-bench-watch.log"), "w")
     proc = subprocess.Popen([binary, "--watch", "."], cwd=root, stdout=log, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, start_new_session=True)

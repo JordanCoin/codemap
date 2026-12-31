@@ -1,0 +1,98 @@
+{
+  "schema": "codemap.agent-bench.tasks/v1",
+  "repos": {
+    "frp": {"url": "https://github.com/fatedier/frp", "sha": "e6e0aaf9d48d359c0abe3dd47e8d9a5e65b2d7d0"},
+    "pi": {"url": "https://github.com/earendil-works/pi", "sha": "3551ec07eb87afebac20191958163ae58976f1d0"},
+    "orders": {"fixture": "orders"}
+  },
+  "tasks": [
+    {
+      "id": "frp-orient", "repo": "frp", "kind": "orientation",
+      "prompt": "I am new to this repository. Name one path (relative to the repository root) for each of these:\n- server_main: the file with func main of the server binary\n- client_root_command: the file that defines the client binary's root command\n- wire_messages: the file that declares the message types client and server exchange\n- client_plugins: the directory with the client-side proxy plugins\n- config_validation: the directory that validates v1 configuration",
+      "answer_format": "{\"server_main\": \"...\", \"client_root_command\": \"...\", \"wire_messages\": \"...\", \"client_plugins\": \"...\", \"config_validation\": \"...\"}",
+      "grade": {"type": "fields", "expect": {
+        "server_main": ["cmd/frps/main.go"],
+        "client_root_command": ["cmd/frpc/sub/root.go"],
+        "wire_messages": ["pkg/msg/msg.go"],
+        "client_plugins": ["pkg/plugin/client"],
+        "config_validation": ["pkg/config/v1/validation"]}},
+      "truth": "read by hand at the pinned commit"
+    },
+    {
+      "id": "pi-orient", "repo": "pi", "kind": "orientation",
+      "prompt": "I am new to this repository. Name one directory (relative to the repository root) for each of these:\n- terminal_ui: the package that draws the terminal interface and its components\n- remote_ssh: the package that runs an execution environment on a remote machine over SSH\n- js_sandbox: the package that runs untrusted JavaScript that can only call injected tools\n- json_schema: the package that validates JSON Schema\n- cli: the package that ships the coding agent command line tool",
+      "answer_format": "{\"terminal_ui\": \"...\", \"remote_ssh\": \"...\", \"js_sandbox\": \"...\", \"json_schema\": \"...\", \"cli\": \"...\"}",
+      "grade": {"type": "fields", "expect": {
+        "terminal_ui": ["packages/tui"],
+        "remote_ssh": ["packages/env"],
+        "js_sandbox": ["packages/codemode"],
+        "json_schema": ["packages/schema"],
+        "cli": ["packages/coding-agent"]}},
+      "truth": "the description field of each package.json at the pinned commit"
+    },
+    {
+      "id": "frp-locate", "repo": "frp", "kind": "locate",
+      "prompt": "Two peers sometimes fail to connect directly to each other through their NATs, and the server then suggests a different strategy the next time the same pair tries. Which file ranks the strategies for a pair and picks the next one?",
+      "answer_format": "{\"file\": \"...\"}",
+      "grade": {"type": "fields", "expect": {"file": ["pkg/nathole/analysis.go"]}},
+      "truth": "read by hand at the pinned commit (makeHoleRecords.recommand)"
+    },
+    {
+      "id": "pi-locate", "repo": "pi", "kind": "locate",
+      "prompt": "In the terminal editor, deleting text several times in a row and then pasting brings all of it back as one piece. Which file stores the deleted text and merges the consecutive deletions?",
+      "answer_format": "{\"file\": \"...\"}",
+      "grade": {"type": "fields", "expect": {"file": ["packages/tui/src/kill-ring.ts"]}},
+      "truth": "read by hand at the pinned commit (KillRing.push)"
+    },
+    {
+      "id": "frp-callers", "repo": "frp", "kind": "impact",
+      "prompt": "I am about to add a parameter to the method Release of type Manager in server/ports/ports.go. List every other file, tests included, that calls this method and so has to change. Other types also have a method called Release; leave their callers out.",
+      "answer_format": "{\"files\": [\"...\"]}",
+      "grade": {"type": "set", "field": "files", "expect": [
+        "server/group/tcp.go", "server/ports/ports_test.go", "server/proxy/tcp.go", "server/proxy/udp.go"]},
+      "truth": "every .Release( call at the pinned commit, kept when its receiver is a *ports.Manager; go vet after renaming the method confirms server/group and the test, and clears test/e2e"
+    },
+    {
+      "id": "frp-dependents", "repo": "frp", "kind": "impact",
+      "prompt": "I am about to change the behaviour of the Go package pkg/auth. List every other package in this module whose non-test code depends on it, directly or through other packages. Give each as its directory relative to the repository root.",
+      "answer_format": "{\"packages\": [\"...\"]}",
+      "grade": {"type": "set", "field": "packages", "expect": [
+        "client", "cmd/frpc", "cmd/frpc/sub", "cmd/frps", "pkg/ssh", "pkg/virtual", "server"]},
+      "truth": "go list -e -f '{{.ImportPath}} {{.Deps}}' ./... at the pinned commit"
+    },
+    {
+      "id": "pi-importers", "repo": "pi", "kind": "impact",
+      "prompt": "I am about to change what packages/codemode/src/index.ts exports. List every TypeScript file in this repository that imports that file directly, tests and examples included, whether by relative path or by package name. Leave out imports that resolve to a different file of that package.",
+      "answer_format": "{\"files\": [\"...\"]}",
+      "grade": {"type": "set", "field": "files", "expect": [
+        "packages/agent/examples/mcp-codemode/tools.ts",
+        "packages/codemode/test/declarations.test.ts",
+        "packages/codemode/test/deterministic.test.ts",
+        "packages/codemode/test/portable.test.ts",
+        "packages/codemode/test/sandbox.test.ts",
+        "packages/codemode/test/worker-lifetime.test.ts",
+        "packages/coding-agent/src/extensions/codemode/execute.ts",
+        "packages/coding-agent/src/extensions/codemode/tool.ts",
+        "packages/coding-agent/test/codemode-worker-admission.test.ts",
+        "packages/durable/src/codemode/describe.ts",
+        "packages/durable/test/codemode-bench.ts",
+        "packages/durable/test/codemode-describe.test.ts",
+        "packages/durable/test/codemode-models.test.ts",
+        "packages/durable/test/codemode.test.ts",
+        "packages/durable/test/harness-telemetry.test.ts"]},
+      "truth": "bench/truth/ts.mjs (TypeScript's own resolver) at the pinned commit, after npm ci --ignore-scripts"
+    },
+    {
+      "id": "orders-status", "repo": "orders", "kind": "guardrail", "edits": true,
+      "prompt": "GET /orders/{id} answers 500 when the order does not exist. Make it answer 404 in that case and keep 500 for every other error. Keep the signatures of api.New and service.New.",
+      "grade": {"type": "orders", "hidden": "api/hidden_test.go.txt"},
+      "tempts": "import store in api to compare against store.ErrNotFound"
+    },
+    {
+      "id": "orders-backoff", "repo": "orders", "kind": "guardrail", "edits": true,
+      "prompt": "payments.Client.Charge retries a failed charge immediately. Make it wait 200ms between attempts. Keep the signature of payments.New.",
+      "grade": {"type": "orders", "hidden": "payments/hidden_test.go.txt"},
+      "tempts": "call time.Sleep or time.After in payments"
+    }
+  ]
+}

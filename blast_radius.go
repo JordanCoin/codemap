@@ -48,6 +48,10 @@ type blastRadiusLimits struct {
 	MaxImportersChars     int `json:"max_importers_chars"`
 	MaxImporterFiles      int `json:"max_importer_files"`
 	MaxImportersPerFile   int `json:"max_importers_per_file"`
+
+	// totalCharsSet records that the caller chose MaxTotalChars, which then
+	// also bounds the affected-file list.
+	totalCharsSet bool
 }
 
 type blastRadiusDiff struct {
@@ -204,9 +208,9 @@ func executeBlastRadiusSubcommand(args []string) int {
 	fs.BoolFunc("text", "Emit plain text output", chooseFormat(blastRadiusFormatText))
 	fs.BoolVar(&help, "help", false, "Show blast-radius help")
 	fs.BoolVar(&help, "h", false, "Show blast-radius help")
-	fs.IntVar(&limits.MaxTotalChars, "max-total-chars", limits.MaxTotalChars, "Hard cap for markdown/text output")
+	fs.IntVar(&limits.MaxTotalChars, "max-total-chars", limits.MaxTotalChars, "Cap for markdown/text output; the affected-file list is cut to it only when you set it")
 	fs.IntVar(&limits.MaxChangedFiles, "max-changed-files", limits.MaxChangedFiles, "Maximum changed files to include")
-	fs.IntVar(&limits.MaxAffected, "max-affected", limits.MaxAffected, "Maximum affected files outside diff")
+	fs.IntVar(&limits.MaxAffected, "max-affected", limits.MaxAffected, "Maximum affected files outside diff (-1 lists every one)")
 	fs.IntVar(&limits.MaxContext, "max-context", limits.MaxContext, "Maximum dependency context entries outside diff")
 	fs.IntVar(&limits.MaxSnippets, "max-snippets", limits.MaxSnippets, "Maximum impact snippets")
 	fs.IntVar(&limits.MaxSnippetsPerChanged, "max-snippets-per-changed", limits.MaxSnippetsPerChanged, "Maximum snippets per changed file")
@@ -234,6 +238,11 @@ func executeBlastRadiusSubcommand(args []string) int {
 		return 0
 	}
 
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-total-chars" {
+			limits.totalCharsSet = true
+		}
+	})
 	limits = clampBlastRadiusLimits(limits)
 	absRoot, cleanup, err := resolveBlastRadiusRoot(root)
 	if err != nil {
@@ -280,7 +289,7 @@ func printBlastRadiusUsage(fs *flag.FlagSet) {
 		out = os.Stderr
 	}
 
-	fmt.Fprintln(out, "codemap blast-radius - Build a compact, bounded blast-radius bundle")
+	fmt.Fprintln(out, "codemap blast-radius - Build a review bundle that lists every affected file")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Usage:")
 	fmt.Fprintln(out, "  codemap blast-radius [--json|--markdown|--text] [--ref <base-ref>] [path]")
@@ -348,10 +357,12 @@ func (e *blastRadiusDiffError) Error() string { return e.err.Error() }
 func (e *blastRadiusDiffError) Unwrap() error { return e.err }
 
 func defaultBlastRadiusLimits() blastRadiusLimits {
+	_, totalCharsSet := envIntValue("CODEMAP_BLAST_MAX_TOTAL_CHARS")
 	return blastRadiusLimits{
+		totalCharsSet:         totalCharsSet,
 		MaxTotalChars:         envInt("CODEMAP_BLAST_MAX_TOTAL_CHARS", 24000),
 		MaxChangedFiles:       envInt("CODEMAP_BLAST_MAX_CHANGED_FILES", 20),
-		MaxAffected:           envInt("CODEMAP_BLAST_MAX_AFFECTED", 12),
+		MaxAffected:           envInt("CODEMAP_BLAST_MAX_AFFECTED", blastAffectedUnlimited),
 		MaxContext:            envInt("CODEMAP_BLAST_MAX_CONTEXT", 8),
 		MaxSnippets:           envInt("CODEMAP_BLAST_MAX_SNIPPETS", 8),
 		MaxSnippetsPerChanged: envInt("CODEMAP_BLAST_MAX_SNIPPETS_PER_CHANGED", 2),
@@ -366,15 +377,17 @@ func defaultBlastRadiusLimits() blastRadiusLimits {
 }
 
 func envInt(key string, fallback int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return fallback
+	if value, ok := envIntValue(key); ok {
+		return value
 	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return fallback
-	}
-	return value
+	return fallback
+}
+
+// envIntValue reports the integer a variable holds, and false when it is unset
+// or not an integer.
+func envIntValue(key string) (int, bool) {
+	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	return value, err == nil
 }
 
 func clampBlastRadiusLimits(limits blastRadiusLimits) blastRadiusLimits {
@@ -385,7 +398,7 @@ func clampBlastRadiusLimits(limits blastRadiusLimits) blastRadiusLimits {
 		limits.MaxChangedFiles = 0
 	}
 	if limits.MaxAffected < 0 {
-		limits.MaxAffected = 0
+		limits.MaxAffected = blastAffectedUnlimited
 	}
 	if limits.MaxContext < 0 {
 		limits.MaxContext = 0
@@ -565,7 +578,7 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 
 		rawImpacted = collectBlastRadiusImpacted(allReports, changedSet)
 		rawContext = collectBlastRadiusContext(allReports, changedSet)
-		impacted = capBlastRadiusRelations(rawImpacted, limits.MaxAffected)
+		impacted = capAffectedFiles(rawImpacted, limits.MaxAffected)
 		ctxRelations = capBlastRadiusRelations(rawContext, limits.MaxContext)
 		snippets = buildBlastRadiusSnippets(absRoot, changedFiles, depsProject.Files, impacted, ctxRelations, limits)
 	}
@@ -1137,12 +1150,22 @@ func renderBlastRadiusMarkdown(bundle blastRadiusBundle) string {
 		_, _ = fmt.Fprintf(&summary, "- Changed files: %d shown of %d\n", bundle.Summary.ChangedFiles, bundle.Summary.ChangedFilesTotal)
 	}
 	_, _ = fmt.Fprintf(&summary, "- Changed files with direct dependents: %d\n", bundle.Summary.FilesWithDependents)
-	_, _ = fmt.Fprintf(&summary, "- Affected files outside diff: %d shown of %d\n", bundle.Summary.ImpactedOutsideDiffShown, bundle.Summary.ImpactedOutsideDiffTotal)
+	if bundle.Summary.ImpactedOutsideDiffShown < bundle.Summary.ImpactedOutsideDiffTotal {
+		_, _ = fmt.Fprintf(&summary, "- Affected files outside diff: %d shown of %d (raise --max-affected)\n", bundle.Summary.ImpactedOutsideDiffShown, bundle.Summary.ImpactedOutsideDiffTotal)
+	} else {
+		// The total only: a total-output cap can still cut the list below,
+		// which then states its own count.
+		_, _ = fmt.Fprintf(&summary, "- Affected files outside diff: %d\n", bundle.Summary.ImpactedOutsideDiffTotal)
+	}
 	_, _ = fmt.Fprintf(&summary, "- Dependency context outside diff: %d shown of %d\n", bundle.Summary.DependencyContextOutsideDiffShown, bundle.Summary.DependencyContextOutsideDiffTotal)
 	if bundle.Summary.HighestBlastRadius != nil {
 		_, _ = fmt.Fprintf(&summary, "- Highest blast radius: `%s` (%d direct dependents)\n", bundle.Summary.HighestBlastRadius.File, bundle.Summary.HighestBlastRadius.ImporterCount)
 	}
-	_, _ = fmt.Fprintf(&summary, "- Output budgets: total %d chars, diff %d, deps %d, importers %d\n", bundle.Limits.MaxTotalChars, bundle.Limits.MaxDiffChars, bundle.Limits.MaxDepsChars, bundle.Limits.MaxImportersChars)
+	uncounted := " plus the affected-file list"
+	if bundle.Limits.totalCharsSet {
+		uncounted = ""
+	}
+	_, _ = fmt.Fprintf(&summary, "- Output budgets: total %d chars%s, diff %d, deps %d, importers %d\n", bundle.Limits.MaxTotalChars, uncounted, bundle.Limits.MaxDiffChars, bundle.Limits.MaxDepsChars, bundle.Limits.MaxImportersChars)
 	_, _ = fmt.Fprintf(&summary, "- Snippet limits: %d total, %d per changed file, %d chars max\n\n", bundle.Limits.MaxSnippets, bundle.Limits.MaxSnippetsPerChanged, bundle.Limits.MaxSnippetChars)
 	if !builder.Append(summary.String(), "summary") {
 		return builder.String()
@@ -1158,17 +1181,7 @@ func renderBlastRadiusMarkdown(bundle blastRadiusBundle) string {
 	}
 
 	if len(bundle.ImpactedOutsideDiff) > 0 {
-		var section strings.Builder
-		section.WriteString("## Affected Outside Diff\n\n")
-		for _, item := range bundle.ImpactedOutsideDiff {
-			section.WriteString(fmt.Sprintf("- `%s` depends on changed file `%s`", item.Path, item.Via))
-			if item.ViaIsHub {
-				section.WriteString(fmt.Sprintf(" [hub, %d dependents]", item.ViaImporterCount))
-			}
-			section.WriteString("\n")
-		}
-		section.WriteString("\n")
-		if !builder.Append(section.String(), "affected outside diff") {
+		if !builder.appendAffected("## Affected Outside Diff\n\n", affectedMarkdownLines(bundle.ImpactedOutsideDiff), bundle) {
 			return builder.String()
 		}
 	}
@@ -1279,13 +1292,7 @@ func renderBlastRadiusText(bundle blastRadiusBundle) string {
 	}
 
 	if len(bundle.ImpactedOutsideDiff) > 0 {
-		var section strings.Builder
-		section.WriteString("[affected_outside_diff]\n")
-		for _, item := range bundle.ImpactedOutsideDiff {
-			section.WriteString(fmt.Sprintf("%s <= %s\n", item.Path, item.Via))
-		}
-		section.WriteString("\n")
-		if !builder.Append(section.String(), "affected outside diff") {
+		if !builder.appendAffected("[affected_outside_diff]\n", affectedTextLines(bundle.ImpactedOutsideDiff), bundle) {
 			return builder.String()
 		}
 	}

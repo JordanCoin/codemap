@@ -1,0 +1,480 @@
+{
+ "schema": "codemap.missed-files.cases/v1",
+ "read": 130,
+ "cases": [
+  {
+   "id": "c011",
+   "repo": "FuelLabs/sway",
+   "change": "cf39056960c1a06e0b389631c4c541346f03d479",
+   "fix": "d8485d65674707f23e083ecc1c308bd283324176",
+   "kind": "sibling",
+   "missed": [
+    "sway-core/src/type_system/mod.rs"
+   ],
+   "changed": 10
+  },
+  {
+   "id": "c019",
+   "repo": "JuliusBrussee/caveman",
+   "change": "67f7a17e459eb7625fa34daf88dc0a4ad8d4529b",
+   "fix": "5d02291e3266d93c1ed84b1ba3c60784fc320969",
+   "kind": "sibling",
+   "missed": [
+    "packages/cli/src/native-hook-fast.ts",
+    "packages/pi-extension/src/index.ts"
+   ],
+   "changed": 6
+  },
+  {
+   "id": "c033",
+   "repo": "Tencent/WeKnora",
+   "change": "b3fa2d9c4b9ba4ebf6e7c1fd658554332bcd1255",
+   "fix": "7298da67a00d79032c5d109f8cf6c05531d687c0",
+   "kind": "sibling",
+   "missed": [
+    "internal/agent/compaction/compactor.go",
+    "internal/agent/compaction/overflow.go"
+   ],
+   "changed": 4
+  },
+  {
+   "id": "c052",
+   "repo": "alibaba/open-code-review",
+   "change": "66d71b23ebece9a28e11479dd1a1a7016da8108d",
+   "fix": "d8fc4cd2af1106aa8991aceef9aacdf68841cf4d",
+   "kind": "broke",
+   "missed": [
+    "examples/codeup_ci/post_review.py"
+   ],
+   "changed": 5
+  },
+  {
+   "id": "c055",
+   "repo": "ansible/ansible",
+   "change": "4cbe6102637eba5b70b70be582ef4bdaaaa910d5",
+   "fix": "f82a2caa724af22befc4714d11a34456e4ebe858",
+   "kind": "broke",
+   "missed": [
+    "lib/ansible/utils/vars.py"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c101",
+   "repo": "astral-sh/uv",
+   "change": "5754f2f2db03824f3f6c6b915e508c09d141088b",
+   "fix": "734b228edf53984686dbb48db57aff8505695473",
+   "kind": "sibling",
+   "missed": [
+    "crates/uv-pep508/src/verbatim_url.rs"
+   ],
+   "changed": 7
+  },
+  {
+   "id": "c107",
+   "repo": "astral-sh/uv",
+   "change": "9f21ff88867f59e84bc82f7422492b998aba6e30",
+   "fix": "f807b28a47a8472d97158cfd3ef7288e3849ab1d",
+   "kind": "sibling",
+   "missed": [
+    "crates/uv/src/commands/mod.rs",
+    "crates/uv/src/commands/project/run.rs"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c150",
+   "repo": "bytedance/deer-flow",
+   "change": "12397d21421f8ed8f29462314591627e096a5753",
+   "fix": "6c6fc8378e3ac398d087f6b00478c934db121153",
+   "kind": "broke",
+   "missed": [
+    "backend/packages/harness/deerflow/community/boxlite/box.py",
+    "backend/packages/harness/deerflow/community/e2b_sandbox/e2b_sandbox.py"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c163",
+   "repo": "bytedance/deer-flow",
+   "change": "f590e4d08fd85aa580533069326312c8485ff19b",
+   "fix": "c7c9e6a2bdc4c562aa01d39f34606a24230903b4",
+   "kind": "broke",
+   "missed": [
+    "backend/packages/harness/deerflow/agents/middlewares/token_usage_middleware.py"
+   ],
+   "changed": 19
+  },
+  {
+   "id": "c215",
+   "repo": "colbymchenry/codegraph",
+   "change": "5b73d0fd46725413e4602e17b85b7fee9f9a085d",
+   "fix": "05712869072d23ec71d23e2801bb68c1778e63d8",
+   "kind": "sibling",
+   "missed": [
+    "src/resolution/import-resolver.ts",
+    "src/resolution/name-matcher.ts"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c256",
+   "repo": "curl/curl",
+   "change": "476adfeac019edec71d67e144f184f4dbf1a46fb",
+   "fix": "25236c6a80686336f9f7ae66d269552ed332ffc4",
+   "kind": "sibling",
+   "missed": [
+    "lib/ws.c"
+   ],
+   "changed": 9
+  },
+  {
+   "id": "c378",
+   "repo": "denoland/deno",
+   "change": "3c8bbc434d32ad75097647b0cdbc9ea1b0ad2645",
+   "fix": "6d0c658023cb502209ff0f952a4a607b9f72752a",
+   "kind": "sibling",
+   "missed": [
+    "runtime/js/90_deno_ns.js"
+   ],
+   "changed": 4
+  },
+  {
+   "id": "c397",
+   "repo": "django/django",
+   "change": "63884829acd207404f2a5c3cc1d6b4cd0a822b70",
+   "fix": "fc0942ada47c6ed9bbd25f8a1d721ae0e2859776",
+   "kind": "sibling",
+   "missed": [
+    "django/contrib/postgres/constraints.py"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c431",
+   "repo": "ethereum/go-ethereum",
+   "change": "6b451a42455c8afdba88b21ad1d504d21ac18cc2",
+   "fix": "b2a7795f1c464f5e747fdfa05699cdf6bd53e51f",
+   "kind": "sibling",
+   "missed": [
+    "eth/tracers/api.go"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c436",
+   "repo": "ethereum/go-ethereum",
+   "change": "fc8c10476d5a43bd892cafb19b86d20642384c6c",
+   "fix": "41b856d472153296c14b145514f202ad3e67c683",
+   "kind": "sibling",
+   "missed": [
+    "ethclient/ethclient.go",
+    "ethclient/gen_simulate_call_result.go"
+   ],
+   "changed": 1
+  },
+  {
+   "id": "c459",
+   "repo": "github/spec-kit",
+   "change": "470ac5b6e616e751bab38836c5ab1c98b72adab8",
+   "fix": "3dad624e5d25369f2922ef9e53e36ee2e36276e3",
+   "kind": "sibling",
+   "missed": [
+    "src/specify_cli/_invocation_style.py"
+   ],
+   "changed": 5
+  },
+  {
+   "id": "c460",
+   "repo": "github/spec-kit",
+   "change": "4fed9434f4a2a0aea87caf6159bd0dff5f87e2dc",
+   "fix": "5206583408af457ecb0e19d64391f9dbae32c9db",
+   "kind": "sibling",
+   "missed": [
+    "src/specify_cli/extensions/command_info.py",
+    "src/specify_cli/extensions/command_search.py"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c474",
+   "repo": "go-gitea/gitea",
+   "change": "76a3190b8a988e18a6b5d66dcc7324f04d83342f",
+   "fix": "ba6efb105abd2a64b53491952a96a0a7af4b5ab9",
+   "kind": "sibling",
+   "missed": [
+    "modules/doctor/dbconsistency.go"
+   ],
+   "changed": 1
+  },
+  {
+   "id": "c481",
+   "repo": "golang/go",
+   "change": "ae1ea2aa94b366107f4f92a591d102fd32ad86ae",
+   "fix": "58f3a8295070df9d7b27c6b1dad5e2a8c3e06cdc",
+   "kind": "sibling",
+   "missed": [
+    "src/runtime/trace.go"
+   ],
+   "changed": 9
+  },
+  {
+   "id": "c484",
+   "repo": "gorhill/uBlock",
+   "change": "dec0b80a7214ae2296bbe74654617c14fb48738c",
+   "fix": "3f335ad432d62c7570226b4a9025bdd5e1a4d2d3",
+   "kind": "sibling",
+   "missed": [
+    "src/js/reverselookup-worker.js"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c534",
+   "repo": "headroomlabs-ai/headroom",
+   "change": "d3c37d709841e19835608c15c09dac4debdcd018",
+   "fix": "395728822970a7e4036bb1cfd421fd2ba120facc",
+   "kind": "broke",
+   "missed": [
+    "tests/test_memory_handler_native_ops.py"
+   ],
+   "changed": 9
+  },
+  {
+   "id": "c555",
+   "repo": "jesseduffield/lazygit",
+   "change": "44097384d30df7e7a6733ca931a23a80fab41e6b",
+   "fix": "f98ad65f464392220998026038fcb6a618c7ba45",
+   "kind": "sibling",
+   "missed": [
+    "pkg/gui/context/list_renderer_test.go"
+   ],
+   "changed": 19
+  },
+  {
+   "id": "c561",
+   "repo": "jquery/jquery",
+   "change": "97dfa0d5a85a32fe56aba837bbf2bc889b092d2b",
+   "fix": "4fcfee4369d184d26ef819c34412fb8d9b09962c",
+   "kind": "broke",
+   "missed": [
+    "test/unit/attributes.js"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c563",
+   "repo": "keras-team/keras",
+   "change": "d5a88bdb137c0d3039b8f4bbbe8c7099925cc10c",
+   "fix": "d2dbae54c800d2d7bf0272051f4ee2d19ae0b37f",
+   "kind": "sibling",
+   "missed": [
+    "keras/src/saving/saving_api.py"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c612",
+   "repo": "meteor/meteor",
+   "change": "fe9e4035f9fcd6a754f8484aa68a148762bdbfe6",
+   "fix": "34bbbcb0f949116ac1cb3791e5e227325b697064",
+   "kind": "broke",
+   "missed": [
+    "tools/cordova/builder.js"
+   ],
+   "changed": 5
+  },
+  {
+   "id": "c613",
+   "repo": "microsoft/playwright",
+   "change": "119afdf788f4fec0eaae0def91a95aee84971eae",
+   "fix": "9d91b7caf51003cb5c11ec0cdeb8431ca0411aa9",
+   "kind": "broke",
+   "missed": [
+    "packages/playwright-core/src/server/chromium/crServiceWorker.ts",
+    "packages/playwright-core/src/server/frames.ts",
+    "packages/playwright-core/src/server/recorder/recorderApp.ts"
+   ],
+   "changed": 5
+  },
+  {
+   "id": "c632",
+   "repo": "milvus-io/milvus",
+   "change": "956cd317b725fd2a8149a236cb19931a8ee145f2",
+   "fix": "cd40fd2fc5fe68bc43c848ab056546cee702bc82",
+   "kind": "sibling",
+   "missed": [
+    "internal/streamingcoord/server/broadcaster/broadcast_scheduler.go"
+   ],
+   "changed": 1
+  },
+  {
+   "id": "c642",
+   "repo": "moby/moby",
+   "change": "48ad9e19e479ae25b1ff4b8a419131d319205192",
+   "fix": "f6b50d52d42d0b91fb48cf6fa6838df4d4c8410a",
+   "kind": "sibling",
+   "missed": [
+    "libnetwork/netutils/utils_freebsd.go",
+    "libnetwork/netutils/utils_windows.go"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c651",
+   "repo": "morluto/rea",
+   "change": "59a799931c13c9a8d89e490c20298882497d50d8",
+   "fix": "25970da814db999d207396c2849e83397af6bca6",
+   "kind": "broke",
+   "missed": [
+    "scripts/lib/real-hopper-boundaries.mjs",
+    "scripts/lib/real-hopper-exhaustive-search.mjs",
+    "scripts/lib/real-hopper-semantic.mjs"
+   ],
+   "changed": 10
+  },
+  {
+   "id": "c667",
+   "repo": "multica-ai/multica",
+   "change": "1354e151e17647fe4f457547ce7b1a287e87939f",
+   "fix": "8d22a2bde7d0b251360c9c47f5226bc813bae4b0",
+   "kind": "broke",
+   "missed": [
+    "server/cmd/multica/cmd_squad.go"
+   ],
+   "changed": 6
+  },
+  {
+   "id": "c709",
+   "repo": "nestjs/nest",
+   "change": "8981a9da72473380c618cb23ea6cbba6cfc40a41",
+   "fix": "849f3d57df85d8efc5104f49e1d25204c7d36ceb",
+   "kind": "sibling",
+   "missed": [
+    "packages/microservices/server/server.ts"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c719",
+   "repo": "openinterpreter/openinterpreter",
+   "change": "725dd6be6a581eb304b6cae786bc848cc780e796",
+   "fix": "c6b46fe2202dde895e7870594242a96376faeac2",
+   "kind": "sibling",
+   "missed": [
+    "codex-rs/mcp-server/src/codex_tool_config.rs"
+   ],
+   "changed": 12
+  },
+  {
+   "id": "c836",
+   "repo": "podman-container-tools/podman",
+   "change": "1ad796677e1ce3f03463c791818176586987c389",
+   "fix": "9dfc636fd613c5dac4717473ae2fd214f9835748",
+   "kind": "sibling",
+   "missed": [
+    "pkg/specgen/generate/container.go"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c838",
+   "repo": "podman-container-tools/podman",
+   "change": "6886e80b45caae27dda81a9b44d8dd179c414580",
+   "fix": "4cf06fe7e074cb9a09670f8308ade12f30bb958d",
+   "kind": "sibling",
+   "missed": [
+    "libpod/runtime_ctr.go"
+   ],
+   "changed": 1
+  },
+  {
+   "id": "c850",
+   "repo": "ruvnet/RuView",
+   "change": "12635a85b24b01d3ee1af3794a60a9c00788d135",
+   "fix": "f67a880a1aa784f5097aa1f7b1514d630323e918",
+   "kind": "broke",
+   "missed": [
+    "v2/crates/ruview-auth/src/lib.rs"
+   ],
+   "changed": 3
+  },
+  {
+   "id": "c852",
+   "repo": "ruvnet/RuView",
+   "change": "5789351b78f1f4c9dcd4bc15117588911b12dc2d",
+   "fix": "992c2b25cb6c6fcf3ba4d80d2be906920831f54c",
+   "kind": "broke",
+   "missed": [
+    "firmware/esp32-csi-node/main/edge_processing.c"
+   ],
+   "changed": 1
+  },
+  {
+   "id": "c863",
+   "repo": "seaweedfs/seaweedfs",
+   "change": "cba2f7b1dda51fdc9d4ef75cdbe919b5f530bca1",
+   "fix": "49e83a26cb4e1a2d8fd64862efc1097571e01255",
+   "kind": "sibling",
+   "missed": [
+    "seaweed-volume/src/storage/disk_location.rs"
+   ],
+   "changed": 8
+  },
+  {
+   "id": "c873",
+   "repo": "storytold/photocraft",
+   "change": "6f5615f741870410121f5635ac14227a23d55b0f",
+   "fix": "706f09cc960dba8f907ce283fe4a0daba230039e",
+   "kind": "sibling",
+   "missed": [
+    "crates/engine/src/cmd/eraser_cmds.rs"
+   ],
+   "changed": 5
+  },
+  {
+   "id": "c907",
+   "repo": "tailscale/tailscale",
+   "change": "65fe0ba7b50928eff53e2750ff2d583e4a33eb7e",
+   "fix": "eb2fa16fccb1ae5d6e86d4980f155ffe789f2d94",
+   "kind": "sibling",
+   "missed": [
+    "tailcfg/tailcfg.go"
+   ],
+   "changed": 1
+  },
+  {
+   "id": "c913",
+   "repo": "tailscale/tailscale",
+   "change": "cfdb8626738daf799fd689b62de3891500789238",
+   "fix": "9bd3b5b89c60534a9066902ae54b52f5797365bd",
+   "kind": "sibling",
+   "missed": [
+    "types/key/control.go"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c953",
+   "repo": "warpdotdev/warp",
+   "change": "df462e50e43fe4999842946c3d0a8d321b1bee93",
+   "fix": "8b0e2e8762a54d87b2b6159dcb57528236ddc567",
+   "kind": "sibling",
+   "missed": [
+    "crates/warp_tui/src/ui.rs"
+   ],
+   "changed": 2
+  },
+  {
+   "id": "c958",
+   "repo": "withastro/astro",
+   "change": "fe1d16d9865d2e71d4e9deca6a1303dce50c393b",
+   "fix": "60b14ffff5b7a66b06d9b12e72933ba9222f519d",
+   "kind": "broke",
+   "missed": [
+    "packages/astro/src/content/config.ts"
+   ],
+   "changed": 5
+  }
+ ]
+}

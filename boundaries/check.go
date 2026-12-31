@@ -442,9 +442,7 @@ func (c *checker) coverage(needed map[string]bool) (analysis.CoverageStatus, []s
 var goModuleLine = regexp.MustCompile(`(?m)^\s*module\s+"?([^\s"]+)`)
 
 // goModuleGaps reports Go imports of a module in this repository that have no
-// edge. The graph resolves an import only under the root go.mod's module path,
-// so without a root module, or with a nested one named anything else, edges are
-// missing and the scan still reads complete.
+// edge, because the package has no scanned file (generated, excluded or gone).
 func goModuleGaps(fg *scanner.FileGraph, needed map[string]bool) []string {
 	modules := map[string]bool{}
 	if fg.Module != "" {
@@ -481,7 +479,7 @@ func goModuleGaps(fg *scanner.FileGraph, needed map[string]bool) []string {
 	if missing == 0 {
 		return nil
 	}
-	return []string{fmt.Sprintf("Go: imports of this repository's modules with no edge: %d (first: %s); only packages under the root go.mod's module path resolve", missing, first)}
+	return []string{fmt.Sprintf("Go: imports of this repository's modules with no edge: %d (first: %s); no scanned Go file is in those packages", missing, first)}
 }
 
 func inModules(specifier string, modules map[string]bool) bool {

@@ -38,3 +38,7 @@ bench/cache/
 bench/tools/node_modules/
 bench/results/*/
 bench/truth/rustsyn/target/
+
+# Agent benchmark (bench/agent/): clones and transcripts
+bench/agent/cache/
+bench/agent/runs/
