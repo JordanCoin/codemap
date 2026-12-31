@@ -34,9 +34,6 @@ var changedStatusRank = map[string]int{
 }
 
 func normalizeOptions(opts BuildOptions, fileCount int) BuildOptions {
-	if opts.BaseRef == "" {
-		opts.BaseRef = DefaultBaseRef
-	}
 	if opts.Since <= 0 {
 		opts.Since = DefaultSince
 	}
@@ -90,6 +87,9 @@ func BuildContext(ctx context.Context, root string, opts BuildOptions) (*Artifac
 		return nil, err
 	}
 	opts = normalizeOptions(opts, fileCount)
+	if opts.BaseRef == "" {
+		opts.BaseRef = scanner.DefaultBaseRef(ctx, absRoot)
+	}
 
 	branch, err := gitCurrentBranchContext(ctx, absRoot)
 	if err != nil {

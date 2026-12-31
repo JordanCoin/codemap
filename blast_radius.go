@@ -197,7 +197,7 @@ func executeBlastRadiusSubcommand(args []string) int {
 		}
 	}
 	var help bool
-	ref := fs.String("ref", "main", "Branch/ref to compare against")
+	ref := fs.String("ref", "", "Branch/ref to compare against (default: main, else the repository's default branch)")
 	fs.BoolFunc("json", "Emit a single JSON object", chooseFormat(blastRadiusFormatJSON))
 	fs.BoolFunc("markdown", "Emit Markdown output", chooseFormat(blastRadiusFormatMarkdown))
 	fs.BoolFunc("md", "Emit Markdown output", chooseFormat(blastRadiusFormatMarkdown))
@@ -246,6 +246,11 @@ func executeBlastRadiusSubcommand(args []string) int {
 		return 1
 	}
 
+	refExplicit := false
+	fs.Visit(func(f *flag.Flag) { refExplicit = refExplicit || f.Name == "ref" })
+	if !refExplicit {
+		*ref = scanner.DefaultBaseRef(context.Background(), absRoot)
+	}
 	bundle, err := buildBlastRadiusBundle(absRoot, *ref, limits)
 	if err != nil {
 		var diffErr *blastRadiusDiffError

@@ -284,7 +284,7 @@ func main() {
 	animateMode := flag.Bool("animate", false, "Enable animation (use with --skyline)")
 	depsMode := flag.Bool("deps", false, "Enable dependency graph mode (function/import analysis)")
 	diffMode := flag.Bool("diff", false, "Only show files changed vs main (or use --ref to specify branch)")
-	diffRef := flag.String("ref", "main", "Branch/ref to compare against (use with --diff)")
+	diffRef := flag.String("ref", "main", "Branch/ref to compare against (use with --diff; default: main, else the repository's default branch)")
 	includeUntracked := flag.Bool("include-untracked", false, "With --diff --ref: also list untracked files (left out by default when a ref is given)")
 	depthLimit := flag.Int("depth", 0, "Limit tree depth (0 = unlimited)")
 	maxFiles := flag.Int("max-files", 0, "Scan bound: files kept and the largest repo a dependency scan runs on (0 = config max_files or 50000, -1 = unbounded)")
@@ -346,7 +346,7 @@ func main() {
 		fmt.Println("  --animate           Animated skyline (use with --skyline)")
 		fmt.Println("  --deps              Dependency flow map (functions & imports)")
 		fmt.Println("  --diff              Only show files changed vs main")
-		fmt.Println("  --ref <branch>      Branch to compare against (default: main)")
+		fmt.Println("  --ref <branch>      Branch to compare against (default: main, else the default branch)")
 		fmt.Println("  --include-untracked With --diff --ref: also list untracked files")
 		fmt.Println("  --depth, -d <n>     Tree depth, 0 = everything (default: all, cut to 28KB when not on a terminal)")
 		fmt.Println("  --only <exts>       Only show files with these extensions (e.g., 'swift,go')")
@@ -607,6 +607,9 @@ func main() {
 	// Get changed files if --diff is specified
 	var diffInfo *scanner.DiffInfo
 	if *diffMode {
+		if !refExplicit {
+			*diffRef = scanner.DefaultBaseRef(context.Background(), absRoot)
+		}
 		var err error
 		diffInfo, err = scanner.GitDiffInfo(context.Background(), absRoot, *diffRef)
 		if err != nil {
@@ -1284,7 +1287,7 @@ func runWatchAll(subCmd string) error {
 func runHandoffSubcommand(args []string) {
 	fs := flag.NewFlagSet("handoff", flag.ExitOnError)
 	since := fs.String("since", "6h", "Look back window for recent events (Go duration, e.g. 2h, 30m)")
-	baseRef := fs.String("ref", handoff.DefaultBaseRef, "Git base ref for diff (default: main)")
+	baseRef := fs.String("ref", "", "Git base ref for diff (default: main, else the repository's default branch)")
 	jsonMode := fs.Bool("json", false, "Output raw handoff JSON")
 	latest := fs.Bool("latest", false, "Read the latest saved handoff instead of generating a new one")
 	prefixOnly := fs.Bool("prefix", false, "Render only the stable prefix layer")
