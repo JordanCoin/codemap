@@ -882,9 +882,9 @@ func TestDetectModule(t *testing.T) {
 				}
 			}
 
-			got := detectModule(root)
+			got := newGoModuleSet(detectGoModules(root, nil)).byDir[""].path
 			if got != tt.expected {
-				t.Errorf("detectModule() = %q, want %q", got, tt.expected)
+				t.Errorf("root module = %q, want %q", got, tt.expected)
 			}
 		})
 	}
@@ -1093,7 +1093,7 @@ func TestGitignoreOnlyRecoverable(t *testing.T) {
 		}
 	}
 
-	idx, err := buildFileIndexContext(context.Background(), scanned, "", root, Filters{Exclude: []string{"blocked/target.js"}})
+	idx, err := buildFileIndexContext(context.Background(), scanned, nil, root, Filters{Exclude: []string{"blocked/target.js"}})
 	if err != nil {
 		t.Fatalf("buildFileIndexContext() error: %v", err)
 	}
