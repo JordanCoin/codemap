@@ -663,15 +663,17 @@ func TestAutoFilterNoteStaysOutOfAgentOutput(t *testing.T) {
 	t.Cleanup(func() { _, _ = codemapIn(t, root, env, "", "watch", "stop", root) })
 	if out, _ := codemapIn(t, root, env, "", "."); !strings.Contains(out, "auto filter: only go") {
 		t.Fatalf("human tree has no auto filter note (docs/x.md is hidden):\n%s", out)
+	} else if !strings.Contains(out, "hides 2 files (1 .md, 1 .mod)") || !strings.Contains(out, "Start here (at the root, not in the tree because of `only`): go.mod\n") {
+		t.Fatalf("tree does not say what the filter hid:\n%s", out)
 	}
-	if out, _ := codemapIn(t, root, env, "", "--json", "."); strings.Contains(out, "auto filter") {
+	if out, _ := codemapIn(t, root, env, "", "--json", "."); strings.Contains(out, "auto filter") || strings.Contains(out, "Start here") {
 		t.Fatalf("--json output carries the auto filter note:\n%s", out)
 	}
 	for _, hook := range []struct{ name, stdin string }{
 		{"subagent-start", `{"cwd":"` + filepath.ToSlash(root) + `"}`},
 		{"session-start", `{"session_id":"n"}`},
 	} {
-		if out, _ := codemapIn(t, root, env, hook.stdin, "hook", hook.name); strings.Contains(out, "auto filter") {
+		if out, _ := codemapIn(t, root, env, hook.stdin, "hook", hook.name); strings.Contains(out, "auto filter") || strings.Contains(out, "Start here") {
 			t.Fatalf("%s carries the auto filter note:\n%s", hook.name, out)
 		}
 	}

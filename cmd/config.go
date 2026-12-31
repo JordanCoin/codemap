@@ -2,13 +2,16 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -184,19 +187,38 @@ func inIgnoredDir(path string) bool {
 	return false
 }
 
-// AutoFilterNote names the auto filter in one line, so it is never silent,
-// but only when it hides at least one of files (a Go-only repo filtered to
-// Go hides nothing and gets no note).
+// maxHiddenTypes is how many file types AutoFilterNote counts by name.
+const maxHiddenTypes = 4
+
+// AutoFilterNote names the auto filter and what it hides in one line, so it is
+// never silent, but only when it hides at least one of files (a Go-only repo
+// filtered to Go hides nothing and gets no note).
 func AutoFilterNote(cfg config.ProjectConfig, files []scanner.FileInfo) string {
-	hides := false
+	hidden, counts := 0, map[string]int{}
 	for _, f := range files {
-		if !scanner.MatchesFilters(f.Path, f.Ext, cfg.Only, cfg.Exclude) {
-			hides = true
-			break
+		if scanner.MatchesFilters(f.Path, f.Ext, cfg.Only, cfg.Exclude) {
+			continue
 		}
+		hidden++
+		kind := strings.ToLower(f.Ext)
+		if kind == "" {
+			kind = "no extension"
+		}
+		counts[kind]++
 	}
-	if !hides {
+	if hidden == 0 {
 		return ""
+	}
+	kinds := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+		return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
+	})
+	named, rest := []string{}, hidden
+	for _, kind := range kinds[:min(len(kinds), maxHiddenTypes)] {
+		named = append(named, fmt.Sprintf("%d %s", counts[kind], kind))
+		rest -= counts[kind]
+	}
+	if rest > 0 {
+		named = append(named, fmt.Sprintf("%d other", rest))
 	}
 	note := "auto filter:"
 	if len(cfg.Only) > 0 {
@@ -205,7 +227,43 @@ func AutoFilterNote(cfg config.ProjectConfig, files []scanner.FileInfo) string {
 	if len(cfg.Exclude) > 0 {
 		note += " exclude " + strings.Join(cfg.Exclude, ",")
 	}
-	return note + "; codemap config show"
+	noun := "files"
+	if hidden == 1 {
+		noun = "file"
+	}
+	return fmt.Sprintf("%s hides %d %s (%s); codemap config show", note, hidden, noun, strings.Join(named, ", "))
+}
+
+// startHereFiles are the root files that say what a project is, how to work on
+// it and how to build it, in the order a newcomer reads them.
+var startHereFiles = []string{
+	"README.md", "README.rst", "README", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md",
+	"go.mod", "package.json", "Cargo.toml", "pyproject.toml", "pom.xml", "build.gradle",
+	"build.gradle.kts", "Package.swift", "Gemfile", "composer.json",
+	"Makefile", "Dockerfile", "docker-compose.yml",
+}
+
+// StartHereNote names the root files a newcomer opens first that the `only`
+// list keeps out of the tree: it is a list of code extensions, so README.md
+// and go.mod never pass it. A file that exclude or .gitignore names is left
+// out on purpose and is not mentioned.
+func StartHereNote(root string, filters scanner.Filters, ignored *scanner.GitIgnoreCache) string {
+	var hidden []string
+	for _, name := range startHereFiles {
+		ext := filepath.Ext(name)
+		if scanner.MatchesFilters(name, ext, filters.Only, nil) || !scanner.MatchesFilters(name, ext, nil, filters.Exclude) {
+			continue
+		}
+		path := filepath.Join(root, name)
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || ignored.ShouldIgnore(path) {
+			continue
+		}
+		hidden = append(hidden, name)
+	}
+	if len(hidden) == 0 {
+		return ""
+	}
+	return "Start here (at the root, not in the tree because of `only`): " + strings.Join(hidden, ", ")
 }
 
 // nonCodeExtensions are extensions excluded from "config init" auto-detection.

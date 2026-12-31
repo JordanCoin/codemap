@@ -60,7 +60,7 @@ subdirectory; relative setup paths resolve from the project root.
 | `--only <exts>` | Only include files with these extensions |
 | `--exclude <patterns>` | Exclude files matching patterns |
 | `--max-files <n>` | Scan bound: files kept by the tree, and the largest repo a dependency scan runs on (default 100000, or config `max_files`; `-1` = unbounded). Above it the output says `bounded: scanned N of M files` instead of presenting a prefix as the repo |
-| `--diff` | Show files changed vs main branch |
+| `--diff` | Show files changed vs main, or vs the repository's default branch when there is no `main` |
 | `--ref <branch>` | Branch to compare against (with `--diff`) |
 | `--include-untracked` | With `--diff --ref`: also list untracked files |
 | `--deps` | Dependency flow mode |
@@ -79,7 +79,7 @@ subdirectory; relative setup paths resolve from the project root.
 | `--debug` | Show scanner and path diagnostics |
 | `--color <mode>` | `auto` (default): ANSI colour only when stdout is a terminal and `NO_COLOR` is unset; `always` keeps colour when piping into `less -R`; `never` turns it off |
 
-> Flags come before the path/URL: `codemap --json github.com/user/repo`
+> Flags can come before or after the path/URL: `codemap . --deps` and `codemap --deps .` are the same
 
 **Pattern matching** needs no quotes: `.png` matches any `.png` file, `Fonts` matches any `/Fonts/` directory, `*Test*` is a glob.
 
