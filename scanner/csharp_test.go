@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -76,22 +77,34 @@ delegate Task<T> Run<T>(T x);`
 	}
 }
 
-// Each input once took time quadratic in its length (#329 review).
+// Each input once took time quadratic in its length (#329 review). Growth is
+// compared, not seconds, so a slow or race-instrumented run does not fail:
+// four times the input takes 4 to 5 times as long, or 16 if quadratic.
 func TestCSharpParseStaysLinear(t *testing.T) {
-	const n = 50000
-	for name, src := range map[string]string{
-		"open generics":  strings.Repeat("a<b,", n),
-		"closing angles": "static class C {" + strings.Repeat("a>(this ", n) + "}",
-		"dotted chain":   strings.Repeat("a.", n) + "a",
-		"dotted using":   "using " + strings.Repeat("a.", n) + "a;",
-		"delegates":      strings.Repeat("delegate ", n),
-		"mid-line hash":  strings.Repeat("x # ", n),
+	const n = 2 * csharpLookahead
+	for name, input := range map[string]func(int) string{
+		"open generics":  func(n int) string { return strings.Repeat("a<b,", n) },
+		"closing angles": func(n int) string { return "static class C {" + strings.Repeat("a>(this ", n) + "}" },
+		"dotted chain":   func(n int) string { return strings.Repeat("a.", n) + "a" },
+		"dotted using":   func(n int) string { return "using " + strings.Repeat("a.", n) + "a;" },
+		"delegates":      func(n int) string { return strings.Repeat("delegate ", n) },
+		"mid-line hash":  func(n int) string { return strings.Repeat("x # ", n) },
 	} {
-		ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
-		start := time.Now()
-		ix.references(ix.parse("A.cs", []byte(src)), nil)
-		if took := time.Since(start); took > 5*time.Second {
-			t.Errorf("%s: %s for %d bytes", name, took, len(src))
+		// The fastest of three runs drops pauses from other work.
+		fastest := func(src []byte) time.Duration {
+			best := time.Duration(math.MaxInt64)
+			for range 3 {
+				ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
+				start := time.Now()
+				ix.references(ix.parse("A.cs", src), nil)
+				best = min(best, time.Since(start))
+			}
+			return best
+		}
+		small, large := fastest([]byte(input(n))), fastest([]byte(input(4*n)))
+		// Below this, timer noise decides the ratio and nothing is slow.
+		if large > 10*time.Millisecond && large > 9*small {
+			t.Errorf("%s: 4x the input took %.1fx as long (%s, then %s)", name, float64(large)/float64(small), small, large)
 		}
 	}
 }
