@@ -98,6 +98,9 @@ func (v *treeView) addHubs(ctx context.Context) {
 		if !shouldSkipHubAnalysis(fileCount, true) {
 			waitForDaemonGraph(ctx, root)
 		}
+		if ctx.Err() != nil {
+			return hubs{} // nobody waits for a graph started now
+		}
 		entries, note := TreeHubs(ctx, root, fileCount, v.filters)
 		return hubs{entries, note}
 	})
