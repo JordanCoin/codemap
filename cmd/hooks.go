@@ -38,6 +38,7 @@ type hubInfo struct {
 const (
 	DefaultHookTimeout      = 8 * time.Second
 	daemonRestartStaleAfter = 2 * time.Hour
+	staleGraphRestartAfter  = time.Minute
 	// daemonInitialBuildAllowance covers the first build on large repos.
 	daemonInitialBuildAllowance = 10 * time.Minute
 	diffCaptureSlackBytes       = 4 * 1024
@@ -105,18 +106,6 @@ func (w *cappedStringWriter) Truncated() bool {
 	return w.truncated
 }
 
-// getHubInfo returns hub info from daemon state.
-// If daemon isn't running, falls back to a fresh scan.
-func getHubInfo(root string) *hubInfo {
-	return getHubInfoWithFallback(root, true)
-}
-
-// getHubInfoNoFallback returns cached hub information only.
-// It never triggers expensive graph scans.
-func getHubInfoNoFallback(root string) *hubInfo {
-	return getHubInfoWithFallback(root, false)
-}
-
 func getValidatedHubInfo(root string) *hubInfo {
 	state := watch.ReadState(root)
 	graph, _ := watch.ValidateCachedGraph(state, root, config.Load(root))
@@ -163,41 +152,20 @@ func resolveValidatedHookFiles(root string, mentions []string, cfg config.Projec
 	return files
 }
 
-func getHubInfoWithFallback(root string, allowFallback bool) *hubInfo {
-	if state := watch.ReadState(root); state != nil {
-		// State may contain file/event info only (no dependency graph) on very
-		// large repos. Avoid expensive fallback scans in that case.
-		if len(state.Importers) == 0 && len(state.Imports) == 0 && len(state.Hubs) == 0 && state.Coverage.Status == "" {
-			return nil
-		}
-		return &hubInfo{
-			Hubs:      state.Hubs,
-			Importers: state.Importers,
-			Imports:   state.Imports,
-			Coverage:  state.Coverage,
-		}
-	}
-
-	if !allowFallback {
+// getHubInfo returns the hub information in the daemon's state, or nil. It
+// never scans.
+func getHubInfo(root string) *hubInfo {
+	state := watch.ReadState(root)
+	// State may hold files and events only (no dependency graph) on very
+	// large repos.
+	if state == nil || len(state.Importers) == 0 && len(state.Imports) == 0 && len(state.Hubs) == 0 && state.Coverage.Status == "" {
 		return nil
 	}
-
-	// If daemon is running but state is unavailable, skip expensive fallback.
-	if watch.IsRunning(root) {
-		return nil
-	}
-
-	// Fall back to fresh scan only when daemon is not running.
-	fg, err := scanner.BuildFileGraph(context.Background(), root, scanner.ConfiguredFilters(root))
-	if err != nil {
-		return nil
-	}
-
 	return &hubInfo{
-		Hubs:      fg.HubFiles(),
-		Importers: fg.Importers,
-		Imports:   fg.Imports,
-		Coverage:  fg.Coverage,
+		Hubs:      state.Hubs,
+		Importers: state.Importers,
+		Imports:   state.Imports,
+		Coverage:  state.Coverage,
 	}
 }
 
@@ -239,8 +207,11 @@ func RunHookWithTimeout(hookName, root string, timeout time.Duration) error {
 		}
 		return err
 	}
+	// session-start stops itself early enough to print what is ready.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout-sessionStartReserve(timeout))
+	defer cancel()
 	return runWithTimeout(hookName, timeout, func() error {
-		return RunHook(hookName, root)
+		return runHook(ctx, hookName, root)
 	})
 }
 
@@ -295,7 +266,7 @@ func shouldRestartDaemon(root string, now time.Time) bool {
 		return false
 	}
 
-	state := watch.ReadState(root)
+	state := currentDaemonState(root)
 	if state == nil {
 		// No state yet is a daemon still building its first graph, until it
 		// has had longer than any build should take (#270).
@@ -303,18 +274,38 @@ func shouldRestartDaemon(root string, now time.Time) bool {
 		return err != nil || now.Sub(info.ModTime()) > daemonInitialBuildAllowance
 	}
 
-	return now.Sub(state.UpdatedAt) > daemonRestartStaleAfter
+	return now.Sub(state.UpdatedAt) > daemonRestartStaleAfter || daemonGraphUnusable(root, state, now)
 }
 
-func waitForDaemonState(root string, timeout time.Duration) *watch.State {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if state := watch.ReadState(root); state != nil {
-			return state
-		}
-		time.Sleep(100 * time.Millisecond)
+// currentDaemonState is the state the running daemon published, or nil while it
+// is still building its first graph. Until then state.json holds what the
+// daemon before it left behind.
+func currentDaemonState(root string) *watch.State {
+	state := watch.ReadState(root)
+	if state == nil {
+		return nil
 	}
-	return nil
+	pid, err := os.Stat(filepath.Join(projectpath.ProjectRuntimeDir(root), "watch.pid"))
+	// The second allows for file systems with coarse timestamps.
+	if err == nil && state.UpdatedAt.Before(pid.ModTime().Add(-time.Second)) {
+		return nil
+	}
+	return state
+}
+
+// daemonGraphUnusable reports a daemon whose graph every reader rejects and
+// that will not replace it: built with other filters than the project has now
+// (the daemon does not watch the auto-detected config), or left stale for
+// longer than a rebuild takes.
+func daemonGraphUnusable(root string, state *watch.State, now time.Time) bool {
+	if state.Graph == nil {
+		return false
+	}
+	if state.Graph.Status == watch.GraphLifecycleStale {
+		return now.Sub(state.UpdatedAt) > staleGraphRestartAfter
+	}
+	current := watch.NewGraphState(root, config.Load(root), state.Graph.Status, time.Time{}, nil)
+	return state.Graph.FilterFingerprint != current.FilterFingerprint || state.Graph.BuilderRevision != current.BuilderRevision
 }
 
 // runSubagentStart never fails a subagent: any error leaves stdout empty.
@@ -324,6 +315,11 @@ func runSubagentStart(root string, budget time.Duration) {
 
 // RunHook executes the named hook with the given project root
 func RunHook(hookName, root string) error {
+	return runHook(context.Background(), hookName, root)
+}
+
+// runHook runs the named hook; only session-start uses ctx's deadline.
+func runHook(ctx context.Context, hookName, root string) error {
 	if hookName == "subagent-start" {
 		runSubagentStart(root, subagentStartTimeout)
 		return nil
@@ -344,7 +340,7 @@ func RunHook(hookName, root string) error {
 	var fn func() error
 	switch hookName {
 	case "session-start":
-		fn = func() error { return hookSessionStart(root) }
+		fn = func() error { return hookSessionStartContext(ctx, root) }
 	case "pre-edit":
 		fn = func() error { return hookPreEdit(root) }
 	case "post-edit":
@@ -426,15 +422,21 @@ func runHookWithoutStdout(fn func() error) error {
 	return fn()
 }
 
-// hookSessionStart shows project structure, starts daemon, and shows hub warnings
+// hookSessionStart is hookSessionStartContext without a time limit.
 func hookSessionStart(root string) error {
+	return hookSessionStartContext(context.Background(), root)
+}
+
+// hookSessionStartContext shows project structure, starts daemon, and shows hub
+// warnings. Past ctx's deadline it starts no more work and prints what it has.
+func hookSessionStartContext(ctx context.Context, root string) error {
 	fmt.Print(SessionStartNotice)
 	// Handle meta-repo: parent directory containing child git repos.
 	// Check this before the git guard so that non-repo parent directories
 	// still get multi-repo context.
 	childRepos := findChildRepos(root)
 	if len(childRepos) > 1 {
-		return hookSessionStartMultiRepo(root, childRepos)
+		return hookSessionStartMultiRepo(ctx, root, childRepos)
 	}
 
 	// Guard: require git repo for single-repo analysis
@@ -448,16 +450,29 @@ func hookSessionStart(root string) error {
 	// Check for previous session context before starting new daemon
 	lastSessionEvents := getLastSessionEvents(root)
 
-	ensureSessionDaemon(root, hookSessionIDFromStdin())
+	// A host that keeps stdin open must not spend the time the map needs.
+	stdinCtx, cancelStdin := context.WithTimeout(ctx, hookStdinWait)
+	sessionID, _ := hookSessionIDFromStdinContext(stdinCtx)
+	cancelStdin()
+	// Before the daemon starts: its graph is reusable only when both sides
+	// read the same filters.
+	configCtx, cancelConfig := partOfRemaining(ctx)
+	within(configCtx, func() []scanner.FileInfo { return RefreshAutoConfig(root) })
+	cancelConfig()
+	ensureSessionDaemon(root, sessionID)
 
-	fileCount := 0
-	fileCountKnown := false
-	state := watch.ReadState(root)
-	if state == nil && watch.IsRunning(root) {
-		state = waitForDaemonState(root, 2*time.Second)
-	}
-	fileCount, fileCountKnown = configuredStateFileCount(root, state)
 	projCfg := config.Load(root)
+	view := scanTreeView(ctx, root, projCfg)
+	fileCount, fileCountKnown := 0, view != nil
+	if view != nil {
+		fileCount = len(view.project.Files)
+		hubCtx, cancelHubs := partOfRemaining(ctx)
+		view.addHubs(hubCtx)
+		cancelHubs()
+		countCtx, cancelCount := partOfRemaining(ctx)
+		view.addLineCounts(countCtx)
+		cancelCount()
+	}
 	structureBudget := projCfg.SessionStartOutputBytes()
 	maxHubs := projCfg.HubDisplayLimit()
 
@@ -476,7 +491,11 @@ func hookSessionStart(root string) error {
 	}
 
 	hubBlock, err := captureStdout(func() error {
-		// Show hub files (from daemon if running, otherwise fresh scan)
+		// The tree marks its own hubs and says why any are missing. Without
+		// a tree, only a list the daemon already has costs nothing.
+		if view != nil {
+			return nil
+		}
 		info := getHubInfo(root)
 		if info != nil && len(info.Hubs) > 0 {
 			fmt.Println("⚠️  High-impact files (hubs):")
@@ -492,8 +511,8 @@ func hookSessionStart(root string) error {
 				}
 				fmt.Printf("   ⚠️  HUB FILE: %s (imported by %s)\n", entry.Path, filesText(entry.Importers))
 			}
-		} else if shouldSkipHubAnalysis(fileCount, fileCountKnown) {
-			fmt.Printf("ℹ️  Hub analysis skipped for large repo (%d files)\n", fileCount)
+		} else {
+			fmt.Println("ℹ️  No hub list: " + hubsNotReady)
 		}
 		return nil
 	})
@@ -510,7 +529,9 @@ func hookSessionStart(root string) error {
 
 		// Show diff vs main only when we do not already have a recent structured handoff.
 		if !hasRecentHandoffChanges {
-			showDiffVsMain(root, fileCount, fileCountKnown, projCfg)
+			diffCtx, cancel := partOfRemaining(ctx)
+			defer cancel()
+			showDiffVsMain(diffCtx, root, fileCount, fileCountKnown, projCfg)
 		}
 
 		// Show last session context only when recent handoff is unavailable/incomplete.
@@ -530,80 +551,73 @@ func hookSessionStart(root string) error {
 	if projCfg.Depth > 0 {
 		depth = projCfg.Depth
 	}
-	exe, exeErr := os.Executable()
-	rendered := map[string]string{}
-	renderTreeAt := func(depth int, lean string) string {
-		key := strconv.Itoa(depth) + "/" + lean
-		if out, ok := rendered[key]; ok {
-			return out
-		}
-		if exeErr != nil {
-			return ""
-		}
-		out, _ := renderTreeSubprocess(context.Background(), exe, root, projCfg, depth, lean, os.Stderr)
-		rendered[key] = out + "\n"
-		return rendered[key]
-	}
-
-	// A tree with its own hub legend already marks every hub with its count;
-	// the hook's hub list would state them twice.
-	if !treeStatesHubs(renderTreeAt(depth, "")) {
-		trailer = hubBlock + trailer
+	maxBytes := sessionStartOutputCap()
+	if view == nil {
+		// The notice goes with the header so that no cut can drop it.
+		header += topLevelNotice
+		entries := topLevelEntries(root, projCfg)
+		fmt.Print(fitSessionStart(header, hubBlock+trailer, 1, structureBudget, maxBytes, func(int) string { return entries }))
+		return nil
 	}
 	// Spend the budget on file names first: shed the tree's extras at full
 	// depth before fitSessionStart gives up depth.
-	maxBytes := sessionStartOutputCap()
 	treeBudget := min(structureBudget, maxBytes-len(header)-len(cutAtLine(trailer, maxBytes/2, "... (truncated to fit the hook output cap)\n")))
-	lean := pickTreeLean(func(level string) string { return renderTreeAt(depth, level) }, treeBudget)
-	renderTree := func(depth int) string { return renderTreeAt(depth, lean) }
-
-	fmt.Print(fitSessionStart(header, trailer, depth, structureBudget, maxBytes, renderTree))
+	lean := pickTreeLean(func(level string) string { return view.at(depth, level) }, treeBudget)
+	fmt.Print(fitSessionStart(header, trailer, depth, structureBudget, maxBytes, func(depth int) string { return view.at(depth, lean) }))
 
 	return nil
 }
 
-// renderTreeSubprocess renders `codemap --depth N` for root in a child
-// process with the project's filters and the given lean level.
-func renderTreeSubprocess(ctx context.Context, exe, root string, projCfg config.ProjectConfig, depth int, lean string, stderr io.Writer) (string, error) {
-	args := projectpath.PrependSetupRootArgs("--depth", strconv.Itoa(depth))
-	if len(projCfg.Only) > 0 {
-		args = append(args, "--only", strings.Join(projCfg.Only, ","))
-	}
-	if len(projCfg.Exclude) > 0 {
-		args = append(args, "--exclude", strings.Join(projCfg.Exclude, ","))
-	}
-	args = append(args, root)
-	cmd := exec.CommandContext(ctx, exe, args...)
-	if lean == "" {
-		lean = treeLeanNone
-	}
-	cmd.Env = append(os.Environ(), TreeLeanEnv+"="+lean)
-	var buf strings.Builder
-	cmd.Stdout = &buf
-	cmd.Stderr = stderr
-	err := cmd.Run()
-	return buf.String(), err
-}
+// hookStdinWait bounds the wait for a hook's payload. Hosts write it before
+// the hook starts, so only a host that never sends one waits this long.
+const hookStdinWait = time.Second
+
+// topLevelNotice says that the tree is missing and how to get it.
+const topLevelNotice = "(top-level entries only: the tree was not ready within the hook's time limit; run `codemap .` for it)\n\n"
+
+// killedRenderWait bounds the wait for a child stopped by its context: a
+// process it started can still hold its output open.
+const killedRenderWait = 100 * time.Millisecond
 
 // subagentStartCap bounds the subagent orientation block.
 const subagentStartCap = 2500
 
 // subagentStartTimeout bounds the wait for a cache-miss render; past it the
-// subagent gets no block and the background render fills the cache for later.
+// subagent gets the directories without hubs, and the background render fills
+// the cache for later.
 const subagentStartTimeout = 3 * time.Second
 
 // renderSubagentBlock renders the orientation block; tests replace it.
 var renderSubagentBlock = func(ctx context.Context, root string) (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
+	within(ctx, func() []scanner.FileInfo { return RefreshAutoConfig(root) })
+	view := scanTreeView(ctx, root, config.Load(root))
+	if view != nil {
+		view.addHubs(ctx)
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	tree, err := renderTreeSubprocess(ctx, exe, root, config.Load(root), 1, TreeLeanDirsOnly, io.Discard)
-	if err != nil {
-		return "", err
+	if view == nil {
+		return "", errors.New("scan failed")
 	}
+	return subagentBlock(view), nil
+}
+
+// renderSubagentFallback is the block without hubs, which needs no dependency
+// graph, or the top-level entries when even the scan outlasts ctx. Both say
+// what is missing. Tests replace it.
+var renderSubagentFallback = func(ctx context.Context, root string) string {
+	cfg := config.Load(root)
+	if view := scanTreeView(ctx, root, cfg); view != nil {
+		return subagentBlock(view)
+	}
+	header := "📍 codemap orientation:\n" + topLevelNotice
+	return header + cutAtLine(topLevelEntries(root, cfg), subagentStartCap-len(header), "")
+}
+
+func subagentBlock(view *treeView) string {
 	header := "📍 codemap orientation: top-level directories (⭐️ marks hubs), then the hub list. Run `codemap .` for the full tree.\n"
-	return fitSubagentStart(header, tree, subagentStartCap), nil
+	return fitSubagentStart(header, view.at(1, treeLeanDirsOnly), subagentStartCap)
 }
 
 // hookSubagentStart orients a subagent, which never gets SessionStart: the
@@ -612,13 +626,14 @@ var renderSubagentBlock = func(ctx context.Context, root string) (string, error)
 // ponytail: cached per HEAD, so a new top-level directory shows only after
 // the next commit; key on a tree listing hash if that ever matters.
 func hookSubagentStart(root string, budget time.Duration) error {
-	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
-		var payload struct {
-			Cwd string `json:"cwd"`
-		}
-		if input, err := io.ReadAll(os.Stdin); err == nil && json.Unmarshal(input, &payload) == nil && payload.Cwd != "" {
-			root = payload.Cwd
-		}
+	started := time.Now()
+	stdinCtx, cancel := context.WithTimeout(context.Background(), min(hookStdinWait, budget/2))
+	defer cancel()
+	var payload struct {
+		Cwd string `json:"cwd"`
+	}
+	if input, err := readHookPayload(stdinCtx); err == nil && json.Unmarshal(input, &payload) == nil && payload.Cwd != "" {
+		root = payload.Cwd
 	}
 	resolved, found, err := ResolveNearestGitRoot(root)
 	if err != nil || !found {
@@ -627,7 +642,7 @@ func hookSubagentStart(root string, budget time.Duration) error {
 	if root, err = ValidateProjectPath(resolved); err != nil {
 		return err
 	}
-	fmt.Print(subagentStartBlock(root, budget))
+	fmt.Print(subagentStartBlock(root, budget-time.Since(started)))
 	return nil
 }
 
@@ -655,26 +670,16 @@ func fitSubagentStart(header, tree string, maxBytes int) string {
 	return header + strings.Join(lines[:kept], "") + marker(len(lines)-kept) + trailer
 }
 
-// TreeLeanEnv tells a tree render to shed extras: "1" cuts the hub list to
-// three, "2" also drops line counts. TreeLeanDirsOnly keeps only directory
-// lines and the full hub list, with no line counts. Hooks always set it ("0"
-// sheds nothing), so a tree that sees it set is rendering for an agent and
-// leaves out human-only lines such as the auto filter note.
-const (
-	TreeLeanEnv      = "CODEMAP_TREE_LEAN"
-	TreeLeanDirsOnly = "dirs"
-	treeLeanNone     = "0"
-)
+// Lean levels shed a tree's extras to fit a hook's cap: "" sheds nothing, "1"
+// cuts the hub list to three, "2" also drops line counts. treeLeanDirsOnly
+// keeps only directory lines and the full hub list, with no line counts.
+const treeLeanDirsOnly = "dirs"
 
 // Markers of the tree's own hub trailer (render/tree_compact.go).
 const (
 	treeHubLegend   = "⭐️ ←N = "
 	treeNoHubLegend = "No ⭐️ hub marks:"
 )
-
-func treeStatesHubs(tree string) bool {
-	return strings.Contains(tree, treeHubLegend) || strings.Contains(tree, treeNoHubLegend)
-}
 
 // pickTreeLean returns the richest lean level whose render fits budget, or
 // the leanest when none does (depth is cut after that).
@@ -747,7 +752,7 @@ func cutAtLine(s string, maxBytes int, suffix string) string {
 
 // showDiffVsMain shows files changed on this branch vs main.
 // For large/unknown repos, uses lightweight git output to avoid expensive scans.
-func showDiffVsMain(root string, fileCount int, fileCountKnown bool, projCfg config.ProjectConfig) {
+func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKnown bool, projCfg config.ProjectConfig) {
 	// Check if we're on a branch other than main
 	branchCmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
 	branchCmd.Dir = root
@@ -786,7 +791,8 @@ func showDiffVsMain(root string, fileCount int, fileCountKnown bool, projCfg con
 		args = append(args, "--exclude", strings.Join(projCfg.Exclude, ","))
 	}
 	args = append(args, root)
-	cmd := exec.Command(exe, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.WaitDelay = killedRenderWait
 	captureLimit := diffBudget + diffCaptureSlackBytes
 	if captureLimit < diffBudget {
 		captureLimit = diffBudget
@@ -795,6 +801,11 @@ func showDiffVsMain(root string, fileCount int, fileCountKnown bool, projCfg con
 	cmd.Stdout = buf
 	cmd.Stderr = os.Stderr
 	cmd.Run()
+	if ctx.Err() != nil {
+		fmt.Println("   (impact analysis not ready within the hook's time limit; run `codemap --diff` for it)")
+		showLightweightDiffVsMain(root)
+		return
+	}
 
 	output := buf.String()
 	if len(output) > diffBudget || buf.Truncated() {
@@ -805,20 +816,6 @@ func showDiffVsMain(root string, fileCount int, fileCountKnown bool, projCfg con
 		)
 	}
 	fmt.Print(output)
-}
-
-func configuredStateFileCount(root string, state *watch.State) (int, bool) {
-	if count, ok := state.ConfiguredCount(); ok {
-		return count, true
-	}
-	if state == nil {
-		return 0, false
-	}
-	files, err := scanner.ScanConfiguredFiles(context.Background(), root, scanner.NewGitIgnoreCache(root))
-	if err != nil {
-		return 0, false
-	}
-	return len(files), true
 }
 
 func shouldSkipHubAnalysis(fileCount int, fileCountKnown bool) bool {
@@ -1599,7 +1596,7 @@ func emitRouteMarker(matches []subsystemRouteMatch) {
 func showSessionProgress(root, sessionID string) {
 	edits := loadAgentEdits(root, time.Now().Add(-agentEditRecency))
 	if sessionPaths := edits.bySession[sessionID]; len(sessionPaths) > 0 {
-		info := getHubInfoNoFallback(root)
+		info := getHubInfo(root)
 		hubEdits := 0
 		for path := range sessionPaths {
 			if info != nil && info.isHub(path) {
@@ -1637,7 +1634,7 @@ func hookPreCompact(root string) error {
 		return err
 	}
 
-	info := getHubInfoNoFallback(root)
+	info := getHubInfo(root)
 	if info == nil || len(info.Hubs) == 0 {
 		return nil
 	}
@@ -1768,7 +1765,7 @@ func hookSessionStopContext(ctx context.Context, root string, out io.Writer) err
 			return nil
 		}
 
-		info := getHubInfoNoFallback(root)
+		info := getHubInfo(root)
 
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, "Files modified:")
@@ -1935,18 +1932,24 @@ func gitSymbolicRefContext(ctx context.Context, root, ref string) (string, bool)
 	return value, true
 }
 
-func hookSessionIDFromStdin() string {
-	sessionID, _ := hookSessionIDFromStdinContext(context.Background())
-	return sessionID
+func hookSessionIDFromStdinContext(ctx context.Context) (string, error) {
+	input, err := readHookPayload(ctx)
+	if err != nil {
+		return "", err
+	}
+	return sessionIDFromHookInput(input), nil
 }
 
-func hookSessionIDFromStdinContext(ctx context.Context) (string, error) {
+// readHookPayload returns the JSON object a host wrote to stdin, as soon as it
+// is complete: the host may keep the pipe open. Empty or invalid input is nil;
+// the only error is ctx's.
+func readHookPayload(ctx context.Context) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	info, err := os.Stdin.Stat()
 	if err == nil && info.Mode()&os.ModeCharDevice != 0 {
-		return "", nil
+		return nil, nil
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := os.Stdin.SetReadDeadline(deadline); err == nil {
@@ -1956,32 +1959,31 @@ func hookSessionIDFromStdinContext(ctx context.Context) (string, error) {
 	// Pipes refuse read deadlines on Windows, so the read runs aside and the
 	// context bounds it; a reader left blocked there ends with the process.
 	type stdinResult struct {
-		input []byte
+		input json.RawMessage
 		err   error
 	}
 	results := make(chan stdinResult, 1)
 	stdin := os.Stdin // captured: a late reader must not race a caller swapping os.Stdin
 	go func() {
-		input, err := io.ReadAll(stdin)
+		var input json.RawMessage
+		err := json.NewDecoder(stdin).Decode(&input)
 		results <- stdinResult{input, err}
 	}()
-	var input []byte
 	select {
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return nil, ctx.Err()
 	case result := <-results:
-		input, err = result.input, result.err
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if errors.Is(result.err, os.ErrDeadlineExceeded) {
+			return nil, context.DeadlineExceeded
+		}
+		if result.err != nil {
+			return nil, nil
+		}
+		return result.input, nil
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", ctxErr
-	}
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return "", context.DeadlineExceeded
-	}
-	if err != nil || len(strings.TrimSpace(string(input))) == 0 {
-		return "", nil
-	}
-	return sessionIDFromHookInput(input), nil
 }
 
 // sessionIDFromHookInput extracts the agent session id from a raw hook payload.
@@ -2352,7 +2354,7 @@ func checkFileImportersWithPhase(root, filePath, phase string) error {
 	if !inRoot {
 		return nil
 	}
-	info := getHubInfoNoFallback(root)
+	info := getHubInfo(root)
 	if info == nil {
 		return nil // silently skip if deps unavailable
 	}
@@ -2472,7 +2474,7 @@ func findChildRepos(root string) []string {
 
 // hookSessionStartMultiRepo handles meta-repos containing multiple child repos.
 // Every emitted byte counts against sessionStartOutputCap, the host hook limit.
-func hookSessionStartMultiRepo(root string, childRepos []string) error {
+func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []string) error {
 	exe, err := hookExecutablePath()
 	if err != nil {
 		return err
@@ -2492,6 +2494,10 @@ func hookSessionStartMultiRepo(root string, childRepos []string) error {
 	fmt.Fprintf(&out, "📍 Multi-Repo Project Context:\n   %d repositories in %s\n\n", len(childRepos), filepath.Base(root))
 
 	for i, repo := range childRepos {
+		if ctx.Err() != nil {
+			fmt.Fprintf(&out, "   ... and %d more repos (hook time limit reached; run `codemap .` in each)\n", len(childRepos)-i)
+			break
+		}
 		repoPath := filepath.Join(root, repo)
 		projCfg := config.Load(repoPath)
 		hint, err := captureStdout(func() error {
@@ -2533,7 +2539,10 @@ func hookSessionStartMultiRepo(root string, childRepos []string) error {
 		buf := newCappedStringWriter(budget + diffCaptureSlackBytes)
 		cmd.Stdout = buf
 		cmd.Stderr = os.Stderr
-		cmd.Run()
+		if runUntil(ctx, cmd) {
+			out.WriteString(hint + fmt.Sprintf("   %s: tree not ready within the hook's time limit; run `codemap %s`\n\n", repo, repo))
+			continue
+		}
 
 		output := buf.String()
 		if len(output) > budget || buf.Truncated() {

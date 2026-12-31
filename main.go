@@ -657,7 +657,7 @@ func main() {
 		os.Exit(1)
 	}
 	autoNote := ""
-	if autoFilter && os.Getenv(cmd.TreeLeanEnv) == "" {
+	if autoFilter {
 		autoNote = cmd.AutoFilterNote(projCfg, gitListed)
 	}
 	var scanBound *scanner.ScanBound
@@ -707,16 +707,9 @@ func main() {
 		render.Skyline(os.Stdout, project, *animateMode)
 	} else {
 		if diffInfo == nil {
-			project.Hubs, project.HubNote = treeHubs(absRoot, len(files), filters)
-			project.UntrackedDirs = untrackedDirs(root)
-			lean := os.Getenv(cmd.TreeLeanEnv)
-			project.DirsOnly = lean == cmd.TreeLeanDirsOnly
-			if lean != "2" && !project.DirsOnly {
-				project.LineCounts = countLines(absRoot, files)
-			}
-			if lean == "1" || lean == "2" {
-				project.HubListMax = 3
-			}
+			project.Hubs, project.HubNote = cmd.TreeHubs(context.Background(), absRoot, len(files), filters)
+			project.UntrackedDirs = cmd.UntrackedDirs(root)
+			project.LineCounts = cmd.CountLines(absRoot, files)
 		}
 		// The cap is for agents and other captured output. A person can scroll,
 		// and naming a depth asks for that tree, whatever its size.
@@ -985,6 +978,7 @@ func runWatchMode(root string, verbose bool) {
 	fmt.Println("codemap watch - Live code graph daemon")
 	fmt.Println()
 
+	cmd.RefreshAutoConfig(root)
 	daemon, err := newWatchProcess(root, verbose)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -1437,6 +1431,9 @@ func runDaemon(root string) (runErr error) {
 		publish(errDaemonAlreadyRunning)
 		return nil
 	}
+	// The tree and the hooks read this config; a daemon that built its graph
+	// without it would have the graph rejected by both for its whole life.
+	cmd.RefreshAutoConfig(root)
 	daemon, err := newWatchProcess(root, false)
 	if err != nil {
 		_ = watch.RemoveProcessPID(root, os.Getpid())

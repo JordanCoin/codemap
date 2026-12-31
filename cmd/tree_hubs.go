@@ -1,4 +1,4 @@
-package main
+package cmd
 
 import (
 	"context"
@@ -15,10 +15,13 @@ import (
 	"codemap/watch"
 )
 
-// treeHubs ranks hubs for the tree's star marks: the daemon's validated graph
+// buildTreeGraph builds the graph TreeHubs reads; tests replace it.
+var buildTreeGraph = scanner.BuildFileGraph
+
+// TreeHubs ranks hubs for the tree's star marks: the daemon's validated graph
 // when it was built with the same filters, else a fresh scan. The note says
 // why hubs are missing or partial; it is empty for a complete graph.
-func treeHubs(root string, fileCount int, filters scanner.Filters) ([]scanner.HubEntry, string) {
+func TreeHubs(ctx context.Context, root string, fileCount int, filters scanner.Filters) ([]scanner.HubEntry, string) {
 	cfg := config.Load(root)
 	var fg *scanner.FileGraph
 	if slices.Equal(filters.Only, cfg.Only) && slices.Equal(filters.Exclude, cfg.Exclude) {
@@ -29,10 +32,15 @@ func treeHubs(root string, fileCount int, filters scanner.Filters) ([]scanner.Hu
 			return nil, fmt.Sprintf("%d files is above the %d-file graph limit; run codemap --deps", fileCount, limits.LargeRepoFileCount)
 		}
 		var err error
-		if fg, err = scanner.BuildFileGraph(context.Background(), root, filters); err != nil {
+		if fg, err = buildTreeGraph(ctx, root, filters); err != nil {
 			return nil, "dependency graph unavailable: " + err.Error()
 		}
 	}
+	return rankHubs(fg)
+}
+
+// rankHubs orders fg's hubs for the tree, with the note TreeHubs documents.
+func rankHubs(fg *scanner.FileGraph) ([]scanner.HubEntry, string) {
 	coverage := fg.Coverage.EffectiveStatus()
 	if coverage == analysis.CoverageUnavailable {
 		return nil, "dependency graph unavailable: " + strings.Join(fg.Coverage.Notes, "; ")
@@ -48,9 +56,9 @@ func treeHubs(root string, fileCount int, filters scanner.Filters) ([]scanner.Hu
 	return hubs, ""
 }
 
-// untrackedDirs returns the directories under root that git reports as
+// UntrackedDirs returns the directories under root that git reports as
 // wholly untracked, as slash paths relative to root. Not a git repo: nil.
-func untrackedDirs(root string) map[string]bool {
+func UntrackedDirs(root string) map[string]bool {
 	cmd := exec.Command("git", "ls-files", "--others", "--exclude-standard", "--directory", "-z")
 	cmd.Dir = root
 	out, err := cmd.Output()

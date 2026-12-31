@@ -571,7 +571,7 @@ func TestNoUsableStateDirIsQuiet(t *testing.T) {
 	}
 }
 
-// V4: a hook timeout that ends the process before the render still leaves
+// V4: a hook whose time runs out before the render says so, and leaves
 // the background render running, which fills the cache and drops its lock.
 // The render is held back past the hook's budget, so the slow path does not
 // depend on how fast this machine renders.
@@ -580,7 +580,7 @@ func TestSubagentStartTimeoutStillFillsTheCache(t *testing.T) {
 	cache := t.TempDir()
 	env := append(homeEnv(cache), "CODEMAP_HOOK_TIMEOUT=200ms", "CODEMAP_TEST_SUBAGENT_RENDER_DELAY=2s")
 	out, err := codemapIn(t, root, env, `{"cwd":"`+filepath.ToSlash(root)+`"}`, "hook", "subagent-start")
-	if err != nil || out != "" {
+	if err != nil || !strings.Contains(out, "not ready within the hook's time limit") {
 		t.Fatalf("timed-out subagent-start: %v %q", err, out)
 	}
 	deadline := time.Now().Add(20 * time.Second)
@@ -655,8 +655,8 @@ func TestAutoConfigSurvivesTheScanBound(t *testing.T) {
 	}
 }
 
-// The auto filter note is for a person reading `codemap .`: never in JSON,
-// any lean render, or a hook's context.
+// The auto filter note is for a person reading `codemap .`: never in JSON
+// or a hook's context.
 func TestAutoFilterNoteStaysOutOfAgentOutput(t *testing.T) {
 	root := stateFixture(t)
 	env := homeEnv(t.TempDir())
@@ -664,18 +664,8 @@ func TestAutoFilterNoteStaysOutOfAgentOutput(t *testing.T) {
 	if out, _ := codemapIn(t, root, env, "", "."); !strings.Contains(out, "auto filter: only go") {
 		t.Fatalf("human tree has no auto filter note (docs/x.md is hidden):\n%s", out)
 	}
-	runs := map[string][]string{"json": {"--json", "."}}
-	for _, lean := range []string{"0", "1", "2", "dirs"} {
-		runs["lean "+lean] = []string{"."}
-	}
-	for name, args := range runs {
-		runEnv := env
-		if strings.HasPrefix(name, "lean ") {
-			runEnv = append(append([]string{}, env...), "CODEMAP_TREE_LEAN="+strings.TrimPrefix(name, "lean "))
-		}
-		if out, _ := codemapIn(t, root, runEnv, "", args...); strings.Contains(out, "auto filter") {
-			t.Fatalf("%s output carries the auto filter note:\n%s", name, out)
-		}
+	if out, _ := codemapIn(t, root, env, "", "--json", "."); strings.Contains(out, "auto filter") {
+		t.Fatalf("--json output carries the auto filter note:\n%s", out)
 	}
 	for _, hook := range []struct{ name, stdin string }{
 		{"subagent-start", `{"cwd":"` + filepath.ToSlash(root) + `"}`},

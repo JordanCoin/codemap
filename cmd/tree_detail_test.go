@@ -1,4 +1,4 @@
-package main
+package cmd
 
 import (
 	"os"
@@ -23,14 +23,14 @@ func TestCountLinesPhysicalLinesSkippingBinaryAndAssets(t *testing.T) {
 		write("blob.dat", "x\x00y\n"),
 		write("pic.png", "not\nreally\n"),
 	}
-	got := countLines(root, files)
+	got := CountLines(root, files)
 	want := map[string]int{"a.go": 2, "b.go": 2, "empty.go": 0}
 	if len(got) != len(want) {
-		t.Fatalf("countLines = %v, want %v", got, want)
+		t.Fatalf("CountLines = %v, want %v", got, want)
 	}
 	for k, v := range want {
 		if got[k] != v {
-			t.Fatalf("countLines = %v, want %v", got, want)
+			t.Fatalf("CountLines = %v, want %v", got, want)
 		}
 	}
 }
@@ -44,7 +44,7 @@ func TestCountLinesSkipsSymlinkOutsideRoot(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, "link.go")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	got := countLines(root, []scanner.FileInfo{{Path: "link.go", Ext: ".go", Size: 4}})
+	got := CountLines(root, []scanner.FileInfo{{Path: "link.go", Ext: ".go", Size: 4}})
 	if _, counted := got["link.go"]; counted {
 		t.Fatalf("symlink counted: %v", got)
 	}

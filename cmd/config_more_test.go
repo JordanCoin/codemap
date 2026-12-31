@@ -259,7 +259,8 @@ func TestEnsureAutoConfigStaysOutOfTheRepo(t *testing.T) {
 }
 
 // Hooks never run a scan to compute the auto config: with none stored they
-// use defaults, and the tree the session-start subprocess runs stores it.
+// use defaults. Session-start stores it from git's file list, before it starts
+// the daemon.
 func TestHooksNeverScanForTheAutoConfig(t *testing.T) {
 	root := makeRepoOnBranch(t, "main")
 	mustWriteConfigFixture(t, filepath.Join(root, "main.go"), "package main\n")
@@ -271,20 +272,20 @@ func TestHooksNeverScanForTheAutoConfig(t *testing.T) {
 
 	edit := `{"session_id":"s","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(root, "main.go")) + `"}}`
 	for _, step := range []struct{ hook, stdin string }{
-		{"session-start", `{"session_id":"s"}`},
 		{"prompt-submit", `{"session_id":"s","prompt":"fix main.go"}`},
 		{"pre-edit", edit},
 		{"post-edit", edit},
 		{"pre-compact", `{"session_id":"s"}`},
 		{"session-stop", `{"session_id":"s"}`},
+		{"session-start", `{"session_id":"s"}`},
 	} {
 		withStdinInput(t, step.stdin, func() { captureOutput(func() { _ = RunHook(step.hook, root) }) })
+		if _, err := os.Stat(config.AutoConfigPath(root)); os.IsNotExist(err) != (step.hook != "session-start") {
+			t.Fatalf("after %s, stored auto config: %v", step.hook, err)
+		}
 	}
 	if scans != 0 {
 		t.Fatalf("hooks ran %d config scan(s)", scans)
-	}
-	if _, err := os.Stat(config.AutoConfigPath(root)); !os.IsNotExist(err) {
-		t.Fatalf("a hook stored an auto config: %v", err)
 	}
 }
 
