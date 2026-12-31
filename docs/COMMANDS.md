@@ -78,7 +78,7 @@ subdirectory; relative setup paths resolve from the project root.
 | `--debug` | Show scanner and path diagnostics |
 | `--color <mode>` | `auto` (default): ANSI colour only when stdout is a terminal and `NO_COLOR` is unset; `always` keeps colour when piping into `less -R`; `never` turns it off |
 
-> Flags come before the path/URL: `codemap --json github.com/user/repo`
+> Flags can come before or after the path/URL: `codemap . --deps` and `codemap --deps .` are the same
 
 **Pattern matching** needs no quotes: `.png` matches any `.png` file, `Fonts` matches any `/Fonts/` directory, `*Test*` is a glob.
 

@@ -309,7 +309,8 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Run 'codemap --help' for usage.")
 	}
-	flag.Parse()
+	// flag.CommandLine exits on a bad flag, so there is no error to handle.
+	positionals, _ := cmd.ParseInterspersed(flag.CommandLine, os.Args[1:])
 	refExplicit, depthExplicit := false, false
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -383,7 +384,7 @@ func main() {
 		fmt.Println("  codemap https://github.com/user/repo")
 		fmt.Println("  codemap gitlab.com/user/repo    # GitLab repo")
 		fmt.Println()
-		fmt.Println("Note: Flags must come before the path/URL.")
+		fmt.Println("Note: Flags can come before or after the path/URL.")
 		fmt.Println()
 		fmt.Println("Hooks (for Claude Code and Codex integration):")
 		fmt.Println("  codemap hook session-start      # Show project context (starts the watch daemon)")
@@ -432,7 +433,11 @@ func main() {
 	if *fileTarget == "" {
 		fileTarget = fileMode
 	}
-	root, importer, err := resolveImportersInvocation(flag.Arg(0), *fileTarget, projectRootExplicit)
+	rootArg := ""
+	if len(positionals) > 0 {
+		rootArg = positionals[0]
+	}
+	root, importer, err := resolveImportersInvocation(rootArg, *fileTarget, projectRootExplicit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(2)
@@ -1281,7 +1286,8 @@ func runHandoffSubcommand(args []string) {
 	deltaOnly := fs.Bool("delta", false, "Render only the recent delta layer")
 	detailPath := fs.String("detail", "", "Load full detail for a changed file path from handoff delta")
 	noSave := fs.Bool("no-save", false, "Do not persist generated handoff artifact")
-	if err := fs.Parse(args); err != nil {
+	positionals, err := cmd.ParseInterspersed(fs, args)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
@@ -1291,8 +1297,8 @@ func runHandoffSubcommand(args []string) {
 	}
 
 	root := "."
-	if fs.NArg() > 0 {
-		root = fs.Arg(0)
+	if len(positionals) > 0 {
+		root = positionals[0]
 	}
 
 	absRoot, err := filepath.Abs(root)
