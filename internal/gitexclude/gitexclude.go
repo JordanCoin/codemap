@@ -1,6 +1,6 @@
 // Package gitexclude keeps an in-repo .codemap/ out of `git status` without
 // touching the repo's own ignore files: .codemap/ carries its own .gitignore
-// that leaves only config.json and skills/ committable.
+// that leaves only config.json, the boundaries files and skills/ committable.
 package gitexclude
 
 import (
@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"codemap/internal/runtimefile"
@@ -45,6 +46,10 @@ func InfoExcludePath(root string) (string, error) {
 	return filepath.Join(commonDir, "info", "exclude"), nil
 }
 
+// ignoreRule splits check-ignore's <source>:<line>:<pattern>. A Windows source
+// has a colon of its own.
+var ignoreRule = regexp.MustCompile(`^.*?:\d+:(.*)$`)
+
 // CheckIgnored reports whether git would ignore path at root and, if so, the
 // <source>:<line>:<pattern> rule that matched, across every ignore source
 // (tracked .gitignore, local exclude, global excludes, parent repos).
@@ -56,6 +61,10 @@ func CheckIgnored(root, path string) (bool, string, error) {
 		line := strings.TrimSpace(string(out))
 		if i := strings.IndexByte(line, '\t'); i >= 0 {
 			line = line[:i]
+		}
+		// With -v git also exits 0 when the last matching rule is a "!" one.
+		if rule := ignoreRule.FindStringSubmatch(line); rule != nil && strings.HasPrefix(rule[1], "!") {
+			return false, "", nil
 		}
 		return true, line, nil
 	}
@@ -84,11 +93,13 @@ func LocalEntry(root string) (string, bool, error) {
 }
 
 // StateIgnore is the .codemap/.gitignore codemap writes: machine state stays
-// out of git while config.json and skills/ stay committable.
+// out of git while config.json, the boundaries files and skills/ stay committable.
 const StateIgnore = `# Written by codemap. Machine state stays out of git; config and skills can be committed.
 *
 !.gitignore
 !config.json
+!boundaries.json
+!boundaries-baseline.json
 !skills/
 !skills/**
 `

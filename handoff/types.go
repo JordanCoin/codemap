@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	SchemaVersion  = 1
-	DefaultBaseRef = "main"
-	DefaultSince   = 6 * time.Hour
+	SchemaVersion = 1
+	DefaultSince  = 6 * time.Hour
 )
 
 // HubSummary captures stable hub metadata for prefix context.

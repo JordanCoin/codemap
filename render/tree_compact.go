@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	pathpkg "path"
@@ -21,6 +22,31 @@ type treeMarks struct {
 	untracked map[string]bool
 	lines     map[string]int
 	dirsOnly  bool
+	// distinct holds every directory that is or contains a hub or an untracked
+	// directory. Folding one into its siblings would hide that mark.
+	distinct map[string]bool
+	treeCuts
+	// shared marks the contents of a folded group: sizes and line counts would
+	// be one member's, so they are left out.
+	shared bool
+}
+
+// treeCuts is how TreeWithin shapes a tree to its budget; zero cuts nothing.
+type treeCuts struct {
+	foldTests bool            // print each tests tree as one line
+	open      map[string]bool // directories at the depth limit to open one more level
+	// onCut receives each directory the depth limit closed and the size its
+	// listing would add.
+	onCut func(path string, size int)
+}
+
+// stats is countAndSize, or the count alone for contents several directories
+// share.
+func (m *treeMarks) stats(count int, size int64) string {
+	if m.shared {
+		return plural(count, "file", "files")
+	}
+	return countAndSize(count, size)
 }
 
 func newTreeMarks(project scanner.Project) *treeMarks {
@@ -31,6 +57,21 @@ func newTreeMarks(project scanner.Project) *treeMarks {
 		} else {
 			m.hubFiles[h.Path] = h.Importers
 		}
+	}
+	m.distinct = map[string]bool{}
+	mark := func(path string) {
+		for ; path != "." && path != "/"; path = pathpkg.Dir(path) {
+			m.distinct[path] = true
+		}
+	}
+	for path := range m.hubFiles {
+		mark(pathpkg.Dir(path))
+	}
+	for path := range m.hubDirs {
+		mark(path)
+	}
+	for path := range m.untracked {
+		mark(path)
 	}
 	return m
 }
@@ -113,6 +154,11 @@ func printTreeNode(w io.Writer, node *treeNode, prefix string, isLast bool, mark
 		fileNodes = nil
 	}
 
+	var alike map[*treeNode][]*treeNode
+	if marks.compact && !marks.dirsOnly {
+		dirs, alike = foldAlikeDirs(dirs, marks)
+	}
+
 	for i, dir := range dirs {
 		isLastDir := i == len(dirs)-1 && len(fileNodes) == 0
 		connector := "├── "
@@ -120,6 +166,11 @@ func printTreeNode(w io.Writer, node *treeNode, prefix string, isLast bool, mark
 		if isLastDir {
 			connector = "└── "
 			newPrefix = prefix + "    "
+		}
+
+		if group := alike[dir]; group != nil {
+			printAlikeDirs(w, group, prefix+connector, newPrefix, isLastDir, marks, currentDepth, maxDepth)
+			continue
 		}
 
 		// Flatten single-child directories; an untracked one ends the chain.
@@ -143,8 +194,12 @@ func printTreeNode(w io.Writer, node *treeNode, prefix string, isLast bool, mark
 		if marks.compact && !marks.dirsOnly && len(current.children) == 1 {
 			f := onlyChild(current)
 			star, count := hubMark(marks.hubFiles[f.path])
-			fmt.Fprintf(w, "%s%s%s  %s%s/%s%s%s%s%s %s(%s)%s\n",
-				prefix, connector, BoldBlue, star, mergedName, Reset, GetFileColor(f.file.Ext), f.name, marks.loc(f.path)+count, Reset, Dim, formatSize(totalSize), Reset)
+			sizeNote := fmt.Sprintf(" %s(%s)%s", Dim, formatSize(totalSize), Reset)
+			if marks.shared {
+				sizeNote = ""
+			}
+			fmt.Fprintf(w, "%s%s%s  %s%s/%s%s%s%s%s%s\n",
+				prefix, connector, BoldBlue, star, mergedName, Reset, GetFileColor(f.file.Ext), f.name, marks.loc(f.path)+count, Reset, sizeNote)
 			continue
 		}
 
@@ -168,7 +223,7 @@ func printTreeNode(w io.Writer, node *treeNode, prefix string, isLast bool, mark
 			}
 		}
 
-		statsParts := []string{countAndSize(fileCount, totalSize)}
+		statsParts := []string{marks.stats(fileCount, totalSize)}
 		if commonExt != "" {
 			statsParts = append(statsParts, fmt.Sprintf("all %s", commonExt))
 		}
@@ -176,7 +231,14 @@ func printTreeNode(w io.Writer, node *treeNode, prefix string, isLast bool, mark
 		fmt.Fprintf(w, "%s%s%s  %s%s/%s%s %s(%s)%s\n",
 			prefix, connector, BoldBlue, star, mergedName, Reset, count, Dim, strings.Join(statsParts, ", "), Reset)
 
-		if maxDepth > 0 && currentDepth >= maxDepth {
+		if marks.foldTests && (isTestsTree(dir) || isTestsTree(current)) {
+			continue // its line already states the file count and size
+		}
+		childMax := maxDepth
+		if maxDepth > 0 && currentDepth >= maxDepth && marks.open[current.path] {
+			childMax = currentDepth + 1
+		}
+		if childMax > 0 && currentDepth >= childMax {
 			if marks.dirsOnly {
 				continue
 			}
@@ -204,11 +266,18 @@ func printTreeNode(w io.Writer, node *treeNode, prefix string, isLast bool, mark
 			if hiddenFiles > 0 {
 				parts = append(parts, plural(hiddenFiles, "file", "files"))
 			}
+			if marks.onCut != nil {
+				quiet := *marks
+				quiet.onCut = nil
+				var listing bytes.Buffer
+				printTreeNode(&listing, current, newPrefix, isLastDir, &quiet, currentDepth+1, currentDepth+1)
+				marks.onCut(current.path, visibleLen(listing.String()))
+			}
 			if len(parts) > 0 {
 				fmt.Fprintf(w, "%s└── %s... %s%s\n", newPrefix, Dim, strings.Join(parts, ", "), Reset)
 			}
 		} else {
-			printTreeNode(w, current, newPrefix, isLastDir, marks, currentDepth+1, maxDepth)
+			printTreeNode(w, current, newPrefix, isLastDir, marks, currentDepth+1, childMax)
 		}
 	}
 
@@ -553,9 +622,9 @@ func printHubTrailer(w io.Writer, project scanner.Project) {
 		width = max(width, len(fmt.Sprint(h.Importers)))
 	}
 	for _, h := range shown {
-		fmt.Fprintf(w, "  ←%*d  %s%s\n", width, h.Importers, h.Path, strings.Replace(locLabel(project.LineCounts, h.Path), " ", "  ", 1))
+		fmt.Fprintf(w, "  ←%*d  %s%s\n", width, h.Importers, displayPath(h.Path), strings.Replace(locLabel(project.LineCounts, h.Path), " ", "  ", 1))
 	}
-	fmt.Fprintf(w, "Next: codemap --deps · codemap --importers %s\n", project.Hubs[0].Files[0])
+	fmt.Fprintf(w, "Next: codemap --deps · codemap --importers %s\n", displayPath(project.Hubs[0].Files[0]))
 }
 
 const maxTrailerHubs = 10

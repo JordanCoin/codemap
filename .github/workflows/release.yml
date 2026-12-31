@@ -96,12 +96,24 @@ jobs:
         with:
           go-version: '1.21'
 
+      - name: Find the written release notes
+        id: notes
+        env:
+          TAG: ${{ needs.bump-version.outputs.new_tag || github.ref_name }}
+        run: |
+          out="$RUNNER_TEMP/release-notes.md"
+          ./scripts/release-notes.sh "$TAG" "$out"
+          if [ -f "$out" ]; then
+            echo "args=--release-notes=$out" >> "$GITHUB_OUTPUT"
+            cat "$out" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: latest
-          args: release --config .goreleaser.full.yml ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '--snapshot --clean' || '--clean' }}
+          args: release --config .goreleaser.full.yml ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '--snapshot --clean' || '--clean' }} ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.SCOOP_TOKEN }}

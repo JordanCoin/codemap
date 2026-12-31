@@ -20,14 +20,15 @@ func RunServe(args []string, root string) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	port := fs.Int("port", 9471, "Port to listen on")
 	host := fs.String("host", "127.0.0.1", "Host to bind to (default: localhost only)")
-	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+	positionals, err := ParseInterspersed(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
 		return
 	} else if err != nil {
 		os.Exit(1)
 	}
 
-	if fs.NArg() > 0 {
-		root = fs.Arg(0)
+	if len(positionals) > 0 {
+		root = positionals[0]
 	}
 
 	absRoot, _, err := ResolveNearestGitRoot(root)

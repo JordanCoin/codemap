@@ -73,6 +73,8 @@ func boundedProject(project scanner.Project) (scanner.Project, int) {
 	var omittedCount int
 	bounded.Files, omittedCount = boundedSlice(project.Files)
 	bounded.Impact, omittedCount = addBounded(project.Impact, omittedCount)
+	bounded.Deleted, omittedCount = addBounded(project.Deleted, omittedCount)
+	bounded.ChangedNotScanned, omittedCount = addBounded(project.ChangedNotScanned, omittedCount)
 	return bounded, omittedCount
 }
 

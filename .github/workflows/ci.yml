@@ -1,8 +1,8 @@
 name: CI
 
 on:
+  # No branch filter, so a pull request stacked on another one is tested too.
   pull_request:
-    branches: [main, master]
   push:
     branches: [main, master]
 
@@ -242,6 +242,11 @@ jobs:
           output=$(./codemap --deps .)
           echo "$output"
           echo "$output" | grep -q "Dependency Flow"
+
+      - name: Check codemap's own boundaries
+        # Rules: .codemap/boundaries.json. A rule that could not be checked
+        # fails too. To see why a rule exists: codemap check --explain <file>
+        run: ./codemap check --strict
 
       - name: Test with subdirectory
         run: |

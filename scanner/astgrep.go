@@ -704,6 +704,10 @@ func runAstGrepOnce(parent context.Context, root, binary string, args, paths []s
 	return matches, nil
 }
 
+// typeOnlyImport matches "import type X from", "import type {", "import type *"
+// and the export forms, but not a default import named type.
+var typeOnlyImport = regexp.MustCompile(`^(?:import|export)\s+type\s*(?:[{*]|\s[\w$]+\s+from\b)`)
+
 // analysesFromMatches groups ast-grep matches into one analysis per file.
 func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 	// Group matches by file
@@ -812,6 +816,7 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 			if members := pythonFromImportMembers(fileMap[relPath].Language, mod, m.Text); len(members) > 0 {
 				fileMap[relPath].Imports = append(fileMap[relPath].Imports, members...)
 				for _, member := range members {
+					fileMap[relPath].ImportSites = append(fileMap[relPath].ImportSites, ImportSite{Specifier: member, Line: m.Range.Start.Line + 1})
 					fileMap[relPath].References = append(fileMap[relPath].References, ImportReference{Path: member, Kind: pythonFromMember})
 				}
 				continue
@@ -821,6 +826,12 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 			// every aliased Python import was a missing edge.
 			if fileMap[relPath].Language == "python" {
 				mod, _, _ = strings.Cut(mod, " as ")
+			}
+			if mod != "" {
+				fileMap[relPath].ImportSites = append(fileMap[relPath].ImportSites, ImportSite{
+					Specifier: mod, Line: m.Range.Start.Line + 1,
+					TypeOnly: fileMap[relPath].Language == "typescript" && typeOnlyImport.MatchString(m.Text),
+				})
 			}
 			if mod != "" && fileMap[relPath].Language == "bash" {
 				if kind := bashDeferredKind(relPath, m.Text, mod); kind != "" {
@@ -1051,19 +1062,6 @@ const (
 	// resolver tries the submodule P.name, then P itself (#266).
 	pythonFromMember = "python-from-member"
 )
-
-// impactImports is every import a diff impact should match by name: the visible
-// list plus the shell words held back from it. A load counts wherever it is,
-// because a warning that names too much beats one that misses a bats helper.
-func (a FileAnalysis) impactImports() []string {
-	imports := a.Imports
-	for _, ref := range a.References {
-		if ref.Kind == bashDynamicImport || ref.Kind == bashHelperLoad {
-			imports = append(slices.Clip(imports), ref.Path)
-		}
-	}
-	return imports
-}
 
 // bashDeferredKind names the reference kind for a shell import the import list
 // must not carry, or "" for a literal one that belongs there.

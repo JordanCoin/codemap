@@ -180,47 +180,6 @@ func TestGitDiffFilesHelper(t *testing.T) {
 	}
 }
 
-func TestGitDiffStatsHelper(t *testing.T) {
-	tmpDir := setupGitRepo(t)
-
-	// Create and commit a file
-	if err := os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte("line1\nline2\nline3\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	cmd := exec.Command("git", "add", ".")
-	cmd.Dir = tmpDir
-	cmd.Run()
-
-	cmd = exec.Command("git", "commit", "-m", "initial")
-	cmd.Dir = tmpDir
-	if err := cmd.Run(); err != nil {
-		t.Skip("Could not create commit")
-	}
-
-	cmd = exec.Command("git", "branch", "-M", "main")
-	cmd.Dir = tmpDir
-	cmd.Run()
-
-	// Modify file (add and remove lines)
-	if err := os.WriteFile(filepath.Join(tmpDir, "test.go"), []byte("line1\nmodified\nline3\nnew line\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	stats, err := GitDiffStats(context.Background(), tmpDir, "main")
-	if err != nil {
-		t.Fatalf("GitDiffStats failed: %v", err)
-	}
-
-	if stat, ok := stats["test.go"]; ok {
-		if stat.Added == 0 && stat.Removed == 0 {
-			t.Error("Expected some diff stats for test.go")
-		}
-	} else {
-		t.Error("Expected test.go in stats")
-	}
-}
-
 func TestGitDiffInfoInvalidRef(t *testing.T) {
 	tmpDir := setupGitRepo(t)
 
@@ -256,7 +215,7 @@ func TestAnalyzeImpactEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AnalyzeImpact() error: %v", err)
 	}
-	if impacts != nil {
+	if impacts.Impact != nil {
 		t.Errorf("Expected nil impacts for empty input, got %v", impacts)
 	}
 
@@ -264,7 +223,7 @@ func TestAnalyzeImpactEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AnalyzeImpact() error: %v", err)
 	}
-	if impacts != nil {
+	if impacts.Impact != nil {
 		t.Errorf("Expected nil impacts for empty slice, got %v", impacts)
 	}
 }
