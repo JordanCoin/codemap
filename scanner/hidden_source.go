@@ -19,6 +19,31 @@ const maxHiddenExts = 5
 // those files from the tree and the graph with no other sign. A flag that asks
 // for a different list is the caller's own choice for that run: no note.
 func HiddenSourceNote(ctx context.Context, root string, filters Filters) string {
+	return hiddenSourceNote(root, filters, func(hidden Filters) []FileInfo {
+		// Best effort: a failed walk already failed the scan this note follows.
+		files, _, err := ScanFilesBounded(ctx, root, NewGitIgnoreCache(root), hidden)
+		if err != nil {
+			return nil
+		}
+		return files
+	})
+}
+
+// HiddenSourceNoteIn is HiddenSourceNote for a caller that already has every
+// file under root, which saves a second walk of the repo.
+func HiddenSourceNoteIn(all []FileInfo, root string, filters Filters) string {
+	return hiddenSourceNote(root, filters, func(hidden Filters) []FileInfo {
+		var files []FileInfo
+		for _, f := range all {
+			if MatchesFilters(f.Path, f.Ext, hidden.Only, hidden.Exclude) {
+				files = append(files, f)
+			}
+		}
+		return files
+	})
+}
+
+func hiddenSourceNote(root string, filters Filters, list func(Filters) []FileInfo) string {
 	cfg := config.Load(root)
 	if len(cfg.Only) == 0 || !slices.Equal(cfg.Only, filters.Only) || !cfg.MissingExtensionHintsEnabled() {
 		return ""
@@ -32,9 +57,8 @@ func HiddenSourceNote(ctx context.Context, root string, filters Filters) string 
 	if len(hidden) == 0 {
 		return ""
 	}
-	// Best effort: a failed walk already failed the scan this note follows.
-	files, _, err := ScanFilesBounded(ctx, root, NewGitIgnoreCache(root), Filters{Only: hidden, Exclude: filters.Exclude, MaxFiles: -1})
-	if err != nil || len(files) == 0 {
+	files := list(Filters{Only: hidden, Exclude: filters.Exclude, MaxFiles: -1})
+	if len(files) == 0 {
 		return ""
 	}
 	counts := map[string]int{}

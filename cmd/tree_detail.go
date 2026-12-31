@@ -1,4 +1,4 @@
-package main
+package cmd
 
 import (
 	"bytes"
@@ -11,15 +11,15 @@ import (
 	"codemap/scanner"
 )
 
-// countLines returns physical line counts for files that are not assets,
+// CountLines returns physical line counts for files that are not assets,
 // not binary (NUL in the first 8000 bytes) and at most render.MaxLineCountBytes.
-func countLines(root string, files []scanner.FileInfo) map[string]int {
+func CountLines(root string, files []scanner.FileInfo) map[string]int {
 	counts := make(map[string]int, len(files))
 	for _, f := range files {
 		if render.IsAssetExtension(strings.ToLower(f.Ext)) {
 			continue
 		}
-		data, ok := readRegularFile(filepath.Join(root, f.Path))
+		data, ok := ReadRegularFile(filepath.Join(root, f.Path))
 		if !ok || bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
 			continue
 		}
@@ -32,10 +32,10 @@ func countLines(root string, files []scanner.FileInfo) map[string]int {
 	return counts
 }
 
-// readRegularFile reads path only when it is a regular file (not a symlink,
+// ReadRegularFile reads path only when it is a regular file (not a symlink,
 // FIFO or device) of at most render.MaxLineCountBytes. The scan's size is not
 // trusted: the read itself is capped.
-func readRegularFile(path string) ([]byte, bool) {
+func ReadRegularFile(path string) ([]byte, bool) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, false

@@ -363,7 +363,7 @@ Hubs (top 10 of 15, by importers):
 Next: codemap --deps · codemap --importers scanner/astgrep.go
 ```
 
-Above the large-repo file limit the hub list is replaced by the tree's `No ⭐️ hub marks:` note. Outside a git repository, or on any error, it prints nothing and exits 0 so a subagent never fails on it. `codemap setup` wires it for Claude Code and for Codex (which needs a Codex version with the `SubagentStart` hook event; 0.163.0 has it).
+Above the large-repo file limit the hub list is replaced by the tree's `No ⭐️ hub marks:` note, and so it is when the dependency graph takes longer than 3 seconds. Outside a git repository, or on any error, it prints nothing and exits 0 so a subagent never fails on it. `codemap setup` wires it for Claude Code and for Codex (which needs a Codex version with the `SubagentStart` hook event; 0.163.0 has it).
 
 ### At Session End
 ```
@@ -484,7 +484,12 @@ Hooks are budgeted to avoid context blowup:
 | subagent-start | 1-2KB | 2,500 characters |
 | multi-repo | Varies | 60KB total across all repos |
 
-The 8-second hook timeout prevents any single hook from blocking Claude.
+### Time Budget
+
+The 8-second hook timeout (`CODEMAP_HOOK_TIMEOUT`, `0` for none) keeps a hook from blocking the agent. For the two start hooks, running out of time never means no output:
+
+- `session-start` stops itself up to a second before the limit and prints what is ready. The tree comes first, from git's file list when scanning takes more than half the time; hub marks and the branch's impact analysis are left out if they are not ready, and a line says which is missing and which command shows it. When an earlier session left a graph, its hub counts are shown with their date instead. If even the scan is too slow, it lists the top-level entries. The dependency graph gets the most time, up to about 6 of the 8 seconds; that wait happens only until the watch daemon has built it once.
+- `subagent-start` waits up to 3 seconds for the full block, then prints the directories without hub marks. The full block is still built in the background for the next subagent.
 
 ---
 

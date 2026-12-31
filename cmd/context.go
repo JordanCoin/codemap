@@ -231,7 +231,7 @@ func buildProjectContext(root string, inputs contextRequestInputs) ProjectContex
 	}
 
 	// Get branch
-	if branch, ok := gitCurrentBranch(root); ok {
+	if branch, ok := gitCurrentBranch(context.Background(), root); ok {
 		ctx.Branch = branch
 	}
 
