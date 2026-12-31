@@ -83,35 +83,45 @@ func subagentCacheKey(root string) string {
 	return head + "/v" + subagentCacheVersion
 }
 
-// subagentStartBlock returns the cached block, or "" when none appears within
-// budget. Nobody renders in the foreground: on a miss the one process that
+// subagentStartBlock returns the cached block. On a miss the one process that
 // wins the lock launches the single detached render, and every caller, the
-// winner included, waits for the cache file. So N subagents starting on a
-// new HEAD cost one render, and a hook killed by its timeout still leaves it
-// running.
+// winner included, waits for the cache file. So N subagents starting on a new
+// HEAD cost one full render, and a hook killed by its timeout still leaves it
+// running. A caller whose budget ends first returns the block without hubs:
+// a subagent is never left with nothing.
 func subagentStartBlock(root string, budget time.Duration) string {
+	started := time.Now()
 	key := subagentCacheKey(root)
 	if block, ok := readSubagentCache(root, key); ok {
 		return block
 	}
+	ctx, cancel := context.WithDeadline(context.Background(), started.Add(budget))
+	defer cancel()
 	dir, ok := subagentCacheDir(root)
 	if !ok {
 		// The cache is an optimisation: with nowhere to keep it, render here
-		// under the same budget and store nothing.
-		ctx, cancel := context.WithTimeout(context.Background(), budget)
-		defer cancel()
-		block, _ := renderSubagentBlock(ctx, root)
-		return block
+		// and store nothing. Half the budget stays for the fallback.
+		half, cancelHalf := partOfRemaining(ctx)
+		defer cancelHalf()
+		if block, err := renderSubagentBlock(half, root); err == nil {
+			return block
+		}
+		return renderSubagentFallback(ctx, root)
 	}
 	if release, won := acquireRefreshLock(filepath.Join(dir, subagentRefreshLock)); won && !startSubagentRefresh(root) {
 		release()
 	}
-	for deadline := time.Now().Add(budget); ; time.Sleep(25 * time.Millisecond) {
+	// The fallback is prepared only once the full render has proved slow, and
+	// it does not end the wait: the full block still wins until the deadline.
+	fallback := make(chan string, 1)
+	prepare := time.AfterFunc(budget/3, func() { fallback <- renderSubagentFallback(ctx, root) })
+	defer prepare.Stop()
+	for ; ; time.Sleep(25 * time.Millisecond) {
 		if block, ok := readSubagentCache(root, key); ok {
 			return block
 		}
-		if time.Now().After(deadline) {
-			return ""
+		if ctx.Err() != nil {
+			return <-fallback
 		}
 	}
 }

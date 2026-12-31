@@ -469,3 +469,41 @@ func testGraphStateDaemon(root string) *Daemon {
 		},
 	}
 }
+
+// Nothing watches the config until the first build is done, so a change during
+// that build must not leave the daemon with a stale graph for good.
+func TestStartRebuildsWhenTheConfigChangesDuringTheFirstBuild(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewDaemon(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := buildFileGraph
+	t.Cleanup(func() { buildFileGraph = original })
+	builds := 0
+	buildFileGraph = func(context.Context, string, scanner.Filters) (*scanner.FileGraph, error) {
+		builds++
+		if builds == 1 {
+			if err := os.MkdirAll(filepath.Dir(d.configPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(d.configPath, []byte(`{"only":["go"]}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return &scanner.FileGraph{Coverage: scanner.GraphCoverage{Status: analysis.CoverageComplete}}, nil
+	}
+	if err := d.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+	if graph, reason := ValidateCachedGraph(ReadState(root), root, d.loadConfig()); graph == nil && ReadState(root) != nil {
+		t.Fatalf("published graph rejected: %s", reason)
+	}
+	if d.graphIsStale() || builds != 2 {
+		t.Fatalf("stale = %v after %d builds, want a second build", d.graphIsStale(), builds)
+	}
+}

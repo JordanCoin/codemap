@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"codemap/analysis"
+	"codemap/cmd"
 	"codemap/render"
 	"codemap/scanner"
 )
@@ -94,7 +95,7 @@ func buildHotspots(root string, filters scanner.Filters) (hotspotsReport, error)
 		types[filepath.ToSlash(a.Path)] = len(a.Types)
 	}
 
-	lines := countLines(root, files)
+	lines := cmd.CountLines(root, files)
 	report := hotspotsReport{
 		Root: root, Mode: "hotspots", Files: []hotspot{},
 		TotalFiles: len(files), UncountedFiles: len(files) - len(lines),
@@ -133,7 +134,7 @@ func buildHotspots(root string, filters scanner.Filters) (hotspotsReport, error)
 		if pattern == nil {
 			continue
 		}
-		if data, ok := readRegularFile(filepath.Join(root, filepath.FromSlash(h.Path))); ok {
+		if data, ok := cmd.ReadRegularFile(filepath.Join(root, filepath.FromSlash(h.Path))); ok {
 			count := len(pattern.FindAll(data, -1))
 			h.State = &count
 		}

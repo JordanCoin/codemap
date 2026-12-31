@@ -40,61 +40,6 @@ func runUntil(ctx context.Context, cmd *exec.Cmd) (stopped bool) {
 	return !release()
 }
 
-// sessionTree renders the session-start tree until time runs short. Fitting
-// the output cap can take one render per depth and lean level, and each one
-// scans the repo again.
-type sessionTree struct {
-	ctx      context.Context
-	render   func(ctx context.Context, depth int, lean string) (string, error)
-	rendered map[string]string
-	slowest  time.Duration
-	short    bool // a render was skipped or stopped for lack of time
-}
-
-func newSessionTree(ctx context.Context, render func(ctx context.Context, depth int, lean string) (string, error)) *sessionTree {
-	return &sessionTree{ctx: ctx, render: render, rendered: map[string]string{}}
-}
-
-// at returns the tree at depth and lean, or "" with short set when there is no
-// time left for it and for the shallow tree that would replace it.
-func (t *sessionTree) at(depth int, lean string) string {
-	key := fmt.Sprintf("%d/%s", depth, lean)
-	if out, ok := t.rendered[key]; ok {
-		return out
-	}
-	if deadline, ok := t.ctx.Deadline(); t.short || (ok && time.Until(deadline) < 2*t.slowest) {
-		t.short = true
-		return ""
-	}
-	return t.run(key, depth, lean)
-}
-
-func (t *sessionTree) run(key string, depth int, lean string) string {
-	started := time.Now()
-	out, err := t.render(t.ctx, depth, lean)
-	t.slowest = max(t.slowest, time.Since(started))
-	if err != nil && t.ctx.Err() != nil {
-		t.short = true
-		return ""
-	}
-	t.rendered[key] = out + "\n"
-	return t.rendered[key]
-}
-
-// shallow returns the smallest tree there is still time for, and a line that
-// says what it is and how to get the full one.
-func (t *sessionTree) shallow(root string, projCfg config.ProjectConfig) (tree, notice string) {
-	const key = "1/2"
-	tree, ok := t.rendered[key]
-	if !ok && t.ctx.Err() == nil {
-		tree = t.run(key, 1, "2")
-	}
-	if tree != "" {
-		return tree, "(tree limited to depth 1 by the hook's time limit; run `codemap .` for the full tree)\n\n"
-	}
-	return topLevelEntries(root, projCfg), "(top-level entries only: the tree was not ready within the hook's time limit; run `codemap .` for it)\n\n"
-}
-
 // topLevelEntries lists root's directories, then its files, without a scan.
 func topLevelEntries(root string, projCfg config.ProjectConfig) string {
 	entries, err := os.ReadDir(root)
@@ -111,10 +56,15 @@ func topLevelEntries(root string, projCfg config.ProjectConfig) string {
 			// A "dir/" pattern matches what is in the directory, not its own path.
 			path = filepath.Join(path, ".codemap-probe")
 		}
-		if name == ".git" || gitCache.ShouldIgnore(path) {
+		if gitCache.ShouldIgnore(path) {
 			continue
 		}
 		if entry.IsDir() {
+			// The scan never enters these, so the tree would not show them.
+			if scanner.IgnoredDirs[name] || scanner.IsNestedGitRepo(filepath.Join(root, name)) ||
+				!scanner.MatchesFilters(name+"/.codemap-probe", "", nil, projCfg.Exclude) {
+				continue
+			}
 			fmt.Fprintf(&dirs, "  %s/\n", name)
 		} else if scanner.MatchesFilters(name, filepath.Ext(name), projCfg.Only, projCfg.Exclude) {
 			fmt.Fprintf(&files, "  %s\n", name)
