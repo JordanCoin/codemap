@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestSessionMapCLI follows one made-up session from the transcript on disk to
@@ -74,5 +75,52 @@ func TestSessionMapCLI(t *testing.T) {
 	}
 	if _, stderr, err = runCodemapWithInput("", "-C", root, "session", "--id", "nope"); err == nil || !strings.Contains(stderr, `has id "nope"`) {
 		t.Errorf("unknown id: %v\n%s", err, stderr)
+	}
+}
+
+// TestSessionSearchPassesACrowdedParent: many sessions started one level up
+// must not hide the one that worked here.
+func TestSessionSearchPassesACrowdedParent(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "repo")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitMainTestCmd(t, root, "init", "-q")
+	home := t.TempDir()
+	project := filepath.Join(home, "projects", regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(base, "-"))
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, file string, age time.Duration) {
+		t.Helper()
+		cwd, _ := json.Marshal(base)
+		target, _ := json.Marshal(file)
+		path := filepath.Join(project, name+".jsonl")
+		line := fmt.Sprintf(`{"type":"assistant","cwd":%s,"timestamp":"2026-01-02T10:00:00Z","message":{"content":[{"type":"tool_use","id":"a","name":"Write","input":{"file_path":%s,"content":"x"}}]}}`+"\n", cwd, target)
+		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 90 {
+		put(fmt.Sprintf("crowd%02d", i), filepath.Join(base, "other", "x.go"), time.Duration(i)*time.Minute)
+	}
+	put("wanted", filepath.Join(root, "x.go"), 24*time.Hour)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	for args, want := range map[string]string{"": "Session map: claude wanted", "--list": "wanted  claude"} {
+		out, stderr, err := runCodemapWithInput("", append([]string{"-C", root, "session"}, strings.Fields(args)...)...)
+		if err != nil || !strings.Contains(out, want) || strings.Contains(out, "crowd") {
+			t.Errorf("%q: %v\n%s%s", args, err, out, stderr)
+		}
 	}
 }

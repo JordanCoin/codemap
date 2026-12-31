@@ -137,7 +137,7 @@ func compactFacts(ctx context.Context, limit time.Duration, start sessionStartPa
 		return ""
 	}
 	if s.Unfinished > 0 {
-		fmt.Fprintf(&out, "Not read in time: %s of %d, the oldest; run `codemap session` for all\n", Count(s.Unfinished, "sub-agent"), s.Unfinished+len(s.Agents)-1)
+		fmt.Fprintf(&out, "Not read in time: %s of %d, whose edits are missing here; run `codemap session` for all\n", Count(s.Unfinished, "sub-agent"), s.Unfinished+len(s.Agents)-1)
 	}
 	facts := cutAtLine(out.String(), compactFactsBytes, "... (cut: run `codemap session` for the rest)\n")
 	return facts + "Next: open a file again before relying on it; `codemap session` also lists unedited files that use a changed name\n\n"
@@ -173,6 +173,11 @@ func WriteSessionFacts(w io.Writer, m *session.Map, rows, staleRows int) {
 	inTree := func(name string) string {
 		if name == "" {
 			return ""
+		}
+		for _, tree := range m.Worktrees {
+			if tree.Gone && tree.Name == name {
+				return " [removed worktree " + printable(name) + "]"
+			}
 		}
 		return " [worktree " + printable(name) + "]"
 	}
