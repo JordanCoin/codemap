@@ -38,6 +38,36 @@ func ValidateGitRef(ref string) error {
 	return nil
 }
 
+// DefaultBaseRef is the ref a diff compares against when the caller names none:
+// main when it exists, else the remote's default branch, else the first common
+// default that does. It returns "main" when nothing resolves, so the diff fails
+// with git's own message instead of comparing against something unexpected.
+func DefaultBaseRef(ctx context.Context, root string) string {
+	const fallback = "main"
+	git := func(args ...string) (string, bool) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = root
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err == nil
+	}
+	exists := func(ref string) bool {
+		_, ok := git("rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		return ok
+	}
+	if exists(fallback) {
+		return fallback
+	}
+	if remote, ok := git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); ok && exists(remote) {
+		return remote
+	}
+	for _, ref := range []string{"origin/main", "master", "origin/master", "trunk", "origin/trunk", "develop", "origin/develop"} {
+		if exists(ref) {
+			return ref
+		}
+	}
+	return fallback
+}
+
 // gitRecords runs a git command that prints NUL-terminated records (-z). Only
 // that form carries every path verbatim: line output quotes non-ASCII names,
 // and a rename prints as "{old => new}".

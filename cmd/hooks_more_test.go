@@ -253,6 +253,32 @@ func TestGetRecentHandoffAndBranchDetection(t *testing.T) {
 	}
 }
 
+// The base is the repo's own default branch, also when no time is left.
+func TestShowDiffNamesTheRepoDefaultBranch(t *testing.T) {
+	root := makeRepoOnBranch(t, "develop")
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	show := func() string {
+		out, _ := captureOutputAndError(t, func() { showDiffVsMain(ended, root, 1, true, false, config.ProjectConfig{}) })
+		return out
+	}
+	if out := show(); out != "" {
+		t.Errorf("the default branch shows a diff:\n%s", out)
+	}
+	runGitTestCmd(t, root, "checkout", "-b", "topic")
+	if err := os.WriteFile(filepath.Join(root, "new.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCmd(t, root, "add", ".")
+	runGitTestCmd(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "topic")
+	out := show()
+	for _, want := range []string{"Changes on branch 'topic' vs develop:", "impact analysis not ready", "• new.go"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestShowDiffVsMainUsesLightweightPath(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")

@@ -765,7 +765,7 @@ func cutAtLine(s string, maxBytes int, suffix string) string {
 	return s[:strings.LastIndex(s[:limit], "\n")+1] + suffix
 }
 
-// showDiffVsMain shows files changed on this branch vs main.
+// showDiffVsMain shows files changed on this branch vs the default branch.
 // For large/unknown repos, uses lightweight git output to avoid expensive scans.
 func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKnown, graphReady bool, projCfg config.ProjectConfig) {
 	// Check if we're on a branch other than main
@@ -776,8 +776,10 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 		return
 	}
 	branch := strings.TrimSpace(string(branchOut))
-	if branch == "main" || branch == "master" {
-		return // No diff to show on main branch
+	// Not under ctx: a lookup it stops answers "main", which may not exist.
+	base := scanner.DefaultBaseRef(context.Background(), root)
+	if branch == "main" || branch == "master" || branch == strings.TrimPrefix(base, "origin/") {
+		return // No diff to show on the default branch
 	}
 
 	// Run codemap --diff to show changes
@@ -787,12 +789,12 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	}
 
 	fmt.Println()
-	fmt.Printf("📝 Changes on branch '%s' vs main:\n", branch)
+	fmt.Printf("📝 Changes on branch '%s' vs %s:\n", branch, base)
 
 	// Unknown file count typically means daemon state is not ready.
 	// Use cheap git-based output in that case to avoid startup blowups.
 	if shouldUseLightweightDiff(fileCount, fileCountKnown) {
-		showLightweightDiffVsMain(root)
+		showLightweightDiff(root, base)
 		return
 	}
 
@@ -801,7 +803,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	// second build of it next to the first will not be either.
 	if !graphReady {
 		fmt.Println(notReady)
-		showLightweightDiffVsMain(root)
+		showLightweightDiff(root, base)
 		return
 	}
 
@@ -828,7 +830,7 @@ func showDiffVsMain(ctx context.Context, root string, fileCount int, fileCountKn
 	cmd.Run()
 	if ctx.Err() != nil {
 		fmt.Println(notReady)
-		showLightweightDiffVsMain(root)
+		showLightweightDiff(root, base)
 		return
 	}
 
@@ -851,8 +853,8 @@ func shouldUseLightweightDiff(fileCount int, fileCountKnown bool) bool {
 	return !fileCountKnown || fileCount > limits.LargeRepoFileCount
 }
 
-func showLightweightDiffVsMain(root string) {
-	cmd := exec.Command("git", "diff", "--name-only", "main...HEAD")
+func showLightweightDiff(root, base string) {
+	cmd := exec.Command("git", "diff", "--name-only", base+"...HEAD", "--")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
