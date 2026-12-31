@@ -69,6 +69,13 @@ func startCompactFacts(ctx context.Context, payload []byte, roots []string) func
 	go func() { done <- compactFacts(ctx, limit, start, roots) }()
 	return func() string {
 		defer cancel()
+		// The tree can take longer than the limit. Facts that were ready in
+		// time still count, and a select with both ready picks either.
+		select {
+		case facts := <-done:
+			return facts
+		default:
+		}
 		select {
 		case facts := <-done:
 			return facts
