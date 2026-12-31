@@ -9,7 +9,7 @@ Hooks give Claude Code and Codex automatic codebase context throughout a session
 | When | What Happens |
 |------|--------------|
 | **Session starts** | Claude sees full project tree, hubs, branch diff, and last session context |
-| **After compact** | Claude sees the tree again (context restored) |
+| **After compact** | The agent sees what this session edited, by whom and in which worktree, which files changed after another agent last opened them, and the tree again |
 | **A subagent starts** | The subagent sees the top-level directories and the hub list |
 | **You mention a file** | Claude gets intent analysis, hub context, risk level, working set, and suggestions |
 | **Before editing** | Claude sees who imports the file AND what hubs it imports |
@@ -233,6 +233,25 @@ CLI flags (`--only`, `--exclude`, `--depth`) always override config values. The 
 ---
 
 ## What Claude Sees
+
+### After compact
+
+Before the tree, the agent sees what the transcript records about its own session in this repository:
+
+```
+🧭 This conversation was just compacted. What its transcript records (main is this conversation, other names are its sub-agents):
+Edited: 3 files
+  cmd/hooks.go  port the hooks x2 14:10
+  scanner/types.go  main x3 14:02
+  scanner/types.go [worktree agent-x1]  port the hooks x1 13:58
+Out of date: changed by another agent after this one last opened it, while it was still working
+  cmd/hooks.go  main saw it 13:40, port the hooks changed it 14:10
+Next: open a file again before relying on it; `codemap session` also lists unedited files that use a changed name
+```
+
+A session with no edit here gets no such block. A session too long to read within 4 seconds, or half the hook's remaining time, gets the main agent and its newest sub-agents, with a count of the ones left out.
+
+When it is a sub-agent whose context was compacted, the block names that sub-agent and lists only the files it edited and the ones that changed under it. After a compaction, codemap does not ask the agent to finish its setup.
 
 ### At Session Start (and after compact)
 ```

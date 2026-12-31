@@ -264,6 +264,15 @@ func main() {
 		return
 	}
 
+	// Handle "session" subcommand before global flag parsing
+	if len(os.Args) >= 2 && os.Args[1] == "session" {
+		root, _ := os.Getwd()
+		if code := runSessionSubcommand(os.Args[2:], root, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
 	// Handle "check", "layers" and "comments" subcommands before global flag parsing
 	if len(os.Args) >= 2 && (os.Args[1] == "check" || os.Args[1] == "layers" || os.Args[1] == "comments") {
 		root, _ := os.Getwd()
@@ -400,6 +409,7 @@ func main() {
 		fmt.Println("  codemap collide                 # Rank open PRs by shared-file merge-order hazard")
 		fmt.Println("  codemap find <query>            # Where is X defined: rank by path, symbol names, then body text")
 		fmt.Println("  codemap layers                  # Layers the paths encode, and the imports between them")
+		fmt.Println("  codemap session                 # Prototype: what this agent session edited, and what it may have missed")
 		fmt.Println("  codemap check                   # Enforce .codemap/boundaries.json: exit 1 names each forbidden import or symbol")
 		fmt.Println("  codemap comments --diff         # Comments this branch added, and which excuse a banned symbol")
 		fmt.Println()

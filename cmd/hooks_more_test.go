@@ -1024,7 +1024,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		)
 
 		out := captureOutput(func() {
-			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}); err != nil {
+			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}, false); err != nil {
 				t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 			}
 		})
@@ -1066,7 +1066,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		for _, capBytes := range []int{50, 3000, limits.MaxHookOutputBytes} {
 			t.Setenv("CODEMAP_HOOK_OUTPUT_CAP", strconv.Itoa(capBytes))
 			out := captureOutput(func() {
-				if err := hookSessionStartMultiRepo(context.Background(), root, repos); err != nil {
+				if err := hookSessionStartMultiRepo(context.Background(), root, repos, false); err != nil {
 					t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 				}
 			})
@@ -1103,7 +1103,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		)
 
 		out := captureOutput(func() {
-			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}); err != nil {
+			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}, false); err != nil {
 				t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 			}
 		})

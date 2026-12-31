@@ -1,6 +1,6 @@
 {
   "layers": [
-    {"name": "engine", "paths": ["{analysis,boundaries,config,find,handoff,internal,limits,plugins,scanner,skills,topology,watch}/**"]},
+    {"name": "engine", "paths": ["{analysis,boundaries,config,find,handoff,internal,limits,plugins,scanner,session,skills,topology,watch}/**"]},
     {"name": "render", "paths": ["render/**"]},
     {"name": "surfaces", "paths": ["cmd/**", "mcp/**"]}
   ],
@@ -14,12 +14,12 @@
   ],
   "forbid_symbols": [
     {"id": "no-stdout", "symbol": ["fmt.Print", "fmt.Printf", "fmt.Println"],
-     "in": ["{analysis,boundaries,config,find,handoff,internal,limits,mcp,plugins,render,scanner,skills,topology,watch}/**/*.go"],
+     "in": ["{analysis,boundaries,config,find,handoff,internal,limits,mcp,plugins,render,scanner,session,skills,topology,watch}/**/*.go"],
      "except": ["watch/daemon.go", "watch/events.go"],
      "reason": "the MCP server speaks JSON-RPC on stdout, and a printed line corrupts it",
      "fix": "return the text, or take an io.Writer"},
     {"id": "no-exit", "symbol": "os.Exit",
-     "in": ["{analysis,boundaries,config,find,handoff,internal,limits,mcp,plugins,render,scanner,skills,topology,watch}/**/*.go"],
+     "in": ["{analysis,boundaries,config,find,handoff,internal,limits,mcp,plugins,render,scanner,session,skills,topology,watch}/**/*.go"],
      "reason": "it skips deferred cleanup and stops the MCP server or the watch daemon",
      "fix": "return an error"}
   ],

@@ -438,8 +438,24 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	// Check this before the git guard so that non-repo parent directories
 	// still get multi-repo context.
 	childRepos := findChildRepos(root)
+	// A host that keeps stdin open must not spend the time the map needs.
+	stdinCtx, cancelStdin := context.WithTimeout(ctx, hookStdinWait)
+	payload, _ := readHookPayload(stdinCtx)
+	cancelStdin()
+	// An agent picking its task up again must not be sent to tune a config first.
+	compacted := afterCompaction(payload)
 	if len(childRepos) > 1 {
-		return hookSessionStartMultiRepo(ctx, root, childRepos)
+		var roots []string
+		for _, repo := range childRepos {
+			roots = append(roots, filepath.Join(root, repo))
+		}
+		facts := startCompactFacts(ctx, payload, roots)()
+		if facts == "" {
+			return hookSessionStartMultiRepo(ctx, root, childRepos, compacted)
+		}
+		trees, err := captureStdout(func() error { return hookSessionStartMultiRepo(ctx, root, childRepos, compacted) })
+		fmt.Print(cutAtLine(facts+trees, sessionStartOutputCap(), "... (truncated to fit the hook output cap)\n"))
+		return err
 	}
 
 	// Guard: require git repo for single-repo analysis
@@ -453,16 +469,13 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	// Check for previous session context before starting new daemon
 	lastSessionEvents := getLastSessionEvents(root)
 
-	// A host that keeps stdin open must not spend the time the map needs.
-	stdinCtx, cancelStdin := context.WithTimeout(ctx, hookStdinWait)
-	sessionID, _ := hookSessionIDFromStdinContext(stdinCtx)
-	cancelStdin()
+	compactFacts := startCompactFacts(ctx, payload, []string{root})
 	// Before the daemon starts: its graph is reusable only when both sides
 	// read the same filters.
 	configCtx, cancelConfig := partOfRemaining(ctx)
 	within(configCtx, func() []scanner.FileInfo { return RefreshAutoConfig(root) })
 	cancelConfig()
-	ensureSessionDaemon(root, sessionID)
+	ensureSessionDaemon(root, sessionIDFromHookInput(payload))
 
 	projCfg := config.Load(root)
 	view := scanTreeView(ctx, root, projCfg)
@@ -482,9 +495,12 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	maxHubs := projCfg.HubDisplayLimit()
 
 	header, err := captureStdout(func() error {
+		fmt.Print(compactFacts())
 		fmt.Println("📍 Project Context:")
 		fmt.Println()
-		showConfigSetupHint(root)
+		if !compacted {
+			showConfigSetupHint(root)
+		}
 		if line := integrationDriftLine(hostCodemapMCPEntries(root, detectAgentID())); line != "" {
 			fmt.Println(line)
 			fmt.Println()
@@ -2515,7 +2531,7 @@ func findChildRepos(root string) []string {
 
 // hookSessionStartMultiRepo handles meta-repos containing multiple child repos.
 // Every emitted byte counts against sessionStartOutputCap, the host hook limit.
-func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []string) error {
+func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []string, compacted bool) error {
 	exe, err := hookExecutablePath()
 	if err != nil {
 		return err
@@ -2542,7 +2558,9 @@ func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []st
 		repoPath := filepath.Join(root, repo)
 		projCfg := config.Load(repoPath)
 		hint, err := captureStdout(func() error {
-			showConfigSetupHint(repoPath)
+			if !compacted {
+				showConfigSetupHint(repoPath)
+			}
 			return nil
 		})
 		if err != nil {
