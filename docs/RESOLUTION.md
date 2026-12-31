@@ -17,7 +17,7 @@ This doc answers: how does codemap decide what imports what, how much of each an
 
 A `using` names a namespace, not a file, so C# edges come from the names a file uses. Coverage is `partial`, and the C# source is `mixed`.
 
-No .NET is needed. A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file. It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
+No .NET is needed. A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file, except names .NET already has (`Count`, `ToString`). It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
 
 Measured accuracy and the causes of misses: [results](../bench/results/csharp-resolver.md).
 

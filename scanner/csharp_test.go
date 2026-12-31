@@ -95,3 +95,15 @@ func TestCSharpParseStaysLinear(t *testing.T) {
 		}
 	}
 }
+
+// A .NET call such as Count() must not link a same-named extension method.
+func TestCSharpStandardMethodNamesLinkNoExtension(t *testing.T) {
+	ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
+	ix.parse("Ext.cs", []byte("namespace A; static class Ext { public static int Count(this int x) => x; public static int Twice(this int x) => x; }"))
+	for call, linked := range map[string]bool{"Count": false, "Twice": true} {
+		caller := ix.parse("B.cs", []byte("namespace A; class B { int M(int y) => y."+call+"(); }"))
+		if got := ix.references(caller, nil)["Ext.cs"]; got != linked {
+			t.Errorf("%s: linked = %v, want %v", call, got, linked)
+		}
+	}
+}

@@ -23,6 +23,25 @@ var (
 	csharpUsingItem = regexp.MustCompile(`<Using\s+Include="([^"]+)"`)
 )
 
+// Method names LINQ, object, the collections and string already have. A call
+// by one of these names is nearly always the standard one, so it links no
+// extension method. shortcut: names, not receiver types.
+var csharpStandardMethods = func() map[string]bool {
+	names := map[string]bool{}
+	for _, name := range strings.Fields(`Add AddRange Aggregate All Any Append AsEnumerable Average
+		Cast Chunk Clear CompareTo Concat Contains Count DefaultIfEmpty Dispose Distinct DistinctBy
+		ElementAt ElementAtOrDefault EndsWith Equals Except ExceptBy First FirstOrDefault
+		GetHashCode GetType GroupBy GroupJoin IndexOf Intersect IntersectBy Join Last LastOrDefault
+		LongCount Max MaxBy Min MinBy OfType Order OrderBy OrderByDescending OrderDescending
+		Prepend Remove Replace Reverse Select SelectMany SequenceEqual Single SingleOrDefault Skip
+		SkipLast SkipWhile Split StartsWith Substring Sum Take TakeLast TakeWhile ThenBy
+		ThenByDescending ToArray ToDictionary ToHashSet ToList ToLookup ToString Trim
+		TryGetNonEnumeratedCount Union UnionBy Where Zip`) {
+		names[name] = true
+	}
+	return names
+}()
+
 // Bounds every search that starts over at each token, which keeps parsing
 // linear on input no one writes. shortcut: a type argument list or name longer
 // than this is not read.
@@ -335,7 +354,7 @@ func (ix *csharpIndex) references(f *csharpFile, usings []string) map[string]boo
 			}
 		}
 		// value.Method(...) may be an extension method, whose class is unnamed.
-		if last := len(chain) - 1; (member || last > 0) && used <= last && (next == "(" || next == "<") {
+		if last := len(chain) - 1; (member || last > 0) && used <= last && (next == "(" || next == "<") && !csharpStandardMethods[chain[last]] {
 			for _, d := range ix.extensions[chain[last]] {
 				if visible(d.namespace) {
 					targets[d.path] = true

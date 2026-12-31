@@ -40,7 +40,7 @@ const symbolLevelCoverageNote = "imports name modules, not files, and same-packa
 // knows it is name-matched rather than compiler-resolved.
 const swiftTypeReferenceNote = "intra-project edges resolved by type-name reference; extensions, same-name types, nested types used without naming their outer type, and protocol-only or generic references may be missed"
 
-const csharpTypeReferenceNote = "intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, and same-named types in separate projects are not told apart"
+const csharpTypeReferenceNote = "intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
 
 // ResolvesFileLevelImports reports whether import resolution can produce
 // file-to-file edges for a language.

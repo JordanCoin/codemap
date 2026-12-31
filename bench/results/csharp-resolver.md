@@ -2,7 +2,7 @@
 
 Scope: in-repo source file to in-repo source file edges, as defined in bench/README.md. Recall = truth edges codemap found. Precision = codemap edges that are in truth. 95% intervals are Wilson score intervals on the full census (no sampling).
 
-## Held-out (pre-registered, never used to tune codemap)
+## Held-out (not fully pre-registered; see bench/README.md)
 
 | lang | repo | sha | sources | n truth | n codemap | tp | fn | fp | recall [95% CI] | precision [95% CI] | fp via workspace package | codemap edges to out-of-universe targets |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|
