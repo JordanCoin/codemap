@@ -91,7 +91,7 @@
        "codemap": "codemap 4.9.0",
        "method": "daemon",
        "edges": 0,
-       "seconds": 21.1,
+       "seconds": 21.2,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
@@ -200,7 +200,7 @@
        "codemap": "codemap 4.9.0",
        "method": "daemon",
        "edges": 0,
-       "seconds": 18.0,
+       "seconds": 18.2,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
@@ -254,7 +254,7 @@
        "codemap": "codemap 4.9.0",
        "method": "daemon",
        "edges": 1,
-       "seconds": 15.0,
+       "seconds": 15.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
@@ -288,17 +288,81 @@
       "reason": "Windows only: the build runs cswinrt.exe and the XAML compiler",
       "repo_sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9"
      }
+    },
+    {
+     "lang": "csharp",
+     "repo": "ShareX/ShareX",
+     "sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4",
+     "status": {
+      "status": "skipped",
+      "reason": "needs the 12.2.1-sharex.1 Avalonia packages, which are published on no feed; ShareX builds them from its own fork, and that was not done",
+      "repo_sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4"
+     }
+    },
+    {
+     "sources": 1768,
+     "n_truth": 11197,
+     "n_codemap": 0,
+     "tp": 0,
+     "fn": 11197,
+     "fp": 0,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.0,
+      0.0,
+      0.00034296163331997315
+     ],
+     "precision": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "meta": {
+      "truth": {
+       "projects": 14,
+       "source_files": 1768,
+       "edges": 11197,
+       "dotnet_sdk": "10.0.403"
+      },
+      "codemap": {
+       "codemap": "codemap 4.9.0",
+       "method": "daemon",
+       "edges": 0,
+       "seconds": 9.0,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (1768 files): imports name modules, not files, and same-package files need no import: intra-project edges need symbol-reference resolution and are not represented"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 1909,
+       "file_count": 2069,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "KnifeLemon/Filee",
+     "sha": "992450ee54d3f5cc59d399ebf2650e664587ffab",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "992450ee54d3f5cc59d399ebf2650e664587ffab"
+     }
     }
    ],
    "pooled": {
     "csharp": {
-     "n_truth": 32424,
+     "n_truth": 43621,
      "n_codemap": 0,
      "tp": 0,
      "recall": [
       0.0,
       0.0,
-      0.00011846175102857196
+      8.805668405504182e-05
      ],
      "precision": [
       0.0,
@@ -442,33 +506,33 @@
   "csharp": [
    {
     "kind": "FN",
-    "repo": "testcontainers/testcontainers-dotnet",
-    "source": "src/Testcontainers.Papercut/PapercutConfiguration.cs",
-    "target": "src/Testcontainers/Configurations/Containers/IContainerConfiguration.cs"
-   },
-   {
-    "kind": "FN",
-    "repo": "testcontainers/testcontainers-dotnet",
-    "source": "tests/Testcontainers.MariaDb.Tests/MariaDbContainerTest.cs",
-    "target": "src/Testcontainers/Containers/DockerContainer.cs"
-   },
-   {
-    "kind": "FN",
-    "repo": "testcontainers/testcontainers-dotnet",
-    "source": "tests/Testcontainers.Tests/Unit/Configurations/CustomConfigurationTest.cs",
-    "target": "src/Testcontainers/Configurations/ICustomConfiguration.cs"
-   },
-   {
-    "kind": "FN",
-    "repo": "testcontainers/testcontainers-dotnet",
-    "source": "tests/Testcontainers.Tests/Unit/Configurations/OperatingSystemTest.cs",
-    "target": "src/Testcontainers/Configurations/IOperatingSystem.cs"
-   },
-   {
-    "kind": "FN",
     "repo": "DevToys-app/DevToys",
-    "source": "src/app/dev/DevToys.Blazor/Components/Text/MonacoEditor/RicherMonacoEditorBase.cs",
-    "target": "src/app/dev/DevToys.Blazor/Core/Extensions/IJSRuntimeExtensions.cs"
+    "source": "src/app/dev/DevToys.Blazor/BuiltInTools/ExtensionsManager/ExtensionsManagerGuiTool.cs",
+    "target": "src/app/dev/DevToys.Api/Tool/GUI/Components/IUIInfoBar.cs"
+   },
+   {
+    "kind": "FN",
+    "repo": "jellyfin/jellyfin",
+    "source": "Jellyfin.Api/Controllers/DashboardController.cs",
+    "target": "MediaBrowser.Common/Plugins/IPluginManager.cs"
+   },
+   {
+    "kind": "FN",
+    "repo": "jellyfin/jellyfin",
+    "source": "Jellyfin.Api/Helpers/MediaInfoHelper.cs",
+    "target": "MediaBrowser.Controller/Entities/Audio/Audio.cs"
+   },
+   {
+    "kind": "FN",
+    "repo": "jellyfin/jellyfin",
+    "source": "Jellyfin.Api/Helpers/StreamingHelpers.cs",
+    "target": "MediaBrowser.Controller/MediaEncoding/EncodingJobInfo.cs"
+   },
+   {
+    "kind": "FN",
+    "repo": "jellyfin/jellyfin",
+    "source": "MediaBrowser.Controller/Entities/Folder.cs",
+    "target": "Jellyfin.Data/Enums/ItemSortBy.cs"
    }
   ]
  }
