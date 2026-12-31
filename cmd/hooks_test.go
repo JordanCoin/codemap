@@ -266,6 +266,13 @@ func TestShouldRestartDaemon(t *testing.T) {
 			UpdatedAt: time.Now().Add(-3 * time.Hour),
 			FileCount: 10,
 		})
+		if shouldRestartDaemon(root, time.Now()) {
+			t.Error("the state is older than the daemon: it is the previous one's, and this one is still building")
+		}
+		started := time.Now().Add(-daemonRestartStaleAfter - time.Hour)
+		if err := os.Chtimes(filepath.Join(projectpath.ProjectRuntimeDir(root), "watch.pid"), started, started); err != nil {
+			t.Fatal(err)
+		}
 		if !shouldRestartDaemon(root, time.Now()) {
 			t.Fatal("expected true for stale daemon state")
 		}
@@ -1092,10 +1099,10 @@ func TestShowSessionProgress(t *testing.T) {
 	})
 }
 
-// TestGetHubInfoNoDeps verifies the guard that prevents expensive fallback scans
-// when a daemon state exists but lacks dependency graph data (large repos).
+// TestGetHubInfoNoDeps verifies that a daemon state without dependency graph
+// data (large repos) gives no hub information.
 func TestGetHubInfoNoDeps(t *testing.T) {
-	t.Run("state with all-empty deps returns nil (avoids expensive scan)", func(t *testing.T) {
+	t.Run("state with all-empty deps returns nil ", func(t *testing.T) {
 		root := t.TempDir()
 		writeWatchState(t, root, watch.State{
 			UpdatedAt: time.Now(),
@@ -1143,10 +1150,10 @@ func TestGetHubInfoNoDeps(t *testing.T) {
 		}
 	})
 
-	t.Run("no fallback path skips expensive fresh scan", func(t *testing.T) {
+	t.Run("no state returns nil without a scan", func(t *testing.T) {
 		root := t.TempDir()
-		if info := getHubInfoNoFallback(root); info != nil {
-			t.Errorf("expected nil when no daemon state and fallback disabled, got %+v", info)
+		if info := getHubInfo(root); info != nil {
+			t.Errorf("expected nil when there is no daemon state, got %+v", info)
 		}
 	})
 }

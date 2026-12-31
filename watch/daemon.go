@@ -180,8 +180,15 @@ func (d *Daemon) Start() error {
 
 	// Compute dependency and topology graphs (best effort). Skip on very large
 	// repos to avoid expensive startup memory/CPU spikes in background hook flows.
-	fileCount := d.ConfiguredFileCount()
-	d.computeInitialGraphs(fileCount)
+	d.computeInitialGraphs(d.ConfiguredFileCount())
+	// The config changed during the build, before anything watches it: no event
+	// will ask for the rebuild, so do it here.
+	if d.graphIsStale() {
+		if err := d.fullScan(); err != nil {
+			return fmt.Errorf("initial scan failed: %w", err)
+		}
+		d.computeInitialGraphs(d.ConfiguredFileCount())
+	}
 
 	// Add directories to watcher
 	if err := d.addWatchDirs(); err != nil {
@@ -213,6 +220,12 @@ func (d *Daemon) Start() error {
 	}()
 
 	return nil
+}
+
+func (d *Daemon) graphIsStale() bool {
+	d.graph.mu.RLock()
+	defer d.graph.mu.RUnlock()
+	return d.graph.GraphState.Status == graphLifecycleStale
 }
 
 func (d *Daemon) computeInitialGraphs(fileCount int) {

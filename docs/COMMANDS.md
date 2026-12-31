@@ -11,6 +11,7 @@ codemap blast-radius   # review bundle: diff + deps + importers
 codemap collide        # rank open PRs by shared-file merge-order hazard
 codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
 codemap layers         # layers the paths encode, and the imports between them (docs/BOUNDARIES.md)
+codemap session        # prototype: map one agent session onto the repository
 codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import or symbol
 codemap comments       # comments that name a workaround or sit next to a banned symbol; --diff for added ones
 codemap handoff .      # save layered handoff for cross-agent continuation
@@ -195,6 +196,29 @@ The list does not count toward `--max-total-chars` unless you set that flag, or
 files. Either cut states how many affected files it left out.
 In `--json`, `impacted_outside_diff` holds one entry per affected and changed
 file pair.
+
+### Session map (prototype)
+
+What one agent session did to this repository, for an agent that lost the thread or a person checking on several:
+
+```bash
+codemap session                 # this session inside Claude Code or Codex, else the newest that touched the repo (Cursor too)
+codemap session --list          # the sessions to choose from
+codemap session --id 1382adcc   # one of them
+codemap session --ref main      # no transcript: map the git changes instead, for any other agent
+```
+
+It reads the transcripts Claude Code, Codex and Cursor keep on this machine, sub-agents included, and sends nothing. It prints:
+
+- the files each agent edited, when, and in which worktree
+- files one agent looked at and another changed while the first was still working
+- files edited in more than one worktree whose copies differ now
+- files changed on disk that no recorded edit explains
+- files nobody edited that use a name the edits touched, and whether anyone opened them; a session with more than 20 edited files is judged by the 20 edited last
+
+A transcript records tool calls, not attention. "No record of anyone opening it" means no read tool call and no `cat`, `sed`, `head` or similar command named the file; a script could still have read it. Tool calls codemap cannot interpret are counted on a `Not seen` line. A shared name is a place to look, not a proven break. The transcript formats are not documented as stable, and the output will change.
+
+Cursor records less than the others: not whether an edit succeeded, and a time only on the user's messages. An edit in its map is one the agent asked for, a time marked `~` is that of the message it was working on, and a file is listed as out of date only when the order is certain. Compactions are not recorded.
 
 ### Hotspots
 

@@ -1,4 +1,4 @@
-package main
+package cmd
 
 import (
 	"os"
@@ -25,11 +25,11 @@ func TestUntrackedDirsListsOnlyWhollyUntrackedDirs(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	got := untrackedDirs(root)
+	got := UntrackedDirs(root)
 	if !got["scratch"] || !got["tracked/new"] || got["mixed"] || got["tracked"] || len(got) != 2 {
-		t.Fatalf("untrackedDirs = %v, want scratch and tracked/new", got)
+		t.Fatalf("UntrackedDirs = %v, want scratch and tracked/new", got)
 	}
-	if untrackedDirs(t.TempDir()) != nil {
+	if UntrackedDirs(t.TempDir()) != nil {
 		t.Fatal("non-repo should give nil")
 	}
 }

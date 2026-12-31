@@ -300,6 +300,39 @@ func AnalyzeImpact(ctx context.Context, root string, changedFiles []FileInfo) (D
 	return result, nil
 }
 
+// ImpactFromCachedGraph is AnalyzeImpact with a graph read back from disk, which
+// keeps edges and coverage but neither the Go package list nor the scanned
+// files. scanned, the current file list, stands in for both. It reports false
+// when graph is nil or a changed file needs more than the graph holds: shell
+// loads are matched by name in the sources.
+func ImpactFromCachedGraph(changedFiles, scanned []FileInfo, graph *FileGraph) (DiffImpact, bool) {
+	if graph == nil {
+		return DiffImpact{}, false
+	}
+	for _, f := range changedFiles {
+		if DetectLanguage(f.Path) == "bash" {
+			return DiffImpact{}, false
+		}
+	}
+	full := *graph
+	full.Module = "cached"
+	full.Packages = make(map[string][]string)
+	full.KnownFiles = make(map[string]bool, len(scanned))
+	for _, f := range scanned {
+		path := filepath.ToSlash(f.Path)
+		full.KnownFiles[path] = true
+		// Go imports resolve to every non-test file of a package, so the files
+		// of one that is imported all have importers.
+		if strings.HasSuffix(path, ".go") && len(full.Importers[path]) > 0 {
+			pkg := goModule{path: full.Module}.importPath(fileDir(path))
+			full.Packages[pkg] = append(full.Packages[pkg], path)
+		}
+	}
+	result := DiffImpact{Impact: AnalyzeImpactFromGraph(changedFiles, nil, &full)}
+	result.CoverageStatus, result.CoverageNotes = changedCoverage(changedFiles, &full)
+	return result, true
+}
+
 // changedCoverage folds the changed files' coverage into one status (the worst)
 // and the distinct notes behind it. Files with no import analysis are skipped:
 // a changed README says nothing about the graph.

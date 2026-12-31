@@ -104,7 +104,8 @@ func AutoConfigActive(root string) bool {
 // (config.AutoConfigPath) when it is missing or unreadable, so a repo that
 // never ran setup still gets `only` filters (a few Go files among thousands
 // of data files stay under the large-repo cutoff). It scans, so hooks never
-// call it; the tree keeps the stored copy current through RefreshAutoConfig.
+// call it; the tree, session-start and the daemon keep the stored copy current
+// through RefreshAutoConfig.
 // `codemap config init` is the explicit, committable path. It never writes
 // inside the repo, and failures are silent. It reports whether it wrote.
 func EnsureAutoConfig(root string) bool {

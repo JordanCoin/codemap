@@ -49,6 +49,13 @@ func TestHiddenSourceNote(t *testing.T) {
 				t.Fatal("the test's config was not read")
 			}
 			got := HiddenSourceNote(context.Background(), root, filters)
+			all, err := ScanFiles(context.Background(), root, NewGitIgnoreCache(root), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if in := HiddenSourceNoteIn(all, root, filters); in != got {
+				t.Errorf("from a file list: %q, want %q", in, got)
+			}
 			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
 				t.Errorf("got %q, want %q", got, c.want)
 			}

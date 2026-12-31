@@ -15,10 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"codemap/analysis"
 	"codemap/config"
 	"codemap/handoff"
 	"codemap/internal/projectpath"
 	"codemap/limits"
+	"codemap/scanner"
 	"codemap/watch"
 )
 
@@ -204,30 +206,6 @@ func TestHookTimeoutHelpers(t *testing.T) {
 	}
 }
 
-func TestWaitForDaemonState(t *testing.T) {
-	root := t.TempDir()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		time.Sleep(150 * time.Millisecond)
-		_ = os.MkdirAll(projectpath.ProjectRuntimeDir(root), 0o755)
-		data, _ := json.Marshal(watch.State{
-			UpdatedAt: time.Now(),
-			FileCount: 7,
-		})
-		_ = os.WriteFile(filepath.Join(projectpath.ProjectRuntimeDir(root), "state.json"), data, 0o644)
-	}()
-
-	state := waitForDaemonState(root, time.Second)
-	<-done
-	if state == nil {
-		t.Fatal("expected state before timeout")
-	}
-	if state.FileCount != 7 {
-		t.Fatalf("expected file count 7, got %d", state.FileCount)
-	}
-}
-
 func TestGetRecentHandoffAndBranchDetection(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -266,12 +244,41 @@ func TestGetRecentHandoffAndBranchDetection(t *testing.T) {
 	}
 
 	repo := makeRepoOnBranch(t, "feature/current")
-	branch, ok := gitCurrentBranch(repo)
+	branch, ok := gitCurrentBranch(context.Background(), repo)
 	if !ok || branch != "feature/current" {
 		t.Fatalf("gitCurrentBranch() = %q, %v", branch, ok)
 	}
-	if branch, ok := gitCurrentBranch(t.TempDir()); ok || branch != "" {
+	if branch, ok := gitCurrentBranch(context.Background(), t.TempDir()); ok || branch != "" {
 		t.Fatalf("expected non-git root to have unknown branch, got %q, %v", branch, ok)
+	}
+}
+
+// The base is the repo's own default branch, and never a guess.
+func TestShowDiffNamesTheRepoDefaultBranch(t *testing.T) {
+	root := makeRepoOnBranch(t, "develop")
+	show := func(ctx context.Context) string {
+		out, _ := captureOutputAndError(t, func() { showDiffVsMain(ctx, root, 1, true, false, config.ProjectConfig{}) })
+		return out
+	}
+	if out := show(context.Background()); out != "" {
+		t.Errorf("the default branch shows a diff:\n%s", out)
+	}
+	runGitTestCmd(t, root, "checkout", "-b", "topic")
+	if err := os.WriteFile(filepath.Join(root, "new.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCmd(t, root, "add", ".")
+	runGitTestCmd(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "topic")
+	out := show(context.Background())
+	for _, want := range []string{"Changes on branch 'topic' vs develop:", "impact analysis not ready", "• new.go"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if out := show(ended); !strings.Contains(out, "Changes on this branch: not read") || strings.Contains(out, "vs main") {
+		t.Errorf("with no time left:\n%s", out)
 	}
 }
 
@@ -295,48 +302,20 @@ func TestShowDiffVsMainUsesLightweightPath(t *testing.T) {
 	runGitTestCmd(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "feature changes")
 
 	stdout, _ := captureOutputAndError(t, func() {
-		showDiffVsMain(root, limits.LargeRepoFileCount+1, true, config.ProjectConfig{})
+		showDiffVsMain(context.Background(), root, limits.LargeRepoFileCount+1, true, true, config.ProjectConfig{})
 	})
 
 	if !strings.Contains(stdout, "Changes on branch 'feature/lightweight-diff' vs main") {
 		t.Fatalf("expected branch diff header, got:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "impact analysis skipped: 5001 files is above the 5000-file graph limit") {
+		t.Fatalf("does not say that impact is missing, got:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "pkg/file00.go") {
 		t.Fatalf("expected first changed file in output, got:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "... and 2 more files") {
 		t.Fatalf("expected truncation indicator, got:\n%s", stdout)
-	}
-}
-
-func TestConfiguredStateFileCountDrivesSessionStartGates(t *testing.T) {
-	root := t.TempDir()
-	writeProjectConfig(t, root, config.ProjectConfig{Only: []string{"go"}})
-	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("not source\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	configuredCount := 1
-	state := &watch.State{
-		FileCount:           limits.LargeRepoFileCount + 1,
-		ConfiguredFileCount: &configuredCount,
-	}
-	fileCount, known := configuredStateFileCount(root, state)
-
-	if !known || fileCount != configuredCount {
-		t.Fatalf("configuredStateFileCount() = %d, %v; want %d, true", fileCount, known, configuredCount)
-	}
-	if got, want := limits.AdaptiveDepth(fileCount), limits.AdaptiveDepth(configuredCount); got != want {
-		t.Fatalf("adaptive depth = %d, want %d", got, want)
-	}
-	if shouldSkipHubAnalysis(fileCount, known) {
-		t.Fatal("expected configured small repo to keep hub analysis enabled")
-	}
-	if shouldUseLightweightDiff(fileCount, known) {
-		t.Fatal("expected configured small repo to keep rich diff analysis enabled")
 	}
 }
 
@@ -734,13 +713,19 @@ func TestFindChildReposAndSessionStartVariants(t *testing.T) {
 
 	t.Run("git repo shows hubs and recent handoff", func(t *testing.T) {
 		root := makeRepoOnBranch(t, "feature/session-start")
+		RefreshAutoConfig(root)
+		configuredCount := 1
+		graph := watch.NewGraphState(root, config.Load(root), watch.GraphLifecycleAvailable, time.Now(), []string{"main.go"})
 		writeWatchState(t, root, watch.State{
-			UpdatedAt: time.Now(),
-			FileCount: 5,
-			Hubs:      []string{"pkg/types.go"},
+			UpdatedAt:           time.Now(),
+			FileCount:           5,
+			ConfiguredFileCount: &configuredCount,
+			Hubs:                []string{"pkg/types.go"},
 			Importers: map[string][]string{
 				"pkg/types.go": {"a.go", "b.go", "c.go"},
 			},
+			Coverage: scanner.GraphCoverage{Status: analysis.CoverageComplete},
+			Graph:    &graph,
 		})
 		writeOwnedWatchPID(t, root)
 
@@ -764,8 +749,7 @@ func TestFindChildReposAndSessionStartVariants(t *testing.T) {
 
 		checks := []string{
 			"Project Context",
-			"High-impact files",
-			"pkg/types.go",
+			"←3  pkg/types.go",
 			"Recent handoff",
 			"feature/session-start",
 		}
@@ -1040,7 +1024,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		)
 
 		out := captureOutput(func() {
-			if err := hookSessionStartMultiRepo(root, []string{"svc-a", "svc-b"}); err != nil {
+			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}, false); err != nil {
 				t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 			}
 		})
@@ -1082,7 +1066,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		for _, capBytes := range []int{50, 3000, limits.MaxHookOutputBytes} {
 			t.Setenv("CODEMAP_HOOK_OUTPUT_CAP", strconv.Itoa(capBytes))
 			out := captureOutput(func() {
-				if err := hookSessionStartMultiRepo(root, repos); err != nil {
+				if err := hookSessionStartMultiRepo(context.Background(), root, repos, false); err != nil {
 					t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 				}
 			})
@@ -1119,7 +1103,7 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 		)
 
 		out := captureOutput(func() {
-			if err := hookSessionStartMultiRepo(root, []string{"svc-a", "svc-b"}); err != nil {
+			if err := hookSessionStartMultiRepo(context.Background(), root, []string{"svc-a", "svc-b"}, false); err != nil {
 				t.Fatalf("hookSessionStartMultiRepo() error: %v", err)
 			}
 		})

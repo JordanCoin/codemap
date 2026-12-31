@@ -89,6 +89,10 @@ func symbolLevelInventory(files []FileInfo) map[string]int {
 	return inspectFileLanguages(files).symbolLevel
 }
 
+// SymbolImportsSource starts the name of the coverage source for a language
+// whose imports name symbols, not files.
+const SymbolImportsSource = "symbol-imports/"
+
 // symbolLevelSources renders one source per symbol-level language present, so
 // the source list names which slice of the project the graph cannot see rather
 // than emitting a bare "partial" with nothing to point at.
@@ -109,7 +113,7 @@ func symbolLevelSources(counts map[string]int, resolved map[string]string) []ana
 			status, note = analysis.SourceMixed, resolved[display]
 		}
 		sources = append(sources, analysis.Source{
-			Name:      "symbol-imports/" + strings.ToLower(display),
+			Name:      SymbolImportsSource + strings.ToLower(display),
 			Status:    status,
 			Detail:    fmt.Sprintf("%s (%d files): %s", display, counts[display], note),
 			Languages: languagesForDisplay(display),
