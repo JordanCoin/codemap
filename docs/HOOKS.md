@@ -249,7 +249,9 @@ Out of date: changed by another agent after this one last opened it, while it wa
 Next: open a file again before relying on it; `codemap session` also lists unedited files that use a changed name
 ```
 
-A session with no edit here gets no such block. If the transcript takes longer than 4 seconds, or half the hook's remaining time, the block is one line that says so.
+A session with no edit here gets no such block. A session too long to read within 4 seconds, or half the hook's remaining time, gets the main agent and its newest sub-agents, with a count of the ones left out.
+
+When it is a sub-agent whose context was compacted, the block names that sub-agent and lists only the files it edited and the ones that changed under it. After a compaction, codemap does not ask the agent to finish its setup.
 
 ### At Session Start (and after compact)
 ```

@@ -7,6 +7,7 @@ package session
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -85,6 +86,8 @@ type Session struct {
 	// Missing counts sub-agents the transcript says were started and whose own
 	// transcript is not on disk.
 	Missing int
+	// Unfinished counts sub-agent transcripts left unread when time ran out.
+	Unfinished int
 	// Added are the directories git worktree add was given, in order.
 	Added []AddedTree
 	// Skipped counts transcript lines that could not be parsed, and sub-agent
@@ -150,22 +153,26 @@ type Candidate struct {
 
 // Load reads a candidate and every sub-agent transcript that hangs off it.
 func (c Candidate) Load() (*Session, error) {
+	ctx := context.Background()
 	if c.Source == SourceCodex {
-		return loadCodex(c.Path)
+		return loadCodex(ctx, c.Path)
 	}
-	return loadClaude(c.Path)
+	return loadClaude(ctx, c.Path)
 }
 
-// Open reads the transcript at path, whichever agent wrote it.
-func Open(path string) (*Session, error) {
+// Open reads the transcript at path, whichever agent wrote it. When ctx ends
+// it returns the main agent and the sub-agents read so far, newest first, and
+// counts the others in Unfinished; it fails when even the main agent's own
+// transcript was not read to the end.
+func Open(ctx context.Context, path string) (*Session, error) {
 	line, err := firstLine(path)
 	if err != nil {
 		return nil, err
 	}
 	if bytes.Contains(line, []byte(`"session_meta"`)) {
-		return loadCodex(path)
+		return loadCodex(ctx, path)
 	}
-	return loadClaude(path)
+	return loadClaude(ctx, path)
 }
 
 // Homes are the directories the agents keep their state in.
@@ -260,7 +267,7 @@ func firstLine(path string) ([]byte, error) {
 
 // eachLine calls fn for every non-empty line, however long: one tool result
 // can be megabytes.
-func eachLine(path string, fn func([]byte)) error {
+func eachLine(ctx context.Context, path string, fn func([]byte)) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -268,6 +275,9 @@ func eachLine(path string, fn func([]byte)) error {
 	defer f.Close()
 	reader := bufio.NewReaderSize(f, 1<<20)
 	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		line, err := reader.ReadBytes('\n')
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			fn(line)

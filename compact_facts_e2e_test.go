@@ -58,8 +58,43 @@ func TestSessionStartAfterCompaction(t *testing.T) {
 	if out := run("startup", claude); strings.Contains(out, "Edited:") {
 		t.Errorf("a new session has nothing to restore:\n%s", out)
 	}
+	// A set-up project without a config asks for one, but never of an agent
+	// that is picking its task up again.
+	if err := os.Mkdir(filepath.Join(root, ".codemap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const nag = "Codemap setup is not finished"
+	if out := run("startup", claude); !strings.Contains(out, nag) {
+		t.Errorf("want the setup hint in a new session:\n%s", out)
+	}
+	if out := run("compact", claude); strings.Contains(out, nag) {
+		t.Errorf("the setup hint interrupts the task after a compaction:\n%s", out)
+	}
 	if out := run("compact", filepath.Join(root, "missing.jsonl")); !strings.Contains(out, "No session map: the transcript could not be read") || !strings.Contains(out, "Project Context:") {
 		t.Errorf("an unreadable transcript is said, and the tree still prints:\n%s", out)
+	}
+
+	// Claude Code compacts sub-agents too, and sends main's transcript with
+	// their id: main's edits must not read as the sub-agent's own.
+	sub := filepath.Join(strings.TrimSuffix(claude, ".jsonl"), "subagents")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other := fmt.Sprintf(`{"type":"assistant","cwd":%s,"timestamp":"2026-01-02T10:02:00Z","message":{"content":[{"type":"tool_use","id":"b","name":"Write","input":{"file_path":%s,"content":"y"}}]}}`, quote(root), quote(filepath.Join(root, "new.go")))
+	for name, text := range map[string]string{"agent-a1.jsonl": other + "\n", "agent-a1.meta.json": `{"description":"port the hooks"}`} {
+		if err := os.WriteFile(filepath.Join(sub, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]string{"a1": `you are the sub-agent "port the hooks"`, "gone": ""} {
+		payload := quote(map[string]string{"session_id": "s1", "source": "compact", "transcript_path": claude, "cwd": root, "agent_id": id})
+		out, stderr, err := runCodemapWithInput(payload, "-C", root, "hook", "session-start")
+		if err != nil {
+			t.Fatalf("hook: %v\n%s", err, stderr)
+		}
+		if strings.Contains(out, "parse.go  main x1") || !strings.Contains(out, want) || strings.Contains(out, "new.go  port the hooks x1") != (id == "a1") {
+			t.Errorf("sub-agent %s:\n%s", id, out)
+		}
 	}
 
 	var envelope struct {

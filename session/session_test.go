@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -218,7 +220,7 @@ func TestCodexCompletedItems(t *testing.T) {
 		item("i5", fmt.Sprintf(`"type":"FileChange","status":"completed","changes":{%q:{"type":"update","unified_diff":"-x\n+y\n"}}`, filepath.Join(filepath.Dir(root), "lost", "other.go")))+
 		item("i4", `"type":"SubAgentActivity","kind":"started","agent_thread_id":"lost"`))
 	write(t, filepath.Join(root, "parse.go"), "package p\n\nfunc parseEvent() {}\n")
-	s, err := Open(path)
+	s, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +251,7 @@ func TestClaudeRemovedWorktreeScriptAndRefusal(t *testing.T) {
 		bash(4, "e", "python3 - <<'E'\nfor p in paths: open(p,'w').write('x')\nE")+
 		bash(5, "f", "rm other.go")+
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f","is_error":true,"content":"The user doesn't want to proceed"}]}}`+"\n")
-	s, err := Open(path)
+	s, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,5 +302,104 @@ func TestPlainWordsNeedADefinition(t *testing.T) {
 	m.FindChecks(context.Background(), []string{"a.ts", "b.ts", "c.ts"}, func(string) []string { return nil })
 	if len(m.Checks) != 1 || m.Checks[0].Path != "c.ts" {
 		t.Errorf("checks = %+v", m.Checks)
+	}
+}
+
+func TestOverlapsComeNewestFirst(t *testing.T) {
+	root, tree := fixtureRepo(t)
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	var log string
+	for i, name := range []string{"a.go", "parse.go"} { // parse.go is edited last
+		for j, dir := range []string{root, tree} {
+			file := filepath.Join(dir, name)
+			text := fmt.Sprintf("package p // %d", j)
+			write(t, file, text)
+			log += claudeCall(dir, 2*i+j, fmt.Sprint("t", i, j), "Write", fmt.Sprintf(`{"file_path":%q,"content":%q}`, file, text))
+		}
+	}
+	write(t, path, log)
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Build(context.Background(), s, Worktrees(context.Background(), root))
+	if len(m.Overlaps) != 2 || m.Overlaps[0].Path != "parse.go" || m.Overlaps[1].Path != "a.go" {
+		t.Errorf("overlaps = %+v", m.Overlaps)
+	}
+}
+
+// expiring ends after its deadline was looked at n times.
+type expiring struct {
+	context.Context
+	left *atomic.Int64
+}
+
+func (e expiring) Err() error {
+	if e.left.Add(-1) < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestOpenKeepsNewestSubagentsWhenTimeRunsOut(t *testing.T) {
+	root, _ := fixtureRepo(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s1.jsonl")
+	edit := func(name string, i int) string {
+		return claudeCall(root, i, "e"+name, "Edit", fmt.Sprintf(`{"file_path":%q,"old_string":"a","new_string":"b"}`, filepath.Join(root, name)))
+	}
+	write(t, path, edit("a.go", 0))
+	for i, name := range []string{"b.go", "c.go", "parse.go"} { // the ids sort the other way round
+		child := filepath.Join(dir, "s1", "subagents", fmt.Sprintf("agent-%d.jsonl", 9-i))
+		write(t, child, edit(name, i+1))
+		at := time.Now().Add(time.Duration(i-10) * time.Minute)
+		if err := os.Chtimes(child, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(looks int64) (*Session, error) {
+		left := &atomic.Int64{}
+		left.Store(looks)
+		return Open(expiring{context.Background(), left}, path)
+	}
+	if _, err := open(0); err == nil {
+		t.Error("half of the main transcript is not a map")
+	}
+	procs := runtime.GOMAXPROCS(1) // one reader, so that the order is fixed
+	defer runtime.GOMAXPROCS(procs)
+	s, err := open(4) // two looks per one-line file: main and one sub-agent
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Agents) != 2 || s.Agents[1].ID != "7" || s.Unfinished != 2 {
+		t.Errorf("agents = %+v, unfinished = %d; want the newest, 7, and 2 unread", s.Agents, s.Unfinished)
+	}
+}
+
+func TestMapOfOneSubagent(t *testing.T) {
+	root, _ := fixtureRepo(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s1.jsonl")
+	call := func(i int, id, tool, name string) string {
+		return claudeCall(root, i, id, tool, fmt.Sprintf(`{"file_path":%q,"old_string":"a","new_string":"b"}`, filepath.Join(root, name)))
+	}
+	write(t, path, call(0, "m1", "Edit", "a.go")+call(5, "m2", "Edit", "b.go"))
+	write(t, filepath.Join(dir, "s1", "subagents", "agent-x1.jsonl"), call(1, "x1", "Read", "b.go")+call(2, "x2", "Edit", "parse.go")+call(9, "x3", "Read", "c.go"))
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Build(context.Background(), s, Worktrees(context.Background(), root))
+	if _, ok := m.Of("nobody"); ok {
+		t.Error("an unknown agent has no map")
+	}
+	if name, ok := m.Of("x1"); !ok || name != "sub-agent x1" {
+		t.Errorf("Of = %q, %v", name, ok)
+	}
+	if len(m.Edits) != 1 || m.Edits[0].Path != "parse.go" || m.Opened != 2 {
+		t.Errorf("edits = %+v, opened = %d; want its own edit only", m.Edits, m.Opened)
+	}
+	if len(m.Stale) != 1 || m.Stale[0].Path != "b.go" || m.Stale[0].ChangedBy != "main" {
+		t.Errorf("stale = %+v", m.Stale)
 	}
 }

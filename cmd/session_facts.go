@@ -19,6 +19,9 @@ const (
 	// compactFactsRows bounds each list shown after a compaction. The agent
 	// rereads the block on every later request.
 	compactFactsRows = 6
+	// compactStaleRows is lower: in replayed sessions about one row in five was
+	// a file the agent went back to, and the newest ones most often.
+	compactStaleRows = 3
 	// compactFactsLimit bounds reading the transcript: the tree must still
 	// fit in the hook's time.
 	compactFactsLimit = 4 * time.Second
@@ -35,6 +38,14 @@ const (
 type sessionStartPayload struct {
 	Source         string `json:"source"`
 	TranscriptPath string `json:"transcript_path"`
+	// AgentID is set when it is a sub-agent whose context was compacted. Claude
+	// Code still sends the main agent's transcript then.
+	AgentID string `json:"agent_id"`
+}
+
+func afterCompaction(payload []byte) bool {
+	var start sessionStartPayload
+	return json.Unmarshal(payload, &start) == nil && start.Source == "compact"
 }
 
 // startCompactFacts reads the session behind a compaction while the hook
@@ -55,7 +66,7 @@ func startCompactFacts(ctx context.Context, payload []byte, roots []string) func
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	done := make(chan string, 1)
-	go func() { done <- compactFacts(ctx, start.TranscriptPath, roots) }()
+	go func() { done <- compactFacts(ctx, limit, start, roots) }()
 	return func() string {
 		defer cancel()
 		select {
@@ -67,8 +78,16 @@ func startCompactFacts(ctx context.Context, payload []byte, roots []string) func
 	}
 }
 
-func compactFacts(ctx context.Context, transcript string, roots []string) string {
-	s, err := session.Open(transcript)
+func compactFacts(ctx context.Context, limit time.Duration, start sessionStartPayload, roots []string) string {
+	// The rest of the time is for git and the disk. A session too long to read
+	// in full still gets a map of its newest sub-agents.
+	readCtx, cancel := context.WithTimeout(ctx, limit*6/10)
+	s, err := session.Open(readCtx, start.TranscriptPath)
+	late := readCtx.Err() != nil
+	cancel()
+	if err != nil && late {
+		return "ℹ️  No session map: the transcript took too long to read; run `codemap session` for what this session edited\n\n"
+	}
 	if err != nil {
 		return "ℹ️  No session map: the transcript could not be read; run `codemap session --list`\n\n"
 	}
@@ -80,7 +99,16 @@ func compactFacts(ctx context.Context, transcript string, roots []string) string
 			continue
 		}
 		m := session.Build(ctx, s, session.Worktrees(ctx, root))
-		if len(m.Edits) == 0 {
+		who := "main is this conversation, other names are its sub-agents"
+		if start.AgentID != "" {
+			name, ok := m.Of(start.AgentID)
+			if ok {
+				who = fmt.Sprintf("you are the sub-agent %q, main is the conversation that started you", name)
+			} else if s.Source == session.SourceClaude {
+				continue // main's edits would read as this sub-agent's own
+			}
+		}
+		if len(m.Edits) == 0 && len(m.Stale) == 0 {
 			continue
 		}
 		if shown++; shown > compactFactsRepos {
@@ -88,7 +116,7 @@ func compactFacts(ctx context.Context, transcript string, roots []string) string
 			break
 		}
 		if shown == 1 {
-			fmt.Fprintln(&out, "🧭 This conversation was just compacted. What its transcript records (main is this conversation, other names are its sub-agents):")
+			fmt.Fprintf(&out, "🧭 This conversation was just compacted. What its transcript records (%s):\n", who)
 		}
 		if len(roots) > 1 {
 			fmt.Fprintf(&out, "In %s:\n", printable(filepath.Base(root)))
@@ -96,10 +124,13 @@ func compactFacts(ctx context.Context, transcript string, roots []string) string
 		for i := range m.Edits {
 			m.Edits[i].BeforeCompaction = false // true of every row here
 		}
-		WriteSessionFacts(&out, m, compactFactsRows)
+		WriteSessionFacts(&out, m, compactFactsRows, compactStaleRows)
 	}
 	if shown == 0 {
 		return ""
+	}
+	if s.Unfinished > 0 {
+		fmt.Fprintf(&out, "Not read in time: %s of %d, the oldest; run `codemap session` for all\n", Count(s.Unfinished, "sub-agent"), s.Unfinished+len(s.Agents)-1)
 	}
 	facts := cutAtLine(out.String(), compactFactsBytes, "... (cut: run `codemap session` for the rest)\n")
 	return facts + "Next: open a file again before relying on it; `codemap session` also lists unedited files that use a changed name\n\n"
@@ -125,9 +156,9 @@ func WriteSessionHeader(w io.Writer, m *session.Map, picked string) {
 
 // WriteSessionFacts prints what the transcript and the disk record: edits,
 // out-of-date views, worktree copies that differ, and unexplained changes.
-func WriteSessionFacts(w io.Writer, m *session.Map, rows int) {
+func WriteSessionFacts(w io.Writer, m *session.Map, rows, staleRows int) {
 	git := m.Source == session.SourceGit
-	more := func(total int) {
+	more := func(total, rows int) {
 		if total > rows {
 			fmt.Fprintf(w, "  ... %d more: codemap session --all\n", total-rows)
 		}
@@ -165,18 +196,18 @@ func WriteSessionFacts(w io.Writer, m *session.Map, rows int) {
 		}
 		fmt.Fprintln(w, line)
 	}
-	more(len(m.Edits))
+	more(len(m.Edits), rows)
 	if m.Ignored > 0 {
 		fmt.Fprintf(w, "Left out: %s that git ignores\n", Count(m.Ignored, "edited file"))
 	}
 
 	if len(m.Stale) > 0 {
 		fmt.Fprintln(w, "Out of date: changed by another agent after this one last opened it, while it was still working")
-		for _, s := range m.Stale[:min(len(m.Stale), rows)] {
+		for _, s := range m.Stale[:min(len(m.Stale), staleRows)] {
 			fmt.Fprintf(w, "  %s%s  %s saw it %s, %s changed it %s\n", printable(s.Path), inTree(s.Worktree),
 				printable(s.Agent), Clock(s.Seen, m.Last), printable(s.ChangedBy), Clock(s.Changed, m.Last))
 		}
-		more(len(m.Stale))
+		more(len(m.Stale), staleRows)
 	}
 	if len(m.Overlaps) > 0 {
 		fmt.Fprintln(w, "Edited in more than one worktree, and the copies differ now")
@@ -190,14 +221,14 @@ func WriteSessionFacts(w io.Writer, m *session.Map, rows int) {
 			}
 			fmt.Fprintf(w, "  %s  %s\n", printable(o.Path), strings.Join(names, ", "))
 		}
-		more(len(m.Overlaps))
+		more(len(m.Overlaps), rows)
 	}
 	if len(m.Unattributed) > 0 {
 		fmt.Fprintln(w, "Changed on disk since the start, with no edit recorded (a script, a person or another session)")
 		for _, path := range m.Unattributed[:min(len(m.Unattributed), rows)] {
 			fmt.Fprintf(w, "  %s\n", printable(path))
 		}
-		more(len(m.Unattributed))
+		more(len(m.Unattributed), rows)
 	}
 }
 

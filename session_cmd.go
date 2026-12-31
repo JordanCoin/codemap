@@ -92,6 +92,7 @@ func runSessionSubcommand(args []string, launchDir string, stdout, stderr io.Wri
 		return 1
 	}
 	report := sessionReport{Map: session.Build(ctx, s, trees), Picked: picked}
+	report.FindUnattributed(ctx)
 	report.Coverage = findSessionChecks(ctx, root, report.Map)
 	if *jsonMode {
 		if err := writeIndentedJSON(stdout, report); err != nil {
@@ -128,7 +129,7 @@ func pickSession(ctx context.Context, root, launchDir string, trees []session.Wo
 		return s, "--ref", err
 	}
 	if transcript != "" {
-		s, err := session.Open(transcript)
+		s, err := session.Open(context.Background(), transcript)
 		return s, "--transcript", err
 	}
 	candidates := sessionCandidates(launchDir, trees)
@@ -256,7 +257,7 @@ func findSessionChecks(ctx context.Context, root string, m *session.Map) checkCo
 
 func renderSession(w io.Writer, r sessionReport, rows int) {
 	cmd.WriteSessionHeader(w, r.Map, r.Picked)
-	cmd.WriteSessionFacts(w, r.Map, rows)
+	cmd.WriteSessionFacts(w, r.Map, rows, rows)
 	more := func(total int) {
 		if total > rows {
 			fmt.Fprintf(w, "  ... %d more: codemap session --all\n", total-rows)

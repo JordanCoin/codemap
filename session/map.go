@@ -105,13 +105,16 @@ type Map struct {
 
 	Scripts int `json:"unread_scripts,omitempty"`
 	Missing int `json:"missing_agents,omitempty"`
-	Ignored int `json:"ignored_edits,omitempty"`
+	// Unfinished counts sub-agent transcripts left unread when time ran out.
+	Unfinished int `json:"unread_agents,omitempty"`
+	Ignored    int `json:"ignored_edits,omitempty"`
 	// Focus is how many of the newest edited files the checks start from, 0
 	// for all of them.
 	Focus int `json:"focus,omitempty"`
 
 	readWhole func(context.Context)
 	names     map[string]*nameInfo
+	editors   map[editKey]map[int]*Editor
 	looks     map[string][]look // path -> every record of it, in time order
 }
 
@@ -197,7 +200,7 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 	m := &Map{
 		Schema: Schema, Source: s.Source, ID: s.ID, Path: s.Path, Root: trees[0].Path,
 		Start: s.Start(), Last: s.Last(), Agents: s.Agents, Unread: s.Unread, Skipped: s.Skipped,
-		Scripts: s.Scripts, Missing: s.Missing,
+		Scripts: s.Scripts, Missing: s.Missing, Unfinished: s.Unfinished,
 		names: map[string]*nameInfo{}, looks: map[string][]look{},
 	}
 
@@ -310,7 +313,7 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 
 	m.collectEdits(s, order, editors, exists)
 	m.collectStale(s)
-	m.collectUnattributed(ctx, s, editors)
+	m.editors = editors
 	return m
 }
 
@@ -360,7 +363,15 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 		sort.Strings(overlap.Worktrees)
 		m.Overlaps = append(m.Overlaps, overlap)
 	}
-	sort.Slice(m.Overlaps, func(i, j int) bool { return m.Overlaps[i].Path < m.Overlaps[j].Path })
+	// The copy touched last is the one most likely to matter next. Edits is
+	// already newest first.
+	newest := map[string]int{}
+	for i, edit := range m.Edits {
+		if _, ok := newest[edit.Path]; !ok {
+			newest[edit.Path] = i
+		}
+	}
+	sort.Slice(m.Overlaps, func(i, j int) bool { return newest[m.Overlaps[i].Path] < newest[m.Overlaps[j].Path] })
 }
 
 func (m *Map) collectStale(s *Session) {
@@ -398,8 +409,10 @@ func (m *Map) collectStale(s *Session) {
 	})
 }
 
-func (m *Map) collectUnattributed(ctx context.Context, s *Session, editors map[editKey]map[int]*Editor) {
-	if s.Source == SourceGit || m.Start.IsZero() {
+// FindUnattributed lists uncommitted files that changed during the session and
+// that no agent's transcript accounts for.
+func (m *Map) FindUnattributed(ctx context.Context) {
+	if m.Source == SourceGit || m.Start.IsZero() {
 		return
 	}
 	for tree, worktree := range m.Worktrees {
@@ -407,7 +420,7 @@ func (m *Map) collectUnattributed(ctx context.Context, s *Session, editors map[e
 			continue
 		}
 		for _, path := range uncommitted(ctx, worktree.Path) {
-			if editors[editKey{tree, path}] != nil {
+			if m.editors[editKey{tree, path}] != nil {
 				continue
 			}
 			info, err := os.Stat(filepath.Join(worktree.Path, filepath.FromSlash(path)))
@@ -710,4 +723,52 @@ func (m *Map) setRecord(check *Check, changed time.Time) {
 			}
 		}
 	}
+}
+
+// Of narrows the map to what concerns one agent: the files it edited and the
+// ones that changed under it. It reports whether the session has that agent.
+func (m *Map) Of(agentID string) (name string, ok bool) {
+	index := -1
+	for i, agent := range m.Agents {
+		if agent.ID == agentID && agentID != "" {
+			index, name = i, agent.Name
+		}
+	}
+	if index < 0 {
+		return "", false
+	}
+	m.Opened = 0
+	for _, looks := range m.looks {
+		for _, l := range looks {
+			if l.agent == index && l.kind == Opened {
+				m.Opened++
+				break
+			}
+		}
+	}
+	mine := map[string]bool{}
+	var edits []Edit
+	for _, edit := range m.Edits {
+		for _, by := range edit.By {
+			if by.Agent == name {
+				edits = append(edits, edit)
+				mine[edit.Path] = true
+				break
+			}
+		}
+	}
+	var stale []Stale
+	for _, s := range m.Stale {
+		if s.Agent == name {
+			stale = append(stale, s)
+		}
+	}
+	var overlaps []Overlap
+	for _, o := range m.Overlaps {
+		if mine[o.Path] {
+			overlaps = append(overlaps, o)
+		}
+	}
+	m.Edits, m.Stale, m.Overlaps = edits, stale, overlaps
+	return name, true
 }

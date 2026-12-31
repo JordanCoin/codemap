@@ -1,11 +1,13 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -145,7 +147,14 @@ func (s *Session) eventTouches(event codexEvent, cwd string) []Touch {
 	switch item.Type {
 	case "FileChange":
 		var touches []Touch
-		for path, change := range item.Changes {
+		// One event dates every file it lists, so their order must be fixed here.
+		paths := make([]string, 0, len(item.Changes))
+		for path := range item.Changes {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			change := item.Changes[path]
 			touch := Touch{Path: filePath(path), Dir: cwd, Kind: Edited}
 			switch change.Type {
 			case "add":
@@ -225,11 +234,11 @@ func findCodex(home string, dirs map[string]bool) []Candidate {
 	return found
 }
 
-func loadCodex(path string) (*Session, error) {
+func loadCodex(ctx context.Context, path string) (*Session, error) {
 	meta, _ := codexHead(path)
 	s := newSession(SourceCodex, meta.ID, path)
 	s.Agents = []Agent{{ID: meta.ID, Name: "main", Main: true}}
-	if err := s.readCodex(path, 0); err != nil {
+	if err := s.readCodex(ctx, path, 0); err != nil {
 		return nil, err
 	}
 	// Sub-agents are separate rollouts, in the folder of the day they started.
@@ -244,9 +253,19 @@ func loadCodex(path string) (*Session, error) {
 					continue
 				}
 				family[f.meta.ID], grew = true, true
+				if ctx.Err() != nil {
+					s.Unfinished++
+					continue
+				}
 				s.addAgent(Agent{ID: f.meta.ID, Name: firstOf(f.meta.AgentNickname, f.meta.AgentRole)})
-				if err := s.readCodex(f.path, len(s.Agents)-1); err != nil {
-					s.Skipped++
+				before := len(s.Touches)
+				if err := s.readCodex(ctx, f.path, len(s.Agents)-1); err != nil {
+					if ctx.Err() != nil {
+						s.Touches = s.Touches[:before]
+						s.Unfinished++
+					} else {
+						s.Skipped++
+					}
 				}
 			}
 		}
@@ -260,7 +279,7 @@ func loadCodex(path string) (*Session, error) {
 	return s, nil
 }
 
-func (s *Session) readCodex(path string, agent int) error {
+func (s *Session) readCodex(ctx context.Context, path string, agent int) error {
 	cwd := ""
 	first := true
 	events := false // from the first completed item on, tool calls repeat what events say
@@ -268,7 +287,7 @@ func (s *Session) readCodex(path string, agent int) error {
 	before := len(s.Touches)
 	patches := map[string][]int{} // apply_patch call id -> its touches
 	drop := map[int]bool{}
-	err := eachLine(path, func(line []byte) {
+	err := eachLine(ctx, path, func(line []byte) {
 		var record codexLine
 		if json.Unmarshal(line, &record) != nil {
 			s.Skipped++

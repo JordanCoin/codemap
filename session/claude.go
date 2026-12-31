@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -96,14 +98,15 @@ func escapeGlob(path string) string {
 	return regexp.MustCompile(`[\\*?\[]`).ReplaceAllString(path, `\$0`)
 }
 
-func loadClaude(path string) (*Session, error) {
+func loadClaude(ctx context.Context, path string) (*Session, error) {
 	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	s := newSession(SourceClaude, id, path)
 	s.Agents = []Agent{{Name: "main", Main: true}}
-	if err := s.readClaude(path, 0); err != nil {
+	if err := s.readClaude(ctx, path, 0); err != nil {
 		return nil, err
 	}
 	var children []string
+	changed := map[string]time.Time{}
 	err := filepath.WalkDir(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents"), func(child string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if !os.IsNotExist(err) {
@@ -113,6 +116,9 @@ func loadClaude(path string) (*Session, error) {
 		}
 		if !entry.IsDir() && strings.HasPrefix(entry.Name(), "agent-") && strings.HasSuffix(entry.Name(), ".jsonl") {
 			children = append(children, child)
+			if info, err := entry.Info(); err == nil {
+				changed[child] = info.ModTime()
+			}
 		}
 		return nil
 	})
@@ -124,7 +130,13 @@ func loadClaude(path string) (*Session, error) {
 	parts := make([]*Session, len(children))
 	var wait sync.WaitGroup
 	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
-	for i, child := range children {
+	newest := make([]int, len(children))
+	for i := range newest {
+		newest[i] = i
+	}
+	sort.SliceStable(newest, func(a, b int) bool { return changed[children[newest[a]]].After(changed[children[newest[b]]]) })
+	for _, i := range newest {
+		child := children[i]
 		wait.Add(1)
 		slots <- struct{}{}
 		go func() {
@@ -132,7 +144,10 @@ func loadClaude(path string) (*Session, error) {
 			part := newSession(SourceClaude, "", child)
 			part.Agents = []Agent{claudeAgent(child)}
 			part.child = true
-			if part.readClaude(child, 0) != nil {
+			if part.readClaude(ctx, child, 0) != nil {
+				if ctx.Err() != nil {
+					return
+				}
 				part.Skipped++
 			}
 			parts[i] = part
@@ -140,6 +155,10 @@ func loadClaude(path string) (*Session, error) {
 	}
 	wait.Wait()
 	for _, part := range parts {
+		if part == nil {
+			s.Unfinished++
+			continue
+		}
 		s.join(part)
 	}
 	s.finish()
@@ -201,7 +220,7 @@ func (s *Session) addAgent(agent Agent) {
 	s.Agents = append(s.Agents, agent)
 }
 
-func (s *Session) readClaude(path string, agent int) error {
+func (s *Session) readClaude(ctx context.Context, path string, agent int) error {
 	type call struct {
 		id      string
 		touches []Touch
@@ -209,7 +228,7 @@ func (s *Session) readClaude(path string, agent int) error {
 	var calls []call
 	failed, refused := map[string]bool{}, map[string]bool{}
 	inline := map[string]int{} // sub-agents an older version wrote into the main file
-	err := eachLine(path, func(line []byte) {
+	err := eachLine(ctx, path, func(line []byte) {
 		if !bytes.Contains(line, []byte(`"tool_use"`)) && !bytes.Contains(line, []byte(`"is_error":true`)) &&
 			!bytes.Contains(line, []byte(`"compact_boundary"`)) {
 			return

@@ -439,6 +439,8 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 	stdinCtx, cancelStdin := context.WithTimeout(ctx, hookStdinWait)
 	payload, _ := readHookPayload(stdinCtx)
 	cancelStdin()
+	// An agent picking its task up again must not be sent to tune a config first.
+	compacted := afterCompaction(payload)
 	if len(childRepos) > 1 {
 		var roots []string
 		for _, repo := range childRepos {
@@ -446,9 +448,9 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 		}
 		facts := startCompactFacts(ctx, payload, roots)()
 		if facts == "" {
-			return hookSessionStartMultiRepo(ctx, root, childRepos)
+			return hookSessionStartMultiRepo(ctx, root, childRepos, compacted)
 		}
-		trees, err := captureStdout(func() error { return hookSessionStartMultiRepo(ctx, root, childRepos) })
+		trees, err := captureStdout(func() error { return hookSessionStartMultiRepo(ctx, root, childRepos, compacted) })
 		fmt.Print(cutAtLine(facts+trees, sessionStartOutputCap(), "... (truncated to fit the hook output cap)\n"))
 		return err
 	}
@@ -491,7 +493,9 @@ func hookSessionStartContext(ctx context.Context, root string) error {
 		fmt.Print(compactFacts())
 		fmt.Println("📍 Project Context:")
 		fmt.Println()
-		showConfigSetupHint(root)
+		if !compacted {
+			showConfigSetupHint(root)
+		}
 		if line := integrationDriftLine(hostCodemapMCPEntries(root, detectAgentID())); line != "" {
 			fmt.Println(line)
 			fmt.Println()
@@ -2486,7 +2490,7 @@ func findChildRepos(root string) []string {
 
 // hookSessionStartMultiRepo handles meta-repos containing multiple child repos.
 // Every emitted byte counts against sessionStartOutputCap, the host hook limit.
-func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []string) error {
+func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []string, compacted bool) error {
 	exe, err := hookExecutablePath()
 	if err != nil {
 		return err
@@ -2513,7 +2517,9 @@ func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []st
 		repoPath := filepath.Join(root, repo)
 		projCfg := config.Load(repoPath)
 		hint, err := captureStdout(func() error {
-			showConfigSetupHint(repoPath)
+			if !compacted {
+				showConfigSetupHint(repoPath)
+			}
 			return nil
 		})
 		if err != nil {
