@@ -7,6 +7,7 @@ package session
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -54,6 +55,9 @@ type Touch struct {
 	MustExist bool
 }
 
+// AddedTree is a git worktree add the session ran in Dir.
+type AddedTree struct{ Path, Dir string }
+
 // Agent is one context window: the main agent or a sub-agent.
 type Agent struct {
 	ID          string    `json:"id,omitempty"`
@@ -74,15 +78,24 @@ type Session struct {
 	Touches []Touch
 	// Unread counts tool calls, by tool, whose file use codemap cannot see.
 	Unread map[string]int
+	// Scripts counts inline scripts (python -c, node <<EOF) that write files
+	// codemap could not name.
+	Scripts int
+	// Missing counts sub-agents the transcript says were started and whose own
+	// transcript is not on disk.
+	Missing int
+	// Added are the directories git worktree add was given, in order.
+	Added []AddedTree
 	// Skipped counts transcript lines that could not be parsed, and sub-agent
 	// transcripts that could not be read.
 	Skipped int
 
-	seen map[string]bool // tool call ids; a forked transcript repeats its parent's
+	seen    map[string]bool // tool call ids; a forked transcript repeats its parent's
+	started map[string]bool // Codex threads this session spawned
 }
 
 func newSession(source, id, path string) *Session {
-	return &Session{Source: source, ID: id, Path: path, Unread: map[string]int{}, seen: map[string]bool{}}
+	return &Session{Source: source, ID: id, Path: path, Unread: map[string]int{}, seen: map[string]bool{}, started: map[string]bool{}}
 }
 
 // Start and Last bound the recorded activity.
@@ -129,6 +142,8 @@ type Candidate struct {
 	ID      string
 	Path    string
 	ModTime time.Time
+	// Own: started in the directory asked about, not in a parent of it.
+	Own bool
 }
 
 // Load reads a candidate and every sub-agent transcript that hangs off it.
@@ -173,10 +188,15 @@ func DefaultHomes(getenv func(string) string) Homes {
 // newest first. A session started above the repository may still have worked
 // in it, so the caller checks what a transcript touched.
 func Find(homes Homes, dirs []string) []Candidate {
-	all := map[string]bool{}
+	all := map[string]bool{} // directory -> asked about, not a parent
 	for _, dir := range dirs {
-		for dir != "" {
-			all[dir] = true
+		all[filepath.Clean(dir)] = true
+	}
+	for _, dir := range dirs {
+		for dir = filepath.Clean(dir); ; {
+			if _, known := all[dir]; !known {
+				all[dir] = false
+			}
 			parent := filepath.Dir(dir)
 			if parent == dir {
 				break
@@ -187,6 +207,40 @@ func Find(homes Homes, dirs []string) []Candidate {
 	found := append(findClaude(homes.Claude, all), findCodex(homes.Codex, all)...)
 	sort.SliceStable(found, func(i, j int) bool { return found[i].ModTime.After(found[j].ModTime) })
 	return found
+}
+
+// Mentions reports whether a transcript holds any of the paths as text. It is
+// a cheap test for whether a session started in a parent directory worked in
+// the repository; one that only ever used relative paths is missed.
+func (c Candidate) Mentions(paths []string) bool {
+	f, err := os.Open(c.Path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var needles [][]byte
+	longest := 0
+	for _, path := range paths {
+		quoted, _ := json.Marshal(path)
+		needle := bytes.Trim(quoted, `"`)
+		needles = append(needles, needle)
+		longest = max(longest, len(needle))
+	}
+	buf := make([]byte, 1<<20+longest)
+	kept := 0
+	for {
+		n, err := f.Read(buf[kept:])
+		window := buf[:kept+n]
+		for _, needle := range needles {
+			if bytes.Contains(window, needle) {
+				return true
+			}
+		}
+		if err != nil {
+			return false
+		}
+		kept = copy(buf, window[max(0, len(window)-longest):])
+	}
 }
 
 func firstLine(path string) ([]byte, error) {

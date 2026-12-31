@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"io/fs"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -73,6 +74,102 @@ type codexFile struct {
 	mod  time.Time
 }
 
+// codexEvent is an item_completed event: what Codex itself says it did.
+// Current versions send tool calls as a script, and only this names the files.
+type codexEvent struct {
+	Type string `json:"type"`
+	Item struct {
+		Type          string          `json:"type"`
+		ID            string          `json:"id"`
+		Status        string          `json:"status"`
+		Command       json.RawMessage `json:"command"`
+		Cwd           string          `json:"cwd"`
+		Kind          string          `json:"kind"`
+		AgentThreadID string          `json:"agent_thread_id"`
+		Changes       map[string]struct {
+			Type        string `json:"type"`
+			UnifiedDiff string `json:"unified_diff"`
+			Content     string `json:"content"`
+			MovePath    string `json:"move_path"`
+		} `json:"changes"`
+	} `json:"item"`
+}
+
+// filePath turns a file:// URL into a path and leaves a path alone.
+func filePath(value string) string {
+	if !strings.HasPrefix(value, "file://") {
+		return value
+	}
+	u, err := url.Parse(value)
+	if err != nil {
+		return ""
+	}
+	path := u.Path
+	if len(path) > 2 && path[0] == '/' && path[2] == ':' {
+		path = path[1:] // file:///C:/repo
+	}
+	return filepath.FromSlash(path)
+}
+
+func commandText(raw json.RawMessage) string {
+	var command string
+	if json.Unmarshal(raw, &command) == nil {
+		return command
+	}
+	var argv []string
+	if json.Unmarshal(raw, &argv) != nil || len(argv) == 0 {
+		return ""
+	}
+	if len(argv) == 3 && strings.HasPrefix(argv[1], "-") {
+		return argv[2] // ["bash", "-lc", "<command>"]
+	}
+	return strings.Join(argv, " ")
+}
+
+func (s *Session) eventTouches(event codexEvent, cwd string) []Touch {
+	item := event.Item
+	if item.Status == "failed" && item.Type == "FileChange" || item.Status == "declined" {
+		return nil
+	}
+	switch item.Type {
+	case "FileChange":
+		var touches []Touch
+		for path, change := range item.Changes {
+			touch := Touch{Path: filePath(path), Dir: cwd, Kind: Edited}
+			switch change.Type {
+			case "add":
+				touch.Added = change.Content
+			case "delete":
+				touch.Removed = change.Content
+			default:
+				for _, line := range strings.Split(change.UnifiedDiff, "\n") {
+					if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "--- ") {
+						touch.Removed += line[1:] + "\n"
+					} else if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++ ") {
+						touch.Added += line[1:] + "\n"
+					}
+				}
+			}
+			touches = append(touches, touch)
+			if change.MovePath != "" {
+				touches = append(touches, Touch{Path: filePath(change.MovePath), Dir: cwd, Kind: Edited})
+			}
+		}
+		return touches
+	case "CommandExecution":
+		command := commandText(item.Command)
+		if strings.Contains(command, "*** Begin Patch") {
+			return nil // reported as a FileChange
+		}
+		return s.shell(command, firstOf(filePath(item.Cwd), cwd))
+	case "SubAgentActivity":
+		if item.Kind == "started" && item.AgentThreadID != "" {
+			s.started[item.AgentThreadID] = true
+		}
+	}
+	return nil
+}
+
 // codexFiles reads the first line of every rollout, which names its directory
 // and its parent.
 func codexFiles(sessions string) []codexFile {
@@ -104,14 +201,15 @@ func findCodex(home string, dirs map[string]bool) []Candidate {
 	}
 	var found []Candidate
 	for _, f := range files {
-		if f.meta.parent() != "" || !dirs[filepath.Clean(f.meta.Cwd)] {
+		own, known := dirs[filepath.Clean(f.meta.Cwd)]
+		if f.meta.parent() != "" || !known {
 			continue
 		}
 		mod := f.mod
 		if newest[f.meta.ID].After(mod) {
 			mod = newest[f.meta.ID]
 		}
-		found = append(found, Candidate{Source: SourceCodex, ID: f.meta.ID, Path: f.path, ModTime: mod})
+		found = append(found, Candidate{Source: SourceCodex, ID: f.meta.ID, Path: f.path, ModTime: mod, Own: own})
 	}
 	return found
 }
@@ -125,13 +223,13 @@ func loadCodex(path string) (*Session, error) {
 	}
 	// Sub-agents are separate rollouts, in the folder of the day they started.
 	sessions := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+	family := map[string]bool{meta.ID: true}
 	if filepath.Base(sessions) == "sessions" {
 		files := codexFiles(sessions)
-		family := map[string]bool{meta.ID: true}
 		for grew := true; grew; {
 			grew = false
 			for _, f := range files {
-				if family[f.meta.ID] || !family[f.meta.parent()] {
+				if family[f.meta.ID] || !(family[f.meta.parent()] || s.started[f.meta.ID]) {
 					continue
 				}
 				family[f.meta.ID], grew = true, true
@@ -142,6 +240,11 @@ func loadCodex(path string) (*Session, error) {
 			}
 		}
 	}
+	for id := range s.started {
+		if !family[id] {
+			s.Missing++
+		}
+	}
 	s.finish()
 	return s, nil
 }
@@ -149,6 +252,7 @@ func loadCodex(path string) (*Session, error) {
 func (s *Session) readCodex(path string, agent int) error {
 	cwd := ""
 	first := true
+	events := false               // from the first completed item on, tool calls repeat what events say
 	patches := map[string][]int{} // apply_patch call id -> its touches
 	drop := map[int]bool{}
 	err := eachLine(path, func(line []byte) {
@@ -170,6 +274,23 @@ func (s *Session) readCodex(path string, agent int) error {
 		case "compacted":
 			who.Compactions++
 			return
+		case "event_msg":
+			var event codexEvent
+			if json.Unmarshal(record.Payload, &event) != nil || event.Type != "item_completed" {
+				return
+			}
+			events = true
+			key := "item:" + event.Item.ID
+			if event.Item.ID != "" && s.seen[key] {
+				return
+			}
+			s.seen[key] = true
+			for _, touch := range s.eventTouches(event, cwd) {
+				touch.Dir = absDir(cwd, touch.Dir)
+				touch.Agent, touch.At, touch.Compactions = agent, record.Timestamp, who.Compactions
+				s.Touches = append(s.Touches, touch)
+			}
+			return
 		case "turn_context", "response_item":
 		default:
 			return
@@ -184,11 +305,11 @@ func (s *Session) readCodex(path string, agent int) error {
 		}
 		switch item.Type {
 		case "function_call", "custom_tool_call":
-			if item.CallID != "" && s.seen[item.CallID] {
+			if events || item.CallID != "" && s.seen[item.CallID] {
 				return
 			}
 			s.seen[item.CallID] = true
-			touches, patch := s.codexTouches(item)
+			touches, patch := s.codexTouches(item, cwd)
 			for _, touch := range touches {
 				touch.Dir = absDir(cwd, touch.Dir)
 				touch.Agent, touch.At, touch.Compactions = agent, record.Timestamp, who.Compactions
@@ -217,7 +338,7 @@ func (s *Session) readCodex(path string, agent int) error {
 	return err
 }
 
-func (s *Session) codexTouches(item codexItem) (touches []Touch, patch bool) {
+func (s *Session) codexTouches(item codexItem, cwd string) (touches []Touch, patch bool) {
 	switch item.Name {
 	case "apply_patch":
 		text := item.Input
@@ -239,17 +360,8 @@ func (s *Session) codexTouches(item codexItem) (touches []Touch, patch bool) {
 			s.Unread[item.Name]++
 			return nil, false
 		}
-		command := args.Cmd
-		if command == "" && json.Unmarshal(args.Command, &command) != nil {
-			var argv []string
-			if json.Unmarshal(args.Command, &argv) == nil && len(argv) > 0 {
-				command = argv[len(argv)-1] // ["bash", "-lc", "<command>"]
-				if len(argv) != 3 {
-					command = strings.Join(argv, " ")
-				}
-			}
-		}
-		touches := shellTouches(command, args.Workdir)
+		command := firstOf(args.Cmd, commandText(args.Command))
+		touches := s.shell(command, absDir(cwd, args.Workdir))
 		return touches, strings.Contains(command, "*** Begin Patch")
 	}
 	if !codexNoFiles[item.Name] {

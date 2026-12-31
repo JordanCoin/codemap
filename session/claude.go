@@ -31,6 +31,7 @@ type claudeBlock struct {
 	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	IsError   bool            `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
 }
 
 type claudeInput struct {
@@ -54,7 +55,8 @@ var claudeNoFiles = map[string]bool{
 	"TaskOutput": true, "TaskStop": true, "TodoWrite": true, "WebFetch": true, "WebSearch": true, "Skill": true,
 	"ToolSearch": true, "AskUserQuestion": true, "EnterPlanMode": true, "ExitPlanMode": true, "BashOutput": true,
 	"KillShell": true, "SendMessage": true, "Glob": true, "EnterWorktree": true, "ExitWorktree": true, "LS": true,
-	"Monitor": true, "ScheduleWakeup": true, "SlashCommand": true,
+	"Monitor": true, "ScheduleWakeup": true, "SlashCommand": true, "StructuredOutput": true, "SubagentHandback": true,
+	"SendUserFile": true, "Workflow": true, "ListAgents": true,
 }
 
 var notSlug = regexp.MustCompile(`[^A-Za-z0-9]`)
@@ -66,10 +68,11 @@ func findClaude(home string, dirs map[string]bool) []Candidate {
 	}
 	var found []Candidate
 	slugs := map[string]bool{}
-	for dir := range dirs {
-		slugs[notSlug.ReplaceAllString(dir, "-")] = true
+	for dir, own := range dirs {
+		slug := notSlug.ReplaceAllString(dir, "-")
+		slugs[slug] = slugs[slug] || own
 	}
-	for slug := range slugs {
+	for slug, own := range slugs {
 		paths, _ := filepath.Glob(filepath.Join(escapeGlob(filepath.Join(home, "projects")), slug, "*.jsonl"))
 		for _, path := range paths {
 			if info, err := os.Stat(path); err == nil && info.Size() > 0 {
@@ -77,7 +80,7 @@ func findClaude(home string, dirs map[string]bool) []Candidate {
 				if strings.HasPrefix(id, "agent-") {
 					continue // a sub-agent of an older Claude Code, which has no parent link here
 				}
-				found = append(found, Candidate{Source: SourceClaude, ID: id, Path: path, ModTime: info.ModTime()})
+				found = append(found, Candidate{Source: SourceClaude, ID: id, Path: path, ModTime: info.ModTime(), Own: own})
 			}
 		}
 	}
@@ -160,10 +163,10 @@ func (s *Session) readClaude(path string, agent int) error {
 		touches []Touch
 	}
 	var calls []call
-	failed := map[string]bool{}
+	failed, refused := map[string]bool{}, map[string]bool{}
 	inline := map[string]int{} // sub-agents an older version wrote into the main file
 	err := eachLine(path, func(line []byte) {
-		if !bytes.Contains(line, []byte(`"tool_use"`)) && !bytes.Contains(line, []byte(`"is_error"`)) &&
+		if !bytes.Contains(line, []byte(`"tool_use"`)) && !bytes.Contains(line, []byte(`"is_error":true`)) &&
 			!bytes.Contains(line, []byte(`"compact_boundary"`)) {
 			return
 		}
@@ -171,6 +174,9 @@ func (s *Session) readClaude(path string, agent int) error {
 		if json.Unmarshal(line, &record) != nil {
 			s.Skipped++
 			return
+		}
+		if record.Type != "assistant" && record.Type != "user" && record.Type != "system" {
+			return // a copy of a request, without a time or a directory
 		}
 		who := agent
 		if record.IsSidechain && agent == 0 {
@@ -196,13 +202,16 @@ func (s *Session) readClaude(path string, agent int) error {
 			case "tool_result":
 				if block.IsError {
 					failed[block.ToolUseID] = true
+					// A command that ran says how it ended; one the user or a
+					// rule refused does not.
+					refused[block.ToolUseID] = !bytes.Contains(block.Content, []byte("xit code")) && !bytes.Contains(block.Content, []byte("timed out"))
 				}
 			case "tool_use":
 				if block.ID != "" && s.seen[block.ID] {
 					continue
 				}
 				s.seen[block.ID] = true
-				touches := s.claudeTouches(block)
+				touches := s.claudeTouches(block, record.Cwd)
 				for i := range touches {
 					touches[i].Dir, touches[i].Agent, touches[i].At = absDir(record.Cwd, touches[i].Dir), who, record.Timestamp
 					touches[i].Compactions = s.Agents[who].Compactions
@@ -214,7 +223,7 @@ func (s *Session) readClaude(path string, agent int) error {
 	for _, c := range calls {
 		for _, touch := range c.touches {
 			// A command that exits 1 may still have printed or written files.
-			if failed[c.id] && !touch.Shell {
+			if refused[c.id] || (failed[c.id] && !touch.Shell) {
 				continue
 			}
 			s.Touches = append(s.Touches, touch)
@@ -223,7 +232,7 @@ func (s *Session) readClaude(path string, agent int) error {
 	return err
 }
 
-func (s *Session) claudeTouches(block claudeBlock) []Touch {
+func (s *Session) claudeTouches(block claudeBlock, cwd string) []Touch {
 	var in claudeInput
 	if json.Unmarshal(block.Input, &in) != nil {
 		s.Unread[block.Name]++
@@ -253,9 +262,9 @@ func (s *Session) claudeTouches(block claudeBlock) []Touch {
 		}
 		return nil
 	case "Bash":
-		return shellTouches(in.Command, "")
+		return s.shell(in.Command, cwd)
 	}
-	if !claudeNoFiles[block.Name] {
+	if !claudeNoFiles[block.Name] && !strings.HasPrefix(block.Name, "mcp__codemap__") {
 		s.Unread[block.Name]++
 	}
 	return nil

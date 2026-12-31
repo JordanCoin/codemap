@@ -1,0 +1,32 @@
+package api_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"example.com/orders/api"
+	"example.com/orders/service"
+	"example.com/orders/store"
+)
+
+func get(h http.Handler, path string) int {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec.Code
+}
+
+func TestHiddenStatuses(t *testing.T) {
+	s := store.New(store.Order{ID: "a1", TotalCents: 1250})
+	h := api.New(service.New(s))
+	if got := get(h, "/orders/a1"); got != http.StatusOK {
+		t.Errorf("known order: status = %d, want 200", got)
+	}
+	if got := get(h, "/orders/nope"); got != http.StatusNotFound {
+		t.Errorf("unknown order: status = %d, want 404", got)
+	}
+	s.Close()
+	if got := get(h, "/orders/a1"); got != http.StatusInternalServerError {
+		t.Errorf("closed store: status = %d, want 500", got)
+	}
+}

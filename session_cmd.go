@@ -27,6 +27,13 @@ const sessionRows = 8
 // touched this repository.
 const sessionProbes = 10
 
+// sessionSearches bounds the parent-directory transcripts searched for the
+// repository's path, and sessionListed the rows of --list.
+const (
+	sessionSearches = 40
+	sessionListed   = 20
+)
+
 type sessionReport struct {
 	*session.Map
 	Picked   string        `json:"picked"`
@@ -151,25 +158,57 @@ func pickSession(ctx context.Context, root, launchDir string, trees []session.Wo
 		}
 		return nil, "", fmt.Errorf("%d sessions start with %q; give more of the id", len(matches), id)
 	}
-	for _, c := range candidates[:min(len(candidates), sessionProbes)] {
+	found := likelySessions(candidates, trees, sessionProbes)
+	for _, c := range found {
 		if s, err := c.Load(); err == nil && session.Touches(s, trees) {
 			return s, "newest transcript that touches this repository", nil
 		}
 	}
-	return nil, "", fmt.Errorf("none of the %d newest Claude Code or Codex transcripts for this directory touches this repository; codemap session --ref <ref> maps the git changes instead", min(len(candidates), sessionProbes))
+	return nil, "", fmt.Errorf("no Claude Code or Codex transcript touches this repository (%d for this directory and its parents, %d opened); codemap session --ref <ref> maps the git changes instead", len(candidates), len(found))
+}
+
+// likelySessions keeps the newest transcripts that were started in the
+// repository or hold its path. A session of a parent directory is searched
+// for the path, which is much cheaper than parsing it.
+func likelySessions(candidates []session.Candidate, trees []session.Worktree, limit int) []session.Candidate {
+	var paths []string
+	for _, tree := range trees {
+		paths = append(paths, tree.Path)
+	}
+	var found []session.Candidate
+	searched := 0
+	for _, c := range candidates {
+		if len(found) == limit {
+			break
+		}
+		if !c.Own {
+			if searched == sessionSearches {
+				continue
+			}
+			searched++
+			if !c.Mentions(paths) {
+				continue
+			}
+		}
+		found = append(found, c)
+	}
+	return found
 }
 
 func listSessions(w io.Writer, launchDir string, trees []session.Worktree) int {
-	candidates := sessionCandidates(launchDir, trees)
-	probed := min(len(candidates), sessionProbes)
-	fmt.Fprintf(w, "=== Sessions that touched this repository (%d newest transcripts read) ===\n", probed)
-	for _, c := range candidates[:probed] {
-		s, err := c.Load()
-		if err != nil || !session.Touches(s, trees) {
-			continue
+	fmt.Fprintln(w, "=== Sessions started in this repository, or in a parent directory and naming its path ===")
+	found := likelySessions(sessionCandidates(launchDir, trees), trees, sessionListed)
+	for _, c := range found {
+		where := "started here"
+		if !c.Own {
+			where = "started in a parent directory"
 		}
-		fmt.Fprintf(w, "  %s  %-6s  last %s  %s\n", c.ID, c.Source, clock(s.Last(), time.Time{}), count(len(s.Agents), "agent"))
+		fmt.Fprintf(w, "  %s  %-6s  last written %s  %s\n", printable(c.ID), c.Source, clock(c.ModTime, time.Time{}), where)
 	}
+	if len(found) == 0 {
+		fmt.Fprintln(w, "  none found")
+	}
+	fmt.Fprintf(w, "Newest %d at most; the %d newest from parent directories were searched\n", sessionListed, sessionSearches)
 	fmt.Fprintln(w, "Next: codemap session --id <id>")
 	return 0
 }
@@ -273,9 +312,12 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 		fmt.Fprintln(w, line)
 	}
 	more(len(r.Edits))
+	if r.Ignored > 0 {
+		fmt.Fprintf(w, "Left out: %s that git ignores\n", count(r.Ignored, "edited file"))
+	}
 
 	if len(r.Stale) > 0 {
-		fmt.Fprintln(w, "Out of date: changed by another agent after this one last opened it")
+		fmt.Fprintln(w, "Out of date: changed by another agent after this one last opened it, while it was still working")
 		for _, s := range r.Stale[:min(len(r.Stale), rows)] {
 			fmt.Fprintf(w, "  %s%s  %s saw it %s, %s changed it %s\n", printable(s.Path), inTree(s.Worktree),
 				printable(s.Agent), clock(s.Seen, r.Last), printable(s.ChangedBy), clock(s.Changed, r.Last))
@@ -283,7 +325,7 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 		more(len(r.Stale))
 	}
 	if len(r.Overlaps) > 0 {
-		fmt.Fprintln(w, "Edited in more than one worktree: compare the copies before merging")
+		fmt.Fprintln(w, "Edited in more than one worktree, and the copies differ now")
 		for _, o := range r.Overlaps[:min(len(r.Overlaps), rows)] {
 			var names []string
 			for _, name := range o.Worktrees {
@@ -313,8 +355,12 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 		}
 		checks = append(checks, check)
 	}
+	edits := "the edits"
+	if r.Focus > 0 {
+		edits = fmt.Sprintf("the %d most recently edited files", r.Focus)
+	}
 	if len(checks) > 0 {
-		fmt.Fprintln(w, "Not edited, but uses a name the edits touched (rarest names first; a shared name is a place to look, not a proven break)")
+		fmt.Fprintf(w, "Not edited, but uses a name %s touched (rarest names first; a shared name is a place to look, not a proven break)\n", edits)
 		for _, check := range checks[:min(len(checks), rows)] {
 			var names []string
 			for _, use := range check.Names {
@@ -352,15 +398,29 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 
 	if len(r.Unread) > 0 {
 		var tools []string
-		for tool, n := range r.Unread {
-			tools = append(tools, fmt.Sprintf("%s x%d", printable(tool), n))
+		for tool := range r.Unread {
+			tools = append(tools, tool)
 		}
-		sort.Strings(tools)
+		sort.Slice(tools, func(i, j int) bool {
+			if a, b := r.Unread[tools[i]], r.Unread[tools[j]]; a != b {
+				return a > b
+			}
+			return tools[i] < tools[j]
+		})
+		for i, tool := range tools {
+			tools[i] = fmt.Sprintf("%s x%d", printable(tool), r.Unread[tool])
+		}
 		shown := strings.Join(tools[:min(len(tools), 5)], ", ")
 		if n := len(tools) - 5; n > 0 {
 			shown += fmt.Sprintf(" +%d more", n)
 		}
 		fmt.Fprintf(w, "Not seen: files used through %s\n", shown)
+	}
+	if r.Scripts > 0 {
+		fmt.Fprintf(w, "Not seen: files written by %s whose target codemap could not read, and by formatters, git apply or git merge\n", count(r.Scripts, "inline script"))
+	}
+	if r.Missing > 0 {
+		fmt.Fprintf(w, "Not seen: anything done by %s the transcript says started, with no transcript on this machine\n", count(r.Missing, "sub-agent"))
 	}
 	if r.Skipped > 0 {
 		fmt.Fprintf(w, "Not read: %s of the transcript\n", count(r.Skipped, "record"))

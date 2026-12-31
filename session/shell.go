@@ -17,6 +17,156 @@ var (
 	shellHeredoc = regexp.MustCompile(`<<-?\s*['"\\]?([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
+// shell reads one command: the files it names, the worktrees it adds, and
+// whether it runs a script that writes files codemap cannot name.
+func (s *Session) shell(command, dir string) []Touch {
+	command = expandAssigned(command)
+	s.Added = append(s.Added, addedTrees(command, dir)...)
+	touches := shellTouches(command, dir)
+	if scriptRunner.MatchString(command) {
+		found, blind := scriptWrites(command, dir)
+		touches = append(touches, found...)
+		if blind {
+			s.Scripts++
+		}
+	}
+	return touches
+}
+
+var (
+	shellVariable = regexp.MustCompile(`(?m)(?:^|[;&|(]|export)[ \t]*([A-Za-z_][A-Za-z0-9_]*)=("[^"$` + "`" + `\n]*"|'[^'\n]*'|[^\s;&|"'$` + "`" + `()]+)`)
+	shellUse      = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))`)
+)
+
+// expandAssigned fills in variables the same command set to a plain string.
+func expandAssigned(command string) string {
+	if !strings.Contains(command, "$") {
+		return command
+	}
+	values := map[string]string{}
+	for _, m := range shellVariable.FindAllStringSubmatch(command, -1) {
+		values[m[1]] = strings.Trim(m[2], `"'`)
+	}
+	if len(values) == 0 {
+		return command
+	}
+	return shellUse.ReplaceAllStringFunc(command, func(use string) string {
+		m := shellUse.FindStringSubmatch(use)
+		if value, ok := values[firstOf(m[1], m[2])]; ok {
+			return value
+		}
+		return use
+	})
+}
+
+// gitCommand strips git's own options and returns the directory -C names.
+func gitCommand(args []string, dir string) ([]string, string) {
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if (args[0] == "-C" || args[0] == "-c") && len(args) > 1 {
+			if args[0] == "-C" {
+				dir = absDir(dir, args[1])
+			}
+			args = args[1:]
+		}
+		args = args[1:]
+	}
+	return args, dir
+}
+
+// addedTrees finds git worktree add. A worktree removed later is gone from
+// git worktree list, and this is the only record of where it was.
+func addedTrees(command, dir string) []AddedTree {
+	if !strings.Contains(command, "worktree") {
+		return nil
+	}
+	var added []AddedTree
+	for _, words := range shellSegments(stripHeredocs(command)) {
+		var args []string
+		for _, w := range words {
+			if w.op {
+				break
+			}
+			args = append(args, w.text)
+		}
+		for len(args) > 0 && (shellPrefix[args[0]] || shellAssign.MatchString(args[0])) {
+			args = args[1:]
+		}
+		if len(args) > 1 && args[0] == "cd" && !strings.ContainsAny(args[1], "$*`~") {
+			dir = absDir(dir, args[1])
+			continue
+		}
+		if len(args) == 0 || filepath.Base(args[0]) != "git" {
+			continue
+		}
+		rest, at := gitCommand(args[1:], dir)
+		if len(rest) < 3 || rest[0] != "worktree" || rest[1] != "add" {
+			continue
+		}
+		for rest = rest[2:]; len(rest) > 0 && strings.HasPrefix(rest[0], "-"); rest = rest[1:] {
+			if (rest[0] == "-b" || rest[0] == "-B" || rest[0] == "--reason") && len(rest) > 1 {
+				rest = rest[1:]
+			}
+		}
+		if len(rest) > 0 && !strings.ContainsAny(rest[0], "$*`~") {
+			added = append(added, AddedTree{Path: absDir(at, rest[0]), Dir: at})
+		}
+	}
+	return added
+}
+
+var (
+	scriptRunner  = regexp.MustCompile(`\b(?:python[0-9.]*|node|ruby|perl|bun|deno)\b[^\n]*(?:<<|\s-[ce]\b)`)
+	scriptAssign  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:pathlib\.)?(?:Path\()?["']([^"'\n]+)["']`)
+	scriptWriteTo = regexp.MustCompile(`(?:\bopen\(|(?:writeFile|writeFileSync|appendFileSync)\(|\bPath\()\s*(?:["']([^"'\n]+)["']|([A-Za-z_][A-Za-z0-9_]*))\s*(?:,\s*(?:mode\s*=\s*)?["'][wax]|\)\.write_|,\s*[A-Za-z_])`)
+	scriptMethod  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.write_(?:text|bytes)\(`)
+	scriptWrites_ = regexp.MustCompile(`\.write\(|write_text|write_bytes|writeFile|appendFile|File\.write|json\.dump\(`)
+)
+
+// scriptWrites reads the write calls of an inline script whose target is a
+// quoted path, or a variable the script sets to one. blind says the script
+// writes and no target could be read.
+func scriptWrites(command, dir string) (touches []Touch, blind bool) {
+	if !scriptWrites_.MatchString(command) {
+		return nil, false
+	}
+	if at := cdBefore(command); at != "" {
+		dir = absDir(dir, at)
+	}
+	values := map[string][]string{}
+	for _, m := range scriptAssign.FindAllStringSubmatch(command, -1) {
+		values[m[1]] = append(values[m[1]], m[2])
+	}
+	seen := map[string]bool{}
+	add := func(paths ...string) {
+		for _, path := range paths {
+			if !seen[path] {
+				seen[path] = true
+				touches = append(touches, Touch{Path: path, Dir: dir, Kind: Edited, Shell: true, MustExist: true})
+			}
+		}
+	}
+	for _, m := range scriptWriteTo.FindAllStringSubmatch(command, -1) {
+		if m[1] != "" {
+			add(m[1])
+		} else {
+			add(values[m[2]]...)
+		}
+	}
+	for _, m := range scriptMethod.FindAllStringSubmatch(command, -1) {
+		add(values[m[1]]...)
+	}
+	return touches, len(touches) == 0
+}
+
+var leadingCd = regexp.MustCompile(`^\s*cd\s+["']?([^\s"';&$]+)`)
+
+func cdBefore(command string) string {
+	if m := leadingCd.FindStringSubmatch(command); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // shellTouches lists the words of a command line that could be files. It is
 // not a shell: variables, globs and scripts passed to an interpreter are not
 // followed, so a miss is possible and an invented path is dropped later
@@ -63,8 +213,18 @@ func shellTouches(command, dir string) []Touch {
 			continue
 		}
 		name, rest := filepath.Base(args[0]), args[1:]
-		if name == "git" && len(rest) > 0 && (rest[0] == "mv" || rest[0] == "rm") {
-			name, rest = rest[0], rest[1:]
+		here := dir
+		if name == "git" {
+			rest, dir = gitCommand(rest, dir)
+			if len(rest) > 0 && (rest[0] == "mv" || rest[0] == "rm") {
+				name, rest = rest[0], rest[1:]
+			} else if len(rest) > 0 && rest[0] == "show" {
+				for _, word := range rest[1:] {
+					if _, path, ok := strings.Cut(word, ":"); ok { // git show REV:path
+						add(strings.TrimPrefix(path, "./"), Opened)
+					}
+				}
+			}
 		}
 		switch {
 		case name == "cd" || name == "pushd":
@@ -90,9 +250,17 @@ func shellTouches(command, dir string) []Touch {
 		for _, word := range rest {
 			add(word, kind)
 		}
+		if name == "cp" && len(rest) > 1 {
+			to := rest[len(rest)-1]
+			add(to, Edited)
+			for _, from := range rest[:len(rest)-1] {
+				add(filepath.Join(to, filepath.Base(from)), Edited)
+			}
+		}
 		if strings.Contains(args[0], "/") {
 			add(args[0], Named)
 		}
+		dir = here
 	}
 	return touches
 }

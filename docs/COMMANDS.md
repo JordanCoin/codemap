@@ -183,6 +183,20 @@ codemap blast-radius --json --ref main .
 codemap blast-radius --text --ref main .
 ```
 
+It lists every file outside the diff that imports a changed file, one path each:
+
+```
+- 2 files depend on changed file `pkg/math/math.go`:
+  - `internal/service/service.go`
+  - `internal/worker/worker.go`
+```
+
+The list does not count toward `--max-total-chars` unless you set that flag, or
+`CODEMAP_BLAST_MAX_TOTAL_CHARS`, yourself. `--max-affected N` caps the list at N
+files. Either cut states how many affected files it left out.
+In `--json`, `impacted_outside_diff` holds one entry per affected and changed
+file pair.
+
 ### Session map (prototype)
 
 What one agent session did to this repository, for an agent that lost the thread or a person checking on several:
@@ -197,13 +211,12 @@ codemap session --ref main      # no transcript: map the git changes instead, fo
 It reads the transcripts Claude Code and Codex keep on this machine, sub-agents included, and sends nothing. It prints:
 
 - the files each agent edited, when, and in which worktree
-- files one agent looked at and another changed afterwards
-- files edited in more than one worktree
+- files one agent looked at and another changed while the first was still working
+- files edited in more than one worktree whose copies differ now
 - files changed on disk that no recorded edit explains
-- files nobody edited that use a name the edits touched, and whether anyone opened them
+- files nobody edited that use a name the edits touched, and whether anyone opened them; a session with more than 20 edited files is judged by the 20 edited last
 
 A transcript records tool calls, not attention. "No record of anyone opening it" means no read tool call and no `cat`, `sed`, `head` or similar command named the file; a script could still have read it. Tool calls codemap cannot interpret are counted on a `Not seen` line. A shared name is a place to look, not a proven break. The transcript formats are not documented as stable, and the output will change.
-
 ### Hotspots
 
 Which files carry the most size and the most connections, top 10:

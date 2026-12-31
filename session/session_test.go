@@ -193,3 +193,72 @@ func TestShellTouches(t *testing.T) {
 		}
 	}
 }
+
+// Current Codex sends tool calls as a script; its completed items name the files.
+func TestCodexCompletedItems(t *testing.T) {
+	root, _ := fixtureRepo(t)
+	path := filepath.Join(t.TempDir(), "sessions", "2026", "01", "02", "rollout-1-p1.jsonl")
+	n := 0
+	line := func(kind, payload string) string {
+		n++
+		return fmt.Sprintf(`{"timestamp":"2026-01-02T10:%02d:00Z","type":%q,"payload":%s}`+"\n", n, kind, payload)
+	}
+	item := func(id, body string) string {
+		return line("event_msg", fmt.Sprintf(`{"type":"item_completed","item":{"id":%q,%s}}`, id, body))
+	}
+	slash := filepath.ToSlash(root)
+	write(t, path, line("session_meta", fmt.Sprintf(`{"id":"p1","cwd":%q,"source":"cli"}`, root))+
+		item("i0", `"type":"UserMessage"`)+
+		line("response_item", `{"type":"custom_tool_call","name":"exec","call_id":"c1","input":"await tools.apply_patch(p)"}`)+
+		item("i1", fmt.Sprintf(`"type":"FileChange","status":"completed","changes":{%q:{"type":"update","unified_diff":"@@ -1 +1 @@\n-func parseHook()\n+func parseEvent()\n"}}`, filepath.Join(root, "parse.go")))+
+		item("i2", fmt.Sprintf(`"type":"FileChange","status":"failed","changes":{%q:{"type":"update"}}`, filepath.Join(root, "b.go")))+
+		item("i3", fmt.Sprintf(`"type":"CommandExecution","status":"completed","command":["bash","-lc","cat a.go"],"cwd":"file://%s"`, "/"+strings.TrimPrefix(slash, "/")))+
+		item("i4", `"type":"SubAgentActivity","kind":"started","agent_thread_id":"lost"`))
+	write(t, filepath.Join(root, "parse.go"), "package p\n\nfunc parseEvent() {}\n")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Build(context.Background(), s, Worktrees(context.Background(), root))
+	if len(m.Edits) != 1 || m.Edits[0].Path != "parse.go" || m.Edits[0].By[0].Edits != 1 {
+		t.Errorf("edits = %+v", m.Edits)
+	}
+	if m.Opened != 1 || len(m.Unread) != 0 || m.Missing != 1 {
+		t.Errorf("opened = %d, unread = %v, missing = %d", m.Opened, m.Unread, m.Missing)
+	}
+	m.FindChecks([]string{"a.go", "c.go"}, func(string) []string { return nil })
+	if c := find(m.Checks, "c.go"); c == nil || c.Record != RecordNone || !c.Names[0].Removed {
+		t.Errorf("checks = %+v", m.Checks)
+	}
+}
+
+func TestClaudeRemovedWorktreeScriptAndRefusal(t *testing.T) {
+	root, _ := fixtureRepo(t)
+	scratch := filepath.Join(filepath.Dir(root), "scratch")
+	bash := func(minute int, id, command string) string {
+		return claudeCall(root, minute, id, "Bash", fmt.Sprintf(`{"command":%q}`, command))
+	}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	write(t, path, bash(0, "a", "S="+filepath.ToSlash(filepath.Dir(root))+"\ngit worktree add -b x $S/scratch HEAD")+
+		claudeCall(scratch, 1, "b", "Edit", fmt.Sprintf(`{"file_path":%q,"old_string":"1","new_string":"2"}`, filepath.Join(scratch, "a.go")))+
+		claudeCall(scratch, 2, "c", "Read", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(scratch, "c.go")))+
+		bash(3, "d", "python3 - <<'E'\np='b.go'; s=open(p).read()\nopen(p,'w').write(s)\nE")+
+		bash(4, "e", "python3 - <<'E'\nfor p in paths: open(p,'w').write('x')\nE")+
+		bash(5, "f", "rm other.go")+
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"f","is_error":true,"content":"The user doesn't want to proceed"}]}}`+"\n")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Build(context.Background(), s, Worktrees(context.Background(), root))
+	got := map[string]string{}
+	for _, edit := range m.Edits {
+		got[edit.Path] = edit.Worktree
+	}
+	if want := map[string]string{"a.go": "scratch", "b.go": ""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("edits = %v, want %v", got, want)
+	}
+	if m.Scripts != 1 || m.Opened != 1 {
+		t.Errorf("scripts = %d, opened = %d", m.Scripts, m.Opened)
+	}
+}

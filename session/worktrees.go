@@ -1,7 +1,9 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -106,6 +108,46 @@ func (l *locator) locate(path string) (tree int, rel string, ok bool) {
 	return 0, "", false
 }
 
+// addRemoved adds the worktrees the session made that no longer exist. One
+// made from a directory outside the repository belongs to another repository.
+func (l *locator) addRemoved(added []AddedTree) {
+	for _, a := range added {
+		if _, err := os.Stat(a.Path); err == nil || !filepath.IsAbs(a.Path) || !l.holds(a.Dir) {
+			continue
+		}
+		known := false
+		for _, tree := range l.trees {
+			known = known || filepath.Clean(tree.Path) == filepath.Clean(a.Path)
+		}
+		if !known {
+			l.trees = append(l.trees, Worktree{Name: filepath.Base(a.Path), Path: a.Path, Gone: true})
+			l.addRoot(len(l.trees) - 1)
+		}
+	}
+}
+
+// holds reports whether dir is a known checkout or inside one.
+func (l *locator) holds(dir string) bool {
+	for _, root := range l.roots {
+		if rest, err := filepath.Rel(root.path, dir); err == nil && rest != ".." && !strings.HasPrefix(rest, ".."+string(filepath.Separator)) && !filepath.IsAbs(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// ignored returns the paths git ignores in dir.
+func ignored(ctx context.Context, dir string, paths []string) map[string]bool {
+	found := map[string]bool{}
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "check-ignore", "--stdin", "-z")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	out, _ := cmd.Output() // exits 1 when nothing is ignored
+	for _, path := range strings.Split(string(out), "\x00") {
+		found[path] = true
+	}
+	return found
+}
+
 // changedLines returns the lines git says were removed and added in paths
 // since base, or since the last commit when base is "".
 func changedLines(ctx context.Context, dir, base string, paths []string) (removed, added map[string]string) {
@@ -185,4 +227,21 @@ func FromGit(ctx context.Context, root, ref string) (*Session, error) {
 		}
 	}
 	return s, nil
+}
+
+// copiesDiffer compares one file across checkouts that still exist.
+func copiesDiffer(trees []Worktree, path string) bool {
+	var first []byte
+	seen := false
+	for _, tree := range trees {
+		data, err := os.ReadFile(filepath.Join(tree.Path, filepath.FromSlash(path)))
+		if tree.Gone || err != nil {
+			continue
+		}
+		if seen && !bytes.Equal(first, data) {
+			return true
+		}
+		first, seen = data, true
+	}
+	return false
 }

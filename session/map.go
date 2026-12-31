@@ -34,7 +34,7 @@ type Editor struct {
 }
 
 // Stale is a file an agent looked at, and another agent changed afterwards in
-// the same worktree.
+// the same worktree, while the first agent still had work to do.
 type Stale struct {
 	Path      string    `json:"path"`
 	Worktree  string    `json:"worktree,omitempty"`
@@ -44,7 +44,7 @@ type Stale struct {
 	Changed   time.Time `json:"changed"`
 }
 
-// Overlap is a file edited in more than one worktree.
+// Overlap is a file edited in more than one worktree whose copies differ now.
 type Overlap struct {
 	Path      string   `json:"path"`
 	Worktrees []string `json:"worktrees"`
@@ -70,6 +70,7 @@ type Check struct {
 	OpenedBy string     `json:"opened_by,omitempty"`
 	OpenedAt *time.Time `json:"opened_at,omitempty"`
 	score    float64
+	changed  time.Time
 }
 
 const (
@@ -102,6 +103,13 @@ type Map struct {
 	Unread       map[string]int `json:"unread_tool_calls,omitempty"`
 	Skipped      int            `json:"skipped_records,omitempty"`
 
+	Scripts int `json:"unread_scripts,omitempty"`
+	Missing int `json:"missing_agents,omitempty"`
+	Ignored int `json:"ignored_edits,omitempty"`
+	// Focus is how many of the newest edited files the checks start from, 0
+	// for all of them.
+	Focus int `json:"focus,omitempty"`
+
 	names map[string]*nameInfo
 	looks map[string][]look // path -> every record of it, in time order
 }
@@ -121,6 +129,7 @@ type nameInfo struct {
 // Touches reports whether the session has a record of a file in the repository.
 func Touches(s *Session, trees []Worktree) bool {
 	l := newLocator(append([]Worktree(nil), trees...))
+	l.addRemoved(s.Added)
 	for _, touch := range s.Touches {
 		path, ok := touch.abs()
 		if !ok {
@@ -148,6 +157,15 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+func readSmall(path string) ([]byte, bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxNameFileBytes {
+		return nil, false
+	}
+	data, err := os.ReadFile(path)
+	return data, err == nil
+}
+
 type editKey struct {
 	tree int
 	path string
@@ -169,9 +187,11 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 		}
 	}
 	l := newLocator(trees)
+	l.addRemoved(s.Added)
 	m := &Map{
 		Schema: Schema, Source: s.Source, ID: s.ID, Path: s.Path, Root: trees[0].Path,
 		Start: s.Start(), Last: s.Last(), Agents: s.Agents, Unread: s.Unread, Skipped: s.Skipped,
+		Scripts: s.Scripts, Missing: s.Missing,
 		names: map[string]*nameInfo{}, looks: map[string][]look{},
 	}
 
@@ -225,6 +245,21 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 		}
 		m.changed(touch.Removed, touch.Added, touch.At)
 	}
+	var paths []string
+	for _, key := range order {
+		paths = append(paths, key.path)
+	}
+	if skip := ignored(ctx, m.Root, paths); len(skip) > 0 {
+		var kept []editKey
+		for _, key := range order {
+			if skip[key.path] {
+				m.Ignored++
+			} else {
+				kept = append(kept, key)
+			}
+		}
+		order = kept
+	}
 	m.Opened = len(opened)
 	m.Worktrees = l.trees
 
@@ -247,7 +282,7 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 			}
 			if removed[rel] == "" && added[rel] == "" {
 				// Untracked, so git shows no diff: every line is new.
-				if data, err := os.ReadFile(filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel))); err == nil {
+				if data, ok := readSmall(filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel))); ok {
 					if _, err := git(ctx, l.trees[tree].Path, "ls-files", "--error-unmatch", "--", rel); err != nil {
 						added[rel] = string(data)
 					}
@@ -264,10 +299,10 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 }
 
 func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[int]*Editor, exists func(int, string) bool) {
-	inTrees := map[string][]string{}
+	inTrees := map[string][]Worktree{}
 	for _, key := range order {
 		edit := Edit{Path: key.path, Worktree: m.Worktrees[key.tree].Name}
-		inTrees[key.path] = append(inTrees[key.path], edit.Worktree)
+		inTrees[key.path] = append(inTrees[key.path], m.Worktrees[key.tree])
 		var who []int
 		for agent := range editors[key] {
 			who = append(who, agent)
@@ -297,10 +332,17 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 	}
 	sort.SliceStable(m.Edits, func(i, j int) bool { return last(m.Edits[i]).After(last(m.Edits[j])) })
 	for path, trees := range inTrees {
-		if len(trees) > 1 {
-			sort.Strings(trees)
-			m.Overlaps = append(m.Overlaps, Overlap{Path: path, Worktrees: trees})
+		if !copiesDiffer(trees, path) {
+			continue
 		}
+		overlap := Overlap{Path: path}
+		for _, tree := range trees {
+			if !tree.Gone {
+				overlap.Worktrees = append(overlap.Worktrees, tree.Name)
+			}
+		}
+		sort.Strings(overlap.Worktrees)
+		m.Overlaps = append(m.Overlaps, overlap)
 	}
 	sort.Slice(m.Overlaps, func(i, j int) bool { return m.Overlaps[i].Path < m.Overlaps[j].Path })
 }
@@ -317,7 +359,8 @@ func (m *Map) collectStale(s *Session) {
 		for where, at := range seen {
 			for i := len(looks) - 1; i >= 0; i-- {
 				l := looks[i]
-				if l.kind == Edited && l.tree == where.tree && l.agent != where.agent && l.at.After(at) {
+				if l.kind == Edited && l.tree == where.tree && l.agent != where.agent && l.at.After(at) &&
+					(where.agent == 0 || s.Agents[where.agent].Last.After(l.at)) {
 					m.Stale = append(m.Stale, Stale{
 						Path: path, Worktree: m.Worktrees[where.tree].Name, Agent: s.Agents[where.agent].Name, Seen: at,
 						ChangedBy: s.Agents[l.agent].Name, Changed: l.at,
@@ -374,6 +417,20 @@ func words(text string) map[string]bool {
 	return found
 }
 
+var trailingComment = regexp.MustCompile(`\s(?://|#)\s.*$`)
+
+// uncomment blanks a comment line and cuts a trailing comment. Capitalised
+// prose would otherwise pass for a name.
+func uncomment(line string) string {
+	text := strings.TrimSpace(line)
+	for _, mark := range []string{"//", "#", "/*", "* ", "*/", "<!--"} {
+		if strings.HasPrefix(text, mark) {
+			return ""
+		}
+	}
+	return trailingComment.ReplaceAllString(line, "")
+}
+
 // changed records the names on lines that differ between the two texts.
 func (m *Map) changed(removed, added string, at time.Time) {
 	before, after := map[string]bool{}, map[string]bool{}
@@ -388,7 +445,7 @@ func (m *Map) changed(removed, added string, at time.Time) {
 			if other[line] {
 				continue
 			}
-			for w := range words(line) {
+			for w := range words(uncomment(line)) {
 				if !looksLikeCode(w) {
 					continue
 				}
@@ -411,6 +468,9 @@ func (m *Map) changed(removed, added string, at time.Time) {
 
 // maxNameFiles: a name in more files than this ties a file to nothing.
 const maxNameFiles = 50
+
+// focusFiles is how many recently edited files a long session is judged by.
+const focusFiles = 20
 
 // maxNameFileBytes skips bundles and generated tables.
 const maxNameFileBytes = 1 << 20
@@ -446,9 +506,21 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 		}
 	}
 
+	// A long session touches so many names that chance matches fill the list,
+	// so start from the files it edited last: the work in hand.
+	var cutoff time.Time
+	if len(m.Edits) > focusFiles {
+		m.Focus = focusFiles
+		cutoff = editedAt[m.Edits[focusFiles-1].Path]
+	}
+	inHand := func(name string) bool {
+		info := m.names[name]
+		return info != nil && !info.last.Before(cutoff)
+	}
+
 	present := map[string]bool{}
 	for path := range edited {
-		if data, err := os.ReadFile(filepath.Join(m.Root, filepath.FromSlash(path))); err == nil {
+		if data, ok := readSmall(filepath.Join(m.Root, filepath.FromSlash(path))); ok {
 			for w := range words(string(data)) {
 				present[w] = true
 			}
@@ -461,12 +533,8 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 		if edited[path] {
 			continue
 		}
-		full := filepath.Join(m.Root, filepath.FromSlash(path))
-		if info, err := os.Stat(full); err != nil || info.Size() > maxNameFileBytes {
-			continue
-		}
-		data, err := os.ReadFile(full)
-		if err != nil {
+		data, ok := readSmall(filepath.Join(m.Root, filepath.FromSlash(path)))
+		if !ok {
 			continue
 		}
 		total++
@@ -474,7 +542,7 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 		text, line, at := string(data), 1, 0
 		for _, span := range word.FindAllStringIndex(text, -1) {
 			w := text[span[0]:span[1]]
-			if m.names[w] == nil || found[w] != 0 {
+			if !inHand(w) || found[w] != 0 {
 				continue
 			}
 			line += strings.Count(text[at:span[0]], "\n")
@@ -541,6 +609,7 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 				changed = editedAt[target]
 			}
 		}
+		check.changed = changed
 		m.setRecord(&check, changed)
 		m.Checks = append(m.Checks, check)
 	}
@@ -548,6 +617,12 @@ func (m *Map) FindChecks(inventory []string, importers func(string) []string) {
 		a, b := m.Checks[i], m.Checks[j]
 		if a.score != b.score {
 			return a.score > b.score
+		}
+		if (len(a.Imports) > 0) != (len(b.Imports) > 0) {
+			return len(a.Imports) > 0
+		}
+		if !a.changed.Equal(b.changed) {
+			return a.changed.After(b.changed)
 		}
 		return a.Path < b.Path
 	})
