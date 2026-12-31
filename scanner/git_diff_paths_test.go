@@ -133,3 +133,47 @@ func TestAnalyzeImpactIgnoresSameNamedExternalModules(t *testing.T) {
 		t.Fatal("impact has no coverage status")
 	}
 }
+
+// Session start reads the graph back from the daemon's state, which drops the
+// Go package list and the scanned files. The answer must not change.
+func TestImpactFromCachedGraphMatchesAFreshBuild(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"go.mod":        "module example.com/m\n\ngo 1.22\n",
+		"lib/a.go":      "package lib\n",
+		"lib/b.go":      "package lib\n",
+		"one/one.go":    "package one\n",
+		"cmd/main.go":   "package main\n\nimport (\n\t_ \"example.com/m/lib\"\n\t_ \"example.com/m/one\"\n)\n\nfunc main() {}\n",
+		"app/typing.py": "X = 1\n",
+		"app/real.py":   "from app.typing import X\n",
+		"README.md":     "hi\n",
+		"run.sh":        "echo hi\n",
+	})
+	ctx := context.Background()
+	scanned, err := ScanFiles(ctx, root, NewGitIgnoreCache(root), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := BuildFileGraph(ctx, root, Filters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := &FileGraph{Imports: built.Imports, Importers: built.Importers, Coverage: built.Coverage}
+	changed := []FileInfo{{Path: "lib/a.go"}, {Path: "one/one.go"}, {Path: "app/typing.py"}, {Path: "README.md"}}
+	want, err := AnalyzeImpact(ctx, root, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want.Impact) != 3 {
+		t.Fatalf("fresh impact = %+v, want the lib package and two files", want.Impact)
+	}
+	got, ok := ImpactFromCachedGraph(changed, scanned, cached)
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("cached impact = %+v, %v\nwant %+v", got, ok, want)
+	}
+	if _, ok := ImpactFromCachedGraph([]FileInfo{{Path: "run.sh"}}, scanned, cached); ok {
+		t.Error("a changed shell file was answered without its sources")
+	}
+	if _, ok := ImpactFromCachedGraph(changed, scanned, nil); ok {
+		t.Error("answered without a graph")
+	}
+}
