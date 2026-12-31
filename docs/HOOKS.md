@@ -488,7 +488,7 @@ Hooks are budgeted to avoid context blowup:
 
 The 8-second hook timeout (`CODEMAP_HOOK_TIMEOUT`, `0` for none) keeps a hook from blocking the agent. For the two start hooks, running out of time never means no output:
 
-- `session-start` stops itself up to a second before the limit and prints what is ready. The tree comes first; hub marks and the branch's impact analysis are left out if they are not ready, and a line says which is missing and which command shows it. When an earlier session left a graph, its hub counts are shown with their date instead. If even the scan is too slow, it lists the top-level entries.
+- `session-start` stops itself up to a second before the limit and prints what is ready. The tree comes first; hub marks and the branch's impact analysis are left out if they are not ready, and a line says which is missing and which command shows it. When an earlier session left a graph, its hub counts are shown with their date instead. If even the scan is too slow, it lists the top-level entries. The dependency graph gets the most time, up to about 6 of the 8 seconds; that wait happens only until the watch daemon has built it once.
 - `subagent-start` waits up to 3 seconds for the full block, then prints the directories without hub marks. The full block is still built in the background for the next subagent.
 
 ---

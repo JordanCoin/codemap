@@ -153,6 +153,73 @@ func TestPartOfRemaining(t *testing.T) {
 	}
 }
 
+// The graph gets everything but a short share for the step after it.
+func TestAllButLast(t *testing.T) {
+	ctx, cancel := allButLast(context.Background(), time.Second)
+	defer cancel()
+	if _, ok := ctx.Deadline(); ok {
+		t.Fatal("a context without a deadline got one")
+	}
+	for left, share := range map[time.Duration]time.Duration{time.Hour: time.Minute, time.Minute: 15 * time.Second} {
+		parent, cancelParent := context.WithTimeout(context.Background(), left)
+		defer cancelParent()
+		child, cancelChild := allButLast(parent, time.Minute)
+		defer cancelChild()
+		deadline, _ := child.Deadline()
+		if got := time.Until(deadline); (got - (left - share)).Abs() > 5*time.Second {
+			t.Errorf("of %s got %s, want about %s", left, got, left-share)
+		}
+	}
+}
+
+// A repo too big for its whole tree still fills the space it has, with line
+// counts, instead of a list of its top-level directories.
+func TestTreeViewFitFillsTheBudget(t *testing.T) {
+	root := makeRepoOnBranch(t, "main")
+	body := []byte(strings.Repeat("x = 1\n", 150))
+	// Every name differs, because the tree folds repeated and numbered ones.
+	word := func(n int) string {
+		return string([]byte{byte('a' + n/26%26), 'o', byte('a' + n%26), 'e', byte('a' + n/7%26)})
+	}
+	for dir := range 12 {
+		for sub := range 6 {
+			path := filepath.Join(root, "area_"+word(dir*31), "part_"+word(dir*6+sub))
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for file := range 5 {
+				if err := os.WriteFile(filepath.Join(path, "module_"+word(dir*30+sub*5+file)+".py"), body, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	// A wholly untracked folder is one line.
+	add := exec.Command("git", "add", ".")
+	add.Dir = root
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	view := scanTreeView(context.Background(), root, config.ProjectConfig{})
+	view.addLineCounts(context.Background())
+	const budget = 6000
+	if whole := len(view.at(4, "2")); whole <= budget {
+		t.Fatalf("the whole tree is %d bytes, so nothing has to be cut:\n%s", whole, view.at(4, "2"))
+	}
+	out := view.fit(4, budget)
+	if len(out) > budget || len(out) < budget*3/4 {
+		t.Errorf("tree is %d bytes of %d", len(out), budget)
+	}
+	for _, want := range []string{"area_" + word(11*31) + "/", "module_", "150L", "Tree cut to stay under"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("tree lacks %q:\n%s", want, out)
+		}
+	}
+	if got := view.fit(4, 100); len(got) > 100 {
+		t.Errorf("a tiny budget got %d bytes", len(got))
+	}
+}
+
 // With no time left the hook must still print the project's context.
 func TestSessionStartPastItsDeadlineStillPrintsContext(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -206,6 +273,11 @@ func TestDaemonGraphUnusable(t *testing.T) {
 	graph.BuilderRevision = "older"
 	if !daemonGraphUnusable(root, &watch.State{Graph: &graph, UpdatedAt: now}, now) {
 		t.Error("a graph from another codemap version is usable")
+	}
+	// An older daemon may never rebuild, so there is nothing to wait for.
+	graph.Status = watch.GraphLifecycleStale
+	if !daemonGraphUnusable(root, &watch.State{Graph: &graph, UpdatedAt: now}, now) {
+		t.Error("a stale graph from another codemap version is waited for")
 	}
 }
 

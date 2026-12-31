@@ -128,6 +128,38 @@ func waitForDaemonGraph(ctx context.Context, root string) {
 	}
 }
 
+// treeCutNoteBytes is room for the line TreeWithin ends a cut tree with, which
+// it adds on top of its limit.
+const treeCutNoteBytes = 300
+
+// fit renders the most useful tree of at most budget bytes: every file name
+// down to depth, with as many extras as fit, or else the cut `codemap .` makes,
+// which fills the budget with the folders that still fit.
+func (v *treeView) fit(depth, budget int) string {
+	lean, fits := pickTreeLean(func(level string) string { return v.at(depth, level) }, budget)
+	if fits {
+		return v.at(depth, lean)
+	}
+	project := v.project
+	project.Depth, project.LineCounts = depth, v.lineCounts
+	notes := v.notes()
+	var out strings.Builder
+	render.TreeWithin(&out, project, max(budget-len(notes)-treeCutNoteBytes, 0))
+	return cutAtLine(out.String()+notes, budget, "")
+}
+
+// notes are the lines after the tree about what the scan left out.
+func (v *treeView) notes() string {
+	var out strings.Builder
+	if v.project.ScanBound != nil {
+		fmt.Fprintf(&out, "  Coverage: partial — %s\n", v.project.ScanBound.Note())
+	}
+	if v.hiddenNote != "" {
+		fmt.Fprintln(&out, v.hiddenNote)
+	}
+	return out.String()
+}
+
 // at renders the tree at depth and lean level (see treeLeanDirsOnly).
 func (v *treeView) at(depth int, lean string) string {
 	key := fmt.Sprintf("%d/%s", depth, lean)
@@ -145,12 +177,7 @@ func (v *treeView) at(depth int, lean string) string {
 	}
 	var out strings.Builder
 	render.Tree(&out, project)
-	if project.ScanBound != nil {
-		fmt.Fprintf(&out, "  Coverage: partial — %s\n", project.ScanBound.Note())
-	}
-	if v.hiddenNote != "" {
-		fmt.Fprintln(&out, v.hiddenNote)
-	}
+	out.WriteString(v.notes())
 	v.rendered[key] = out.String()
 	return v.rendered[key]
 }

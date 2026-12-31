@@ -660,9 +660,17 @@ func main() {
 	var deleted, notScanned []string
 	var activeDiffRef string
 	if diffInfo != nil {
+		scanned := files
 		files = scanner.FilterToChangedWithInfo(files, diffInfo)
 		deleted, notScanned = diffInfo.Unlisted(files)
-		impact, err = scanner.AnalyzeImpact(context.Background(), absRoot, files)
+		var ready *scanner.FileGraph
+		if os.Getenv(cmd.DiffDaemonGraphEnv) != "" {
+			ready, _ = watch.ValidateCachedGraph(watch.ReadState(absRoot), absRoot, config.Load(absRoot))
+		}
+		var reused bool
+		if impact, reused = scanner.ImpactFromCachedGraph(files, scanned, ready); !reused {
+			impact, err = scanner.AnalyzeImpact(context.Background(), absRoot, files)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error analyzing impact: %v\n", err)
 			os.Exit(1)
