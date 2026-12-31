@@ -156,8 +156,12 @@ func WriteSessionHeader(w io.Writer, m *session.Map, picked string) {
 	for _, agent := range m.Agents {
 		compactions += agent.Compactions
 	}
+	compacted := Count(compactions, "compaction")
+	if m.Source == session.SourceCursor {
+		compacted = "compactions not recorded"
+	}
 	fmt.Fprintf(w, "=== Session map: %s %.8s · %s to %s · %s · edits in %s · %s ===\n", m.Source, printable(m.ID),
-		Clock(m.Start, time.Time{}), Clock(m.Last, m.Start), Count(len(m.Agents), "agent"), Count(len(trees), "worktree"), Count(compactions, "compaction"))
+		Clock(m.Start, time.Time{}), Clock(m.Last, m.Start), Count(len(m.Agents), "agent"), Count(len(trees), "worktree"), compacted)
 	fmt.Fprintf(w, "Picked by: %s\n", picked)
 }
 
@@ -193,7 +197,7 @@ func WriteSessionFacts(w io.Writer, m *session.Map, rows, staleRows int) {
 			editors := append([]session.Editor(nil), edit.By...)
 			sort.SliceStable(editors, func(i, j int) bool { return editors[i].Last.After(editors[j].Last) })
 			for _, e := range editors[:min(len(editors), sessionEditors)] {
-				by = append(by, fmt.Sprintf("%s x%d %s", printable(e.Agent), e.Edits, Clock(e.Last, m.Last)))
+				by = append(by, fmt.Sprintf("%s x%d %s", printable(e.Agent), e.Edits, SessionClock(m, e.Last)))
 			}
 			line += "  " + strings.Join(by, ", ")
 			if n := len(editors) - sessionEditors; n > 0 {
@@ -217,7 +221,7 @@ func WriteSessionFacts(w io.Writer, m *session.Map, rows, staleRows int) {
 		fmt.Fprintln(w, "Out of date: changed by another agent after this one last opened it, while it was still working")
 		for _, s := range m.Stale[:min(len(m.Stale), staleRows)] {
 			fmt.Fprintf(w, "  %s%s  %s saw it %s, %s changed it %s\n", printable(s.Path), inTree(s.Worktree),
-				printable(s.Agent), Clock(s.Seen, m.Last), printable(s.ChangedBy), Clock(s.Changed, m.Last))
+				printable(s.Agent), SessionClock(m, s.Seen), printable(s.ChangedBy), SessionClock(m, s.Changed))
 		}
 		more(len(m.Stale), staleRows)
 	}
@@ -262,6 +266,15 @@ func Clock(at, ref time.Time) string {
 		return at.Format("15:04")
 	}
 	return at.Format("Jan 2 15:04")
+}
+
+// SessionClock is Clock for a call in m's session, marked when the transcript
+// gives only the time of the message the agent was working on.
+func SessionClock(m *session.Map, at time.Time) string {
+	if m.Unconfirmed {
+		return "~" + Clock(at, m.Last)
+	}
+	return Clock(at, m.Last)
 }
 
 // printable quotes a name that would break a line or hide text.

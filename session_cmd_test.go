@@ -124,3 +124,42 @@ func TestSessionSearchPassesACrowdedParent(t *testing.T) {
 		}
 	}
 }
+
+// TestCursorSessionMapCLI finds a Cursor transcript under the home directory
+// and says what such a transcript leaves out.
+func TestCursorSessionMapCLI(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "parse.go"), []byte("package p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitMainTestCmd(t, root, "init", "-q")
+	home := t.TempDir()
+	slug := strings.Trim(regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(root, "-"), "-")
+	dir := filepath.Join(home, ".cursor", "projects", slug, "agent-transcripts", "cur1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := json.Marshal(filepath.Join(root, "parse.go"))
+	transcript := `{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Friday, Jan 2, 2026, 10:00 AM (UTC)</timestamp>"}]}}` + "\n" +
+		fmt.Sprintf(`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"StrReplace","input":{"path":%s,"old_string":"x","new_string":"y"}}]}}`, path) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "cur1.jsonl"), []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, env := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} {
+		t.Setenv(env, "")
+	}
+	out, stderr, err := runCodemapWithInput("", "-C", root, "session")
+	if err != nil {
+		t.Fatalf("session: %v\n%s", err, stderr)
+	}
+	for _, want := range []string{"Session map: cursor cur1", "compactions not recorded", "parse.go  main x1 ~", "Not known: which of these edits failed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+}

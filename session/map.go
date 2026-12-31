@@ -65,7 +65,8 @@ type Check struct {
 	Imports []string  `json:"imports,omitempty"`
 	// Record is "none" (no transcript record), "named" (a command named it),
 	// "opened_before" (last opened before an edit it is tied to),
-	// "opened_after", or "unknown" when there is no transcript.
+	// "opened_after", "opened" when the transcript does not say which came
+	// first, or "unknown" when there is no transcript.
 	Record   string     `json:"record"`
 	OpenedBy string     `json:"opened_by,omitempty"`
 	OpenedAt *time.Time `json:"opened_at,omitempty"`
@@ -78,6 +79,7 @@ const (
 	RecordNamed        = "named"
 	RecordOpenedBefore = "opened_before"
 	RecordOpenedAfter  = "opened_after"
+	RecordOpened       = "opened"
 	RecordUnknown      = "unknown"
 )
 
@@ -107,7 +109,10 @@ type Map struct {
 	Missing int `json:"missing_agents,omitempty"`
 	// Unfinished counts sub-agent transcripts left unread when time ran out.
 	Unfinished int `json:"unread_agents,omitempty"`
-	Ignored    int `json:"ignored_edits,omitempty"`
+	// Unconfirmed: the transcript does not say which edits succeeded, and
+	// dates only the user's messages.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	Ignored     int  `json:"ignored_edits,omitempty"`
 	// Outside counts the files edited in no worktree of this repository.
 	Outside int `json:"edited_outside,omitempty"`
 	// Focus is how many of the newest edited files the checks start from, 0
@@ -118,6 +123,7 @@ type Map struct {
 	names     map[string]*nameInfo
 	editors   map[editKey]map[int]*Editor
 	looks     map[string][]look // path -> every record of it, in time order
+	editAt    map[int64]look    // the edits by time, for an Unconfirmed session
 }
 
 type look struct {
@@ -125,6 +131,7 @@ type look struct {
 	kind        Kind
 	at          time.Time
 	compactions int
+	from, until time.Time // the touch happened between these
 }
 
 type nameInfo struct {
@@ -202,8 +209,8 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 	m := &Map{
 		Schema: Schema, Source: s.Source, ID: s.ID, Path: s.Path, Root: trees[0].Path,
 		Start: s.Start(), Last: s.Last(), Agents: s.Agents, Unread: s.Unread, Skipped: s.Skipped,
-		Scripts: s.Scripts, Missing: s.Missing, Unfinished: s.Unfinished,
-		names: map[string]*nameInfo{}, looks: map[string][]look{},
+		Scripts: s.Scripts, Missing: s.Missing, Unfinished: s.Unfinished, Unconfirmed: s.Unconfirmed,
+		names: map[string]*nameInfo{}, looks: map[string][]look{}, editAt: map[int64]look{},
 	}
 
 	// A removed worktree has no files left, so a word that names a file in the
@@ -238,12 +245,15 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 		if !ok || strings.HasPrefix(rel, ".git/") || (touch.MustExist && !exists(tree, rel)) {
 			continue
 		}
-		m.looks[rel] = append(m.looks[rel], look{tree, touch.Agent, touch.Kind, touch.At, touch.Compactions})
+		m.looks[rel] = append(m.looks[rel], look{tree, touch.Agent, touch.Kind, touch.At, touch.Compactions, firstTime(touch.From, touch.At), firstTime(touch.Until, touch.At)})
 		if touch.Kind == Opened {
 			opened[rel] = true
 		}
 		if touch.Kind != Edited {
 			continue
+		}
+		if s.Unconfirmed {
+			m.editAt[touch.At.UnixNano()] = m.looks[rel][len(m.looks[rel])-1]
 		}
 		key := editKey{tree, rel}
 		if editors[key] == nil {
@@ -383,19 +393,19 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 func (m *Map) collectStale(s *Session) {
 	for path, looks := range m.looks {
 		type seat struct{ tree, agent int }
-		seen := map[seat]time.Time{}
+		seen := map[seat]look{}
 		for _, l := range looks {
 			if l.kind != Named {
-				seen[seat{l.tree, l.agent}] = l.at
+				seen[seat{l.tree, l.agent}] = l
 			}
 		}
-		for where, at := range seen {
+		for where, last := range seen {
 			for i := len(looks) - 1; i >= 0; i-- {
 				l := looks[i]
-				if l.kind == Edited && l.tree == where.tree && l.agent != where.agent && l.at.After(at) &&
-					(where.agent == 0 || s.Agents[where.agent].Last.After(l.at)) {
+				if l.kind == Edited && l.tree == where.tree && l.agent != where.agent && l.from.After(last.until) &&
+					(where.agent == 0 || s.Agents[where.agent].Last.After(l.from)) {
 					m.Stale = append(m.Stale, Stale{
-						Path: path, Worktree: m.Worktrees[where.tree].Name, Agent: s.Agents[where.agent].Name, Seen: at,
+						Path: path, Worktree: m.Worktrees[where.tree].Name, Agent: s.Agents[where.agent].Name, Seen: last.at,
 						ChangedBy: s.Agents[l.agent].Name, Changed: l.at,
 					})
 					break
@@ -709,6 +719,13 @@ func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func
 	})
 }
 
+// ordered reports whether it is certain which came first, a look or the edit
+// at a given time: they are one agent's, or their times cannot overlap.
+func (m *Map) ordered(l look, changed time.Time) bool {
+	edit, ok := m.editAt[changed.UnixNano()]
+	return ok && (edit.agent == l.agent || edit.from.After(l.until) || l.from.After(edit.until))
+}
+
 func (m *Map) setRecord(check *Check, changed time.Time) {
 	if m.Source == SourceGit {
 		check.Record = RecordUnknown
@@ -727,6 +744,9 @@ func (m *Map) setRecord(check *Check, changed time.Time) {
 			check.Record = RecordOpenedBefore
 			if at.After(changed) {
 				check.Record = RecordOpenedAfter
+			}
+			if m.Unconfirmed && !m.ordered(l, changed) {
+				check.Record = RecordOpened
 			}
 		}
 	}

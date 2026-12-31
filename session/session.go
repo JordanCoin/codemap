@@ -1,6 +1,6 @@
 // Package session reads what coding agents did in one session (which files
 // each agent opened, named or edited, and when) from the transcripts Claude
-// Code and Codex keep on disk. It reports only what a transcript records: a
+// Code, Codex and Cursor keep on disk. It reports only what a transcript records: a
 // file with no record is unknown, not unopened.
 package session
 
@@ -32,6 +32,7 @@ const (
 const (
 	SourceClaude = "claude"
 	SourceCodex  = "codex"
+	SourceCursor = "cursor"
 	SourceGit    = "git"
 )
 
@@ -42,6 +43,9 @@ type Touch struct {
 	Kind  Kind
 	Agent int // index into Session.Agents
 	At    time.Time
+	// From and Until bound the time when the transcript does not give it to the
+	// second; both are zero when At is exact.
+	From, Until time.Time
 	// Compactions is how many times the agent's context had been compacted.
 	Compactions int
 	// Removed and Added hold the text an edit tool replaced and wrote. Both
@@ -88,6 +92,8 @@ type Session struct {
 	Missing int
 	// Unfinished counts sub-agent transcripts left unread when time ran out.
 	Unfinished int
+	// Unconfirmed: edits are requests, with no record of which succeeded.
+	Unconfirmed bool
 	// Added are the directories git worktree add was given, in order.
 	Added []AddedTree
 	// Skipped counts transcript lines that could not be parsed, and sub-agent
@@ -154,8 +160,11 @@ type Candidate struct {
 // Load reads a candidate and every sub-agent transcript that hangs off it.
 func (c Candidate) Load() (*Session, error) {
 	ctx := context.Background()
-	if c.Source == SourceCodex {
+	switch c.Source {
+	case SourceCodex:
 		return loadCodex(ctx, c.Path)
+	case SourceCursor:
+		return loadCursor(ctx, c.Path)
 	}
 	return loadClaude(ctx, c.Path)
 }
@@ -172,17 +181,21 @@ func Open(ctx context.Context, path string) (*Session, error) {
 	if bytes.Contains(line, []byte(`"session_meta"`)) {
 		return loadCodex(ctx, path)
 	}
+	var head cursorRecord
+	if json.Unmarshal(line, &head) == nil && head.Role != "" && head.Type == "" {
+		return loadCursor(ctx, path)
+	}
 	return loadClaude(ctx, path)
 }
 
 // Homes are the directories the agents keep their state in.
-type Homes struct{ Claude, Codex string }
+type Homes struct{ Claude, Codex, Cursor string }
 
 // DefaultHomes honours the variables each agent uses to move its directory.
 func DefaultHomes(getenv func(string) string) Homes {
 	home, _ := os.UserHomeDir()
 	pick := func(env, dir string) string {
-		if value := getenv(env); value != "" {
+		if value := getenv(env); env != "" && value != "" {
 			return value
 		}
 		if home == "" {
@@ -190,7 +203,7 @@ func DefaultHomes(getenv func(string) string) Homes {
 		}
 		return filepath.Join(home, dir)
 	}
-	return Homes{Claude: pick("CLAUDE_CONFIG_DIR", ".claude"), Codex: pick("CODEX_HOME", ".codex")}
+	return Homes{Claude: pick("CLAUDE_CONFIG_DIR", ".claude"), Codex: pick("CODEX_HOME", ".codex"), Cursor: pick("", ".cursor")}
 }
 
 // Find lists the transcripts started in any of dirs or a parent of one,
@@ -214,7 +227,13 @@ func Find(homes Homes, dirs []string) []Candidate {
 		}
 	}
 	found := append(findClaude(homes.Claude, all), findCodex(homes.Codex, all)...)
-	sort.SliceStable(found, func(i, j int) bool { return found[i].ModTime.After(found[j].ModTime) })
+	found = append(found, findCursor(homes.Cursor, all)...)
+	sort.Slice(found, func(i, j int) bool {
+		if !found[i].ModTime.Equal(found[j].ModTime) {
+			return found[i].ModTime.After(found[j].ModTime)
+		}
+		return found[i].Path < found[j].Path
+	})
 	return found
 }
 
