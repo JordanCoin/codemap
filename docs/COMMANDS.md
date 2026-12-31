@@ -218,7 +218,7 @@ It reads the transcripts Claude Code, Codex and Cursor keep on this machine, sub
 
 A transcript records tool calls, not attention. "No record of anyone opening it" means no read tool call and no `cat`, `sed`, `head` or similar command named the file; a script could still have read it. Tool calls codemap cannot interpret are counted on a `Not seen` line. A shared name is a place to look, not a proven break. The transcript formats are not documented as stable, and the output will change.
 
-Cursor records less than the others: not whether an edit succeeded, and a time only on the user's messages. An edit in its map is one the agent asked for, a time is that of the message it was working on, and a file is listed as out of date only when the order is certain. Compactions are not recorded.
+Cursor records less than the others: not whether an edit succeeded, and a time only on the user's messages. An edit in its map is one the agent asked for, a time marked `~` is that of the message it was working on, and a file is listed as out of date only when the order is certain. Compactions are not recorded.
 
 ### Hotspots
 

@@ -113,6 +113,8 @@ type Map struct {
 	// dates only the user's messages.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	Ignored     int  `json:"ignored_edits,omitempty"`
+	// Outside counts the files edited in no worktree of this repository.
+	Outside int `json:"edited_outside,omitempty"`
 	// Focus is how many of the newest edited files the checks start from, 0
 	// for all of them.
 	Focus int `json:"focus,omitempty"`
@@ -230,13 +232,16 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 	shellOnly := map[editKey]bool{}
 	whole := map[int][]string{}
 	var order []editKey
-	opened := map[string]bool{}
+	opened, outside := map[string]bool{}, map[string]bool{}
 	for _, touch := range s.Touches {
 		abs, ok := touch.abs()
 		if !ok {
 			continue
 		}
 		tree, rel, ok := l.locate(abs)
+		if !ok && touch.Kind == Edited && !touch.Shell {
+			outside[abs] = true
+		}
 		if !ok || strings.HasPrefix(rel, ".git/") || (touch.MustExist && !exists(tree, rel)) {
 			continue
 		}
@@ -321,6 +326,7 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 		}
 	}
 
+	m.Outside = len(outside)
 	m.collectEdits(s, order, editors, exists)
 	m.collectStale(s)
 	m.editors = editors
@@ -430,7 +436,8 @@ func (m *Map) FindUnattributed(ctx context.Context) {
 			continue
 		}
 		for _, path := range uncommitted(ctx, worktree.Path) {
-			if m.editors[editKey{tree, path}] != nil {
+			// codemap keeps its own state there.
+			if m.editors[editKey{tree, path}] != nil || strings.HasPrefix(path, ".codemap/") {
 				continue
 			}
 			info, err := os.Stat(filepath.Join(worktree.Path, filepath.FromSlash(path)))

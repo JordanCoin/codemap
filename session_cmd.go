@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -24,15 +25,15 @@ import (
 // agent's context, which rereads it on every later request.
 const sessionRows = 8
 
-// sessionProbes is how many transcripts to open while looking for one that
-// touched this repository.
-const sessionProbes = 10
-
-// sessionSearches bounds the parent-directory transcripts searched for the
-// repository's path, and sessionListed the rows of --list.
 const (
-	sessionSearches = 40
-	sessionListed   = 20
+	// sessionProbes is how many transcripts to open while looking for one that
+	// edited this repository, and sessionProbing when to stop looking.
+	sessionProbes  = 30
+	sessionProbing = 4 * time.Second
+	// sessionSearching bounds the search of transcripts from parent directories
+	// for the repository's path, and sessionListed the rows of --list.
+	sessionSearching = 3 * time.Second
+	sessionListed    = 20
 )
 
 type sessionReport struct {
@@ -167,69 +168,112 @@ func pickSession(ctx context.Context, root, launchDir string, trees []session.Wo
 		}
 		return nil, "", fmt.Errorf("%d sessions start with %q; give more of the id", len(matches), id)
 	}
-	found := likelySessions(candidates, trees, sessionProbes)
 	// A short session that only looked around is rarely the one meant.
-	var looked *session.Session
-	for _, c := range found {
-		s, err := c.Load()
-		if err != nil {
-			continue
+	var edited, looked *session.Session
+	opened, begun := 0, time.Now()
+	eachLikely(candidates, trees, sessionSearching, func(c session.Candidate) bool {
+		opened++
+		if s, err := c.Load(); err == nil {
+			if session.Edits(s, trees) {
+				edited = s
+			} else if looked == nil && session.Touches(s, trees) {
+				looked = s
+			}
 		}
-		if session.Edits(s, trees) {
-			return s, "newest transcript with an edit in this repository", nil
-		}
-		if looked == nil && session.Touches(s, trees) {
-			looked = s
-		}
+		return edited == nil && opened < sessionProbes && time.Since(begun) < sessionProbing
+	})
+	if edited != nil {
+		return edited, "newest transcript with an edit in this repository", nil
 	}
 	if looked != nil {
 		return looked, "newest transcript that touches this repository; none of those read has an edit here", nil
 	}
-	return nil, "", fmt.Errorf("no Claude Code, Codex or Cursor transcript touches this repository (%d for this directory and its parents, %d opened); codemap session --ref <ref> maps the git changes instead", len(candidates), len(found))
+	return nil, "", fmt.Errorf("no Claude Code, Codex or Cursor transcript touches this repository (%d for this directory and its parents, %d opened); codemap session --ref <ref> maps the git changes instead", len(candidates), opened)
 }
 
-// likelySessions keeps the newest transcripts that were started in the
-// repository or hold its path. A session of a parent directory is searched
-// for the path, which is much cheaper than parsing it.
-func likelySessions(candidates []session.Candidate, trees []session.Worktree, limit int) []session.Candidate {
+// eachLikely calls fn, newest first, for the transcripts that were started in
+// the repository or hold its path, until fn returns false. A session of a
+// parent directory is searched for the path, which is much cheaper than
+// parsing it: many at once, while the caller works on the ones already found.
+// It returns how many were left unsearched when the time was up.
+func eachLikely(candidates []session.Candidate, trees []session.Worktree, budget time.Duration, fn func(session.Candidate) bool) (unsearched int) {
+	const (
+		no = iota
+		yes
+		late
+	)
 	var paths []string
 	for _, tree := range trees {
 		paths = append(paths, tree.Path)
 	}
-	var found []session.Candidate
-	searched := 0
-	for _, c := range candidates {
-		if len(found) == limit {
-			break
-		}
-		if !c.Own {
-			if searched == sessionSearches {
-				continue
-			}
-			searched++
-			if !c.Mentions(paths) {
-				continue
-			}
-		}
-		found = append(found, c)
+	verdicts := make([]chan int, len(candidates))
+	for i := range verdicts {
+		verdicts[i] = make(chan int, 1)
 	}
-	return found
+	deadline := time.Now().Add(budget)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+		for i, c := range candidates {
+			if c.Own {
+				verdicts[i] <- yes
+				continue
+			}
+			select {
+			case <-stop:
+				return
+			case slots <- struct{}{}:
+			}
+			if time.Now().After(deadline) {
+				verdicts[i] <- late
+				<-slots
+				continue
+			}
+			go func() {
+				defer func() { <-slots }()
+				if c.Mentions(paths) {
+					verdicts[i] <- yes
+				} else {
+					verdicts[i] <- no
+				}
+			}()
+		}
+	}()
+	for i, c := range candidates {
+		switch <-verdicts[i] {
+		case late:
+			unsearched++
+		case yes:
+			if !fn(c) {
+				return unsearched
+			}
+		}
+	}
+	return unsearched
 }
 
 func listSessions(w io.Writer, launchDir string, trees []session.Worktree) int {
 	fmt.Fprintln(w, "=== Sessions started in this repository, or in a parent directory and naming its path ===")
-	found := likelySessions(sessionCandidates(launchDir, trees), trees, sessionListed)
-	for _, c := range found {
+	shown := 0
+	unsearched := eachLikely(sessionCandidates(launchDir, trees), trees, sessionSearching, func(c session.Candidate) bool {
 		where := "started here"
 		if !c.Own {
 			where = "started in a parent directory"
 		}
 		fmt.Fprintf(w, "  %s  %-6s  last written %s  %s\n", printable(c.ID), c.Source, cmd.Clock(c.ModTime, time.Time{}), where)
-	}
-	if len(found) == 0 {
+		shown++
+		return shown < sessionListed
+	})
+	if shown == 0 {
 		fmt.Fprintln(w, "  none found")
 	}
-	fmt.Fprintf(w, "Newest %d at most; the %d newest from parent directories were searched\n", sessionListed, sessionSearches)
+	if shown == sessionListed {
+		fmt.Fprintf(w, "Newest %d only; an older one still opens with --id\n", sessionListed)
+	}
+	if unsearched > 0 {
+		fmt.Fprintf(w, "Not searched in time: %s from parent directories; each still opens with --id\n", cmd.Count(unsearched, "older session"))
+	}
 	fmt.Fprintln(w, "Next: codemap session --id <id>")
 	return 0
 }
@@ -308,9 +352,9 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 			case session.RecordNamed:
 				line += " · named in a command, no record of anyone opening it"
 			case session.RecordOpened:
-				line += fmt.Sprintf(" · %s opened it about %s, no record of whether that was before the edit", printable(check.OpenedBy), cmd.Clock(*check.OpenedAt, r.Last))
+				line += fmt.Sprintf(" · %s opened it %s, no record of whether that was before the edit", printable(check.OpenedBy), cmd.SessionClock(r.Map, *check.OpenedAt))
 			case session.RecordOpenedBefore:
-				line += fmt.Sprintf(" · %s opened it %s, before the edit", printable(check.OpenedBy), cmd.Clock(*check.OpenedAt, r.Last))
+				line += fmt.Sprintf(" · %s opened it %s, before the edit", printable(check.OpenedBy), cmd.SessionClock(r.Map, *check.OpenedAt))
 			}
 			fmt.Fprintln(w, line)
 		}
@@ -323,6 +367,9 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 		fmt.Fprintf(w, "Left out: %s that import an edited file and share no rare name with the edits; codemap --importers <file>\n", cmd.Count(r.ImportOnly, "file"))
 	}
 
+	if r.Outside > 0 {
+		fmt.Fprintf(w, "Not in this map: %s the session edited outside this repository\n", cmd.Count(r.Outside, "file"))
+	}
 	if len(r.Unread) > 0 {
 		var tools []string
 		for tool := range r.Unread {
@@ -347,7 +394,7 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 		fmt.Fprintf(w, "Not seen: files written by %s whose target codemap could not read, and by formatters, git apply or git merge\n", cmd.Count(r.Scripts, "inline script"))
 	}
 	if r.Unconfirmed {
-		fmt.Fprintln(w, "Not known: which of these edits failed, and exact times; Cursor records neither, so a time is that of the message the agent was working on")
+		fmt.Fprintln(w, "Not known: which of these edits failed, and exact times; Cursor records neither, so ~ is the time of the message the agent was working on")
 	}
 	if r.Missing > 0 {
 		fmt.Fprintf(w, "Not seen: anything done by %s the transcript says started, with no transcript on this machine\n", cmd.Count(r.Missing, "sub-agent"))

@@ -107,6 +107,7 @@ func loadClaude(ctx context.Context, path string) (*Session, error) {
 	}
 	var children []string
 	changed := map[string]time.Time{}
+	largest, size := "", int64(0)
 	err := filepath.WalkDir(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents"), func(child string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if !os.IsNotExist(err) {
@@ -118,6 +119,9 @@ func loadClaude(ctx context.Context, path string) (*Session, error) {
 			children = append(children, child)
 			if info, err := entry.Info(); err == nil {
 				changed[child] = info.ModTime()
+				if info.Size() > size {
+					largest, size = child, info.Size()
+				}
 			}
 		}
 		return nil
@@ -134,7 +138,16 @@ func loadClaude(ctx context.Context, path string) (*Session, error) {
 	for i := range newest {
 		newest[i] = i
 	}
-	sort.SliceStable(newest, func(a, b int) bool { return changed[children[newest[a]]].After(changed[children[newest[b]]]) })
+	// One file cannot be split between readers, so the largest, which often did
+	// the most, starts first. When time runs out it is old small ones that are
+	// missing.
+	sort.SliceStable(newest, func(a, b int) bool {
+		x, y := children[newest[a]], children[newest[b]]
+		if (x == largest) != (y == largest) {
+			return x == largest
+		}
+		return changed[x].After(changed[y])
+	})
 	for _, i := range newest {
 		child := children[i]
 		wait.Add(1)

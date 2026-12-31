@@ -374,6 +374,16 @@ func TestOpenKeepsNewestSubagentsWhenTimeRunsOut(t *testing.T) {
 	if len(s.Agents) != 2 || s.Agents[1].ID != "7" || s.Unfinished != 2 {
 		t.Errorf("agents = %+v, unfinished = %d; want the newest, 7, and 2 unread", s.Agents, s.Unfinished)
 	}
+	// The largest file starts first, whatever its age.
+	oldest := filepath.Join(dir, "s1", "subagents", "agent-9.jsonl")
+	write(t, oldest, strings.TrimSuffix(edit("b.go", 1), "\n")+strings.Repeat(" ", 100)+"\n")
+	at := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(oldest, at, at); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = open(4); err != nil || len(s.Agents) != 2 || s.Agents[1].ID != "9" {
+		t.Errorf("agents = %+v, %v; want the largest, 9", s.Agents, err)
+	}
 }
 
 func TestMapOfOneSubagent(t *testing.T) {
@@ -401,5 +411,22 @@ func TestMapOfOneSubagent(t *testing.T) {
 	}
 	if len(m.Stale) != 1 || m.Stale[0].Path != "b.go" || m.Stale[0].ChangedBy != "main" {
 		t.Errorf("stale = %+v", m.Stale)
+	}
+}
+
+func TestMapLeavesOutItsOwnStateAndCountsEditsElsewhere(t *testing.T) {
+	root, _ := fixtureRepo(t)
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	write(t, path, claudeCall(root, 0, "a", "Write", fmt.Sprintf(`{"file_path":%q,"content":"x"}`, filepath.Join(filepath.Dir(root), "elsewhere", "x.go"))))
+	write(t, filepath.Join(root, ".codemap", "state.json"), "{}")
+	write(t, filepath.Join(root, "new.go"), "package p\n")
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Build(context.Background(), s, []Worktree{{Path: root}})
+	m.FindUnattributed(context.Background())
+	if !reflect.DeepEqual(m.Unattributed, []string{"new.go"}) || m.Outside != 1 || len(m.Edits) != 0 {
+		t.Errorf("unattributed = %q, outside = %d, edits = %+v", m.Unattributed, m.Outside, m.Edits)
 	}
 }
