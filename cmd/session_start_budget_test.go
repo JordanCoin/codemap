@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -312,5 +313,32 @@ func TestAddHubsDatesTheLastGraphWhenTheNewOneIsNotReady(t *testing.T) {
 	}
 	if builds.Load() != 0 {
 		t.Errorf("built %d graphs next to the daemon's", builds.Load())
+	}
+}
+
+// A git that answers late must not cost the map that is already built.
+func TestSessionStartPrintsTheTreeWhenGitIsSlow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in git is a shell script")
+	}
+	root := makeRepoOnBranch(t, "feature")
+	withHookRuntimeStubs(t, nil, nil, func(string) bool { return true }, func(time.Duration) {})
+	stubTreeGraph(t, func(context.Context) error { return nil })
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in \"rev-parse --abbrev-ref HEAD\") sleep 20;; esac\nexec " + git + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var hookErr error
+	out := captureOutput(func() {
+		withStdinInput(t, `{"session_id":"s"}`, func() { hookErr = RunHookWithTimeout("session-start", root, 4*time.Second) })
+	})
+	if hookErr != nil || !strings.Contains(out, "main.go") || !strings.Contains(out, "Changes vs main: not read") {
+		t.Errorf("err %v, output:\n%s", hookErr, out)
 	}
 }

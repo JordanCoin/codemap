@@ -244,11 +244,11 @@ func TestGetRecentHandoffAndBranchDetection(t *testing.T) {
 	}
 
 	repo := makeRepoOnBranch(t, "feature/current")
-	branch, ok := gitCurrentBranch(repo)
+	branch, ok := gitCurrentBranch(context.Background(), repo)
 	if !ok || branch != "feature/current" {
 		t.Fatalf("gitCurrentBranch() = %q, %v", branch, ok)
 	}
-	if branch, ok := gitCurrentBranch(t.TempDir()); ok || branch != "" {
+	if branch, ok := gitCurrentBranch(context.Background(), t.TempDir()); ok || branch != "" {
 		t.Fatalf("expected non-git root to have unknown branch, got %q, %v", branch, ok)
 	}
 }
