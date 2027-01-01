@@ -2,19 +2,22 @@ package scanner
 
 // Experiment: C# edges from Roslyn (helpers/csharp-roslyn) instead of name
 // matching. Off unless CODEMAP_TRY_ROSLYN=true.
-// To remove: delete this file, its test, the helper and the call in filegraph.go.
+// To remove: delete the csharp_roslyn*.go files, the helper and the call in filegraph.go.
 
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,12 +80,16 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 }
 
 func runCSharpRoslyn(ctx context.Context, absRoot, input string) ([]byte, error) {
-	dll, err := buildCSharpRoslyn(ctx)
+	toolchain, err := findRoslyn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "dotnet", dll, absRoot)
-	cmd.Dir = filepath.Dir(dll)
+	command, err := buildCSharpRoslyn(ctx, toolchain)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, command[0], append(command[1:], absRoot)...)
+	cmd.Dir = filepath.Dir(command[len(command)-1])
 	// Stdin stays open while codemap lives: the helper exits when it closes, so
 	// it stops even if codemap is killed, as a hook over its time limit is.
 	stdin, err := cmd.StdinPipe()
@@ -101,60 +108,93 @@ func runCSharpRoslyn(ctx context.Context, absRoot, input string) ([]byte, error)
 	return out, nil
 }
 
-// buildCSharpRoslyn returns the helper DLL, building it into the user's cache
-// on first use. Nothing is built inside the scanned repository.
-func buildCSharpRoslyn(ctx context.Context) (string, error) {
+// roslynProject is everything the helper's build needs besides Program.cs.
+// The NuGet.config leaves no package source, so nothing can be downloaded.
+func roslynProject(t roslynToolchain) map[string][]byte {
+	reference := func(name string) string {
+		var path strings.Builder
+		_ = xml.EscapeText(&path, []byte(filepath.Join(t.dir, name+".dll")))
+		return fmt.Sprintf("    <Reference Include=\"%s\" />\n", path.String())
+	}
+	return map[string][]byte{
+		"csharp-roslyn.csproj": []byte(`<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>` + targetFramework(t.version) + `</TargetFramework>
+    <LangVersion>6</LangVersion>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+` + reference("Microsoft.CodeAnalysis") + reference("Microsoft.CodeAnalysis.CSharp") + `  </ItemGroup>
+</Project>
+`),
+		"global.json":  []byte(`{"sdk":{"version":"` + t.version + `"}}`),
+		"NuGet.config": []byte(`<configuration><packageSources><clear /></packageSources></configuration>`),
+		// Keeps settings in folders above the cache out of the build.
+		"Directory.Build.props":   []byte(`<Project />`),
+		"Directory.Build.targets": []byte(`<Project />`),
+	}
+}
+
+// buildCSharpRoslyn compiles the helper into the user's cache on first use and
+// returns the command that runs it. Nothing is built inside the scanned
+// repository.
+func buildCSharpRoslyn(ctx context.Context, t roslynToolchain) ([]string, error) {
+	program, err := fs.ReadFile(csharproslyn.Source, "Program.cs")
+	if err != nil {
+		return nil, err
+	}
+	sources := roslynProject(t)
+	sources["Program.cs"] = program
 	hash := sha256.New()
-	sources := map[string][]byte{}
-	for _, name := range []string{"Program.cs", "csharp-roslyn.csproj"} {
-		data, err := fs.ReadFile(csharproslyn.Source, name)
-		if err != nil {
-			return "", err
-		}
-		sources[name] = data
-		hash.Write(data)
+	hash.Write([]byte(t.dir))
+	for _, name := range slices.Sorted(maps.Keys(sources)) {
+		hash.Write(sources[name])
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	parent := filepath.Join(cache, "codemap")
 	final := filepath.Join(parent, fmt.Sprintf("csharp-roslyn-%x", hash.Sum(nil)[:6]))
 	dll := filepath.Join(final, "out", "csharp-roslyn.dll")
+	command := []string{"dotnet", dll}
 	if _, err := os.Stat(dll); err == nil {
-		return dll, nil
+		return command, nil
 	}
 
 	// Build aside and rename, so that concurrent or killed runs leave no half build.
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return "", err
+		return nil, err
 	}
 	tmp, err := os.MkdirTemp(parent, "build-")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer os.RemoveAll(tmp)
 	for name, data := range sources {
 		if err := os.WriteFile(filepath.Join(tmp, name), data, 0o644); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	fmt.Fprintf(os.Stderr, "csharp: building the Roslyn helper in %s (first run only, restores NuGet packages)\n", final)
-	cmd := exec.CommandContext(ctx, "dotnet", "build", "-c", "Release", "-o", "out", "csharp-roslyn.csproj", "--disable-build-servers")
+	fmt.Fprintf(os.Stderr, "csharp: building the Roslyn helper with %s in %s (first run only)\n", t, final)
+	// No build server outlives codemap. SDKs before 7 lack --disable-build-servers.
+	cmd := exec.CommandContext(ctx, "dotnet", "build", "-c", "Release", "-o", "out", "-nodeReuse:false", "-p:UseSharedCompilation=false", "csharp-roslyn.csproj")
 	cmd.Dir = tmp
+	cmd.Env = append(os.Environ(), "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1", "DOTNET_NOLOGO=1")
 	cmd.WaitDelay = time.Second
 	if output, err := cmd.CombinedOutput(); err != nil {
 		for _, line := range strings.Split(string(output), "\n") {
 			if strings.Contains(line, "error") {
-				return "", fmt.Errorf("building the helper: %s", strings.TrimSpace(line))
+				return nil, fmt.Errorf("building the helper: %s", strings.TrimSpace(line))
 			}
 		}
-		return "", fmt.Errorf("building the helper: %w", err)
+		return nil, fmt.Errorf("building the helper: %w", err)
 	}
 	if err := os.Rename(tmp, final); err != nil {
 		if _, statErr := os.Stat(dll); statErr != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	return dll, nil
+	return command, nil
 }

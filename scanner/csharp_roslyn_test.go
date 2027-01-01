@@ -37,16 +37,24 @@ func TestCSharpRoslynFailureFallsBackToNames(t *testing.T) {
 	}
 }
 
-// Needs the .NET SDK and, on the first run, NuGet.
+// Needs a .NET SDK, and no network: the build must not download anything.
 func TestCSharpRoslynHelper(t *testing.T) {
 	if s, err := NewAstGrepScanner(); err != nil {
 		t.Skip("ast-grep not available")
 	} else {
 		s.Close()
 	}
-	dll, err := buildCSharpRoslyn(context.Background())
+	toolchain, err := findRoslyn(context.Background())
 	if err != nil {
-		t.Skipf("cannot build the helper: %v", err)
+		t.Skip(err)
+	}
+	// An empty cache and an empty NuGet folder, as on an offline machine.
+	empty := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", empty)
+	t.Setenv("NUGET_PACKAGES", filepath.Join(empty, "packages"))
+	command, err := buildCSharpRoslyn(context.Background(), toolchain)
+	if err != nil {
+		t.Fatalf("cannot build the helper with %s: %v", toolchain, err)
 	}
 
 	root := t.TempDir()
@@ -77,7 +85,7 @@ func TestCSharpRoslynHelper(t *testing.T) {
 	}
 
 	// Closing stdin, as the death of codemap does, ends the helper at once.
-	cmd := exec.Command("dotnet", dll, root)
+	cmd := exec.Command(command[0], append(command[1:], root)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

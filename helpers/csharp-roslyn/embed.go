@@ -4,5 +4,5 @@ package csharproslyn
 
 import "embed"
 
-//go:embed Program.cs csharp-roslyn.csproj
+//go:embed Program.cs
 var Source embed.FS
