@@ -8,16 +8,26 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	csharproslyn "codemap/helpers/csharp-roslyn"
 )
 
 const csharpRoslynNote = "intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed, and #if is read for a .NET build with no platform symbols such as UNIX"
+
+// Many commands set no deadline of their own. jellyfin takes 31 seconds.
+var csharpRoslynTimeout = 2 * time.Minute
+
+// A <Using> value that can go into C# source; $(Property) cannot.
+var csharpNamespace = regexp.MustCompile(`^[\w.]+$`)
 
 // addCSharpRoslynEdges reports false, leaving fg untouched, when Roslyn is off
 // or fails, so the caller falls back to name matching.
@@ -25,17 +35,33 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 	if os.Getenv("CODEMAP_TRY_ROSLYN") != "true" {
 		return false
 	}
-	var sources strings.Builder
+	// The helper reads "using<TAB>namespace" and source paths, up to an empty line.
+	var input strings.Builder
+	projects := csharpProjects{root: absRoot, byDir: map[string]string{}, usings: map[string][]string{}}
+	seen := map[string]bool{}
 	for _, file := range files {
-		if fileInfoLanguage(file) == "csharp" {
-			sources.WriteString(keyPath(file.Path) + "\n")
+		if fileInfoLanguage(file) != "csharp" {
+			continue
+		}
+		name := keyPath(file.Path)
+		input.WriteString(name + "\n")
+		for _, using := range projects.items(projects.of(path.Dir(name))) {
+			if !seen[using] && csharpNamespace.MatchString(using) {
+				seen[using] = true
+				input.WriteString("using\t" + using + "\n")
+			}
 		}
 	}
-	if sources.Len() == 0 {
+	if input.Len() == 0 {
 		return false
 	}
-	out, err := runCSharpRoslyn(ctx, absRoot, sources.String())
+	limited, cancel := context.WithTimeout(ctx, csharpRoslynTimeout)
+	defer cancel()
+	out, err := runCSharpRoslyn(limited, absRoot, input.String()+"\n")
 	if err != nil {
+		if limited.Err() != nil {
+			err = limited.Err()
+		}
 		fmt.Fprintf(os.Stderr, "csharp: Roslyn failed (%v); used name matching. Unset CODEMAP_TRY_ROSLYN to skip it\n", err)
 		return false
 	}
@@ -50,14 +76,21 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 	return true
 }
 
-func runCSharpRoslyn(ctx context.Context, absRoot, sources string) ([]byte, error) {
+func runCSharpRoslyn(ctx context.Context, absRoot, input string) ([]byte, error) {
 	dll, err := buildCSharpRoslyn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "dotnet", dll, absRoot)
 	cmd.Dir = filepath.Dir(dll)
-	cmd.Stdin = strings.NewReader(sources)
+	// Stdin stays open while codemap lives: the helper exits when it closes, so
+	// it stops even if codemap is killed, as a hook over its time limit is.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	go func() { _, _ = io.WriteString(stdin, input) }()
+	cmd.WaitDelay = time.Second
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -107,8 +140,9 @@ func buildCSharpRoslyn(ctx context.Context) (string, error) {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "csharp: building the Roslyn helper in %s (first run only, restores NuGet packages)\n", final)
-	cmd := exec.CommandContext(ctx, "dotnet", "build", "-c", "Release", "-o", "out", "csharp-roslyn.csproj")
+	cmd := exec.CommandContext(ctx, "dotnet", "build", "-c", "Release", "-o", "out", "csharp-roslyn.csproj", "--disable-build-servers")
 	cmd.Dir = tmp
+	cmd.WaitDelay = time.Second
 	if output, err := cmd.CombinedOutput(); err != nil {
 		for _, line := range strings.Split(string(output), "\n") {
 			if strings.Contains(line, "error") {

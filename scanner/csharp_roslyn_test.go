@@ -2,9 +2,15 @@ package scanner
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCSharpRoslynFailureFallsBackToNames(t *testing.T) {
@@ -28,5 +34,73 @@ func TestCSharpRoslynFailureFallsBackToNames(t *testing.T) {
 	}
 	if len(graph.Importers["src/Shop.Domain/Money.cs"]) == 0 {
 		t.Fatal("a failing helper left the C# graph empty")
+	}
+}
+
+// Needs the .NET SDK and, on the first run, NuGet.
+func TestCSharpRoslynHelper(t *testing.T) {
+	if s, err := NewAstGrepScanner(); err != nil {
+		t.Skip("ast-grep not available")
+	} else {
+		s.Close()
+	}
+	dll, err := buildCSharpRoslyn(context.Background())
+	if err != nil {
+		t.Skipf("cannot build the helper: %v", err)
+	}
+
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"app.csproj": `<Project><ItemGroup><Using Include="Shop" /></ItemGroup></Project>`,
+		"A.cs":       "class A { B b; }",
+		"B.cs":       "namespace Shop; public class B {}",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two links back up the tree once made the project file search run forever.
+	for _, name := range []string{"up1", "up2"} {
+		if err := os.Symlink(".", filepath.Join(root, name)); err != nil {
+			t.Logf("no symlinks here: %v", err)
+		}
+	}
+	t.Setenv("CODEMAP_TRY_ROSLYN", "true")
+	var graph *FileGraph
+	byRoslyn := func() bool { return strings.Contains(fmt.Sprint(graph.Coverage), "Roslyn") }
+	graph, err = BuildFileGraph(context.Background(), root, Filters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(graph.Imports["A.cs"], "B.cs") || !byRoslyn() {
+		t.Fatalf("imports = %v, coverage = %+v", graph.Imports, graph.Coverage)
+	}
+
+	// Closing stdin, as the death of codemap does, ends the helper at once.
+	cmd := exec.Command("dotnet", dll, root)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(stdin, "A.cs\nB.cs\n\n"); err != nil {
+		t.Fatal(err)
+	}
+	stdin.Close()
+	if err := cmd.Wait(); err == nil {
+		t.Fatal("the helper ran to the end with stdin closed")
+	}
+
+	old := csharpRoslynTimeout
+	csharpRoslynTimeout = time.Nanosecond
+	defer func() { csharpRoslynTimeout = old }()
+	graph, err = BuildFileGraph(context.Background(), root, Filters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byRoslyn() {
+		t.Fatal("the helper outlived its time limit")
 	}
 }

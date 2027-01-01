@@ -28,6 +28,7 @@ CODEMAP_TRY_ROSLYN=true codemap --deps .
 - Needs the .NET 10 SDK or later. The first run builds a helper into the user cache directory and restores its NuGet packages.
 - Reads the `.cs` files only: no restore or build of your repository. A name that needs a NuGet package or generated code to bind is missed.
 - `#if` is read for a .NET build with no platform symbols such as `UNIX`.
+- It stops after 2 minutes, or when codemap exits.
 - If it fails, codemap prints why and uses name matching. The `Coverage:` line says which mode ran.
 - Only the value `true` turns it on. Hooks, MCP and `watch` read the same variable; restart a running watcher after setting it.
 
