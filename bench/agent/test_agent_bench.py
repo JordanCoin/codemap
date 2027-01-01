@@ -196,6 +196,25 @@ class EndToEnd(unittest.TestCase):
         text = ab.write_report(tmp / "out", {"name": "t", "model": "m", "codemap": "x"}, TASKS)
         self.assertIn("| context tokens | -50% | -50% to -50% |", text)
 
+    def test_timed_out_run_does_not_end_the_benchmark(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            fake = tmp / "claude"
+            fake.write_text(FAKE.replace('print(json.dumps({"type": "result"',
+                                         'sys.stdout.flush()\nif has: __import__("time").sleep(60)\nprint(json.dumps({"type": "result"'))
+            fake.chmod(0o755)
+            shutil.copyfile(ab.HERE / "tasks.json", tmp / "tasks.json")
+            argv = ["agent_bench.py", "run", "--task", "orders-status", "--reps", "1", "--name", "slow", "--jobs", "1",
+                    "--claude", str(fake), "--codemap", os.environ["CODEMAP"], "--model", "m", "--timeout", "8",
+                    "--max-run-usd", "0.5", "--cache", str(tmp / "cache")]
+            with patch.object(ab, "HERE", tmp), patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()) as printed:
+                ab.main()
+                spent, done, _ = ab.resume_receipts(tmp / "runs" / "slow")
+                ab.main()  # resumes without launching or refusing
+            self.assertEqual((float(spent), len(done)), (0.51, 2))
+            self.assertIn("| context tokens | not comparable |", printed.getvalue())
+            self.assertIn("stopped: timeout", printed.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

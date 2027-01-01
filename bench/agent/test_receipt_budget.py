@@ -94,6 +94,22 @@ class Receipts(unittest.TestCase):
         self.assertIn("1 incomplete", text)
         self.assertNotIn("-100%", text)
 
+    def test_invalid_run_without_receipt_does_not_withhold_the_rest(self):
+        bad = {**score("codemap", None, rep=2), "invalid": "the agent never ran"}
+        text = ab.build_report([score("baseline", receipt()), score("codemap", receipt(tokens=1400)), bad], HEADER)
+        self.assertIn("| context tokens | +40% |", text)
+        self.assertIn("1 incomplete", text)
+
+    def test_zero_cost_in_one_arm_is_not_a_saving(self):
+        text = ab.build_report([score("baseline", receipt()), score("codemap", receipt(cost=0))], HEADER)
+        self.assertIn("| cost | not comparable |", text)
+        self.assertNotIn("-100%", text)
+
+    def test_not_signed_in_is_zero_usage_and_invalid(self):
+        m = ab.measure([init(False), result(is_error=True, total_cost_usd=0, modelUsage={})])
+        self.assertTrue(m["receipt_complete"])
+        self.assertEqual((m["cost_usd"], m["requests"]), (0, 0))
+
     def test_correctness_loss_not_a_savings_win(self):
         a = score("baseline", receipt())
         b = score("codemap", receipt(cost=.01, tokens=500), correct=False)
@@ -209,6 +225,14 @@ class Resume(unittest.TestCase):
             amount,left,unknown=ab.run_budgeted([(TASK,"baseline",1),(TASK,"codemap",1)],args,{}, {},
                                                 self.out,Decimal(0),set(),0)
         self.assertEqual((amount,left,unknown,calls),(Decimal(".8"),1,False,["demo.baseline.1"]))
+
+    def test_failed_setup_leaves_nothing_to_reconcile(self):
+        args = Namespace(codemap="codemap")
+        job = ({**TASK, "repo": "r"}, "baseline", 1)
+        with patch.object(ab, "arm_env", return_value={}), patch.object(ab, "make_workspace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                ab.run_one(job, args, {"r": None}, {"r": {}}, self.out)
+        self.assertEqual(ab.resume_receipts(self.out), (Decimal(0), set(), 0))
 
     def test_unknown_stops_refill(self):
         args=Namespace(jobs=1,max_run_usd=.25,max_total_usd=1)
