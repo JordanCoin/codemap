@@ -540,6 +540,10 @@ func (m *Map) changed(removed, added string, at time.Time) {
 // maxNameFiles: a name in more files than this ties a file to nothing.
 const maxNameFiles = 50
 
+// maxPlainDefiners: a plain word, such as Create, that more files than this
+// define is part of the repository's vocabulary and not one thing's name.
+const maxPlainDefiners = 2
+
 // focusFiles is how many recently edited files a long session is judged by.
 const focusFiles = 20
 
@@ -600,14 +604,20 @@ func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func
 			}
 		}
 	}
-	defined := map[string]bool{} // plain capitalised words the repository defines
+	defined := map[string]map[string]bool{} // plain capitalised word -> files that define it
+	define := func(w, path string) {
+		if defined[w] == nil {
+			defined[w] = map[string]bool{}
+		}
+		defined[w][path] = true
+	}
 	for path := range edited {
 		if data, ok := readSmall(filepath.Join(m.Root, filepath.FromSlash(path))); ok {
 			for _, line := range strings.Split(string(data), "\n") {
 				line = uncomment(line)
 				for _, w := range word.FindAllString(line, -1) {
 					if inHand(w) && plainWord.MatchString(w) && defines(line, w) {
-						defined[w] = true
+						define(w, path)
 					}
 				}
 			}
@@ -633,7 +643,7 @@ func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func
 					continue
 				}
 				if plainWord.MatchString(w) && defines(line, w) {
-					defined[w] = true
+					define(w, path)
 				}
 				if found[w] == 0 {
 					found[w] = i + 1
@@ -658,7 +668,7 @@ func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func
 		var found []use
 		var changed time.Time
 		for name, line := range uses[path] {
-			if files[name] > maxNameFiles || (plainWord.MatchString(name) && !defined[name]) {
+			if files[name] > maxNameFiles || (plainWord.MatchString(name) && (len(defined[name]) == 0 || len(defined[name]) > maxPlainDefiners)) {
 				continue
 			}
 			weight := math.Log(float64(total+1) / float64(files[name]))

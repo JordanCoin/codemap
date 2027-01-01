@@ -2,11 +2,13 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -456,31 +458,62 @@ func (s *AstGrepScanner) scanDirectory(parent context.Context, root string) (ast
 		return astGrepScan{}, newIncompleteScanError("ast-grep", ScanSourceFailed, fmt.Sprintf("file walk failed: %v", err), err)
 	}
 	var scan astGrepScan
-	var paths, longLine []string
+	var paths, longLine, readImportsOnly []string
+	var cacheKey string
+	var recorded map[string]cachedAnalysis
+	current := make(map[string]cachedAnalysis) // what the next run may reuse
+	stamps := make(map[string]fileStamp)
+	started := time.Now()
+	useCache := len(files) >= analysisCacheMinFiles
+	if useCache {
+		cacheKey = analysisCacheKey(binary, inlineRules)
+		recorded = loadAnalysisCache(root, cacheKey)
+	}
 	for _, file := range files {
+		if useCache {
+			key := filepath.ToSlash(file.Path)
+			if stamp, ok := stampOf(filepath.Join(root, file.Path)); ok {
+				if entry, hit := recorded[key]; hit && entry.Stamp == stamp {
+					current[key] = entry
+					if entry.ImportsOnly {
+						readImportsOnly = append(readImportsOnly, file.Path)
+					}
+					if entry.Found {
+						scan.analyses = append(scan.analyses, entry.analysis())
+					}
+					continue
+				}
+				stamps[key] = stamp
+			}
+		}
+		if strings.EqualFold(file.Ext, ".ts") && qtTranslation(filepath.Join(root, file.Path)) {
+			continue
+		}
 		if IsSourceExt(file.Ext) && ImportsOnlyScan(root, file) {
 			longLine = append(longLine, file.Path)
+			readImportsOnly = append(readImportsOnly, file.Path)
 			continue
 		}
 		paths = append(paths, file.Path)
 	}
 	type job struct {
-		args  []string
-		paths []string
+		args        []string
+		paths       []string
+		importsOnly bool
 	}
 	var jobs []job
 	for _, batch := range batchPaths(paths, astGrepBatchArgBytes) {
-		jobs = append(jobs, job{full, batch})
+		jobs = append(jobs, job{full, batch, false})
 	}
 	for _, path := range longLine {
-		jobs = append(jobs, job{importsOnly, []string{path}})
+		jobs = append(jobs, job{importsOnly, []string{path}, true})
 	}
-	if len(longLine) > 0 {
+	if len(readImportsOnly) > 0 {
 		sample := make([]string, 0, 3)
-		for _, path := range longLine[:min(3, len(longLine))] {
+		for _, path := range readImportsOnly[:min(3, len(readImportsOnly))] {
 			sample = append(sample, filepath.ToSlash(path))
 		}
-		scan.notes = append(scan.notes, fmt.Sprintf("ast-grep read only imports from %d files with a line over %d KiB; their functions and types are not listed (%s)", len(longLine), astGrepMaxLineBytes>>10, strings.Join(sample, ", ")))
+		scan.notes = append(scan.notes, fmt.Sprintf("ast-grep read only imports from %d files with a line over %d KiB; their functions and types are not listed (%s)", len(readImportsOnly), astGrepMaxLineBytes>>10, strings.Join(sample, ", ")))
 	}
 
 	results := make([][]ScanMatch, len(jobs))
@@ -523,13 +556,36 @@ func (s *AstGrepScanner) scanDirectory(parent context.Context, root string) (ast
 		}
 	}
 	if failed > 0 {
-		if failed == len(jobs) {
+		if failed == len(jobs) && len(current) == 0 {
 			return astGrepScan{}, firstErr
 		}
 		scan.partial = true
 		scan.notes = append(scan.notes, fmt.Sprintf("%s on %d of %d batches; %d files were not scanned and their edges are missing (%s)", firstErr.Outcome.Detail, failed, len(jobs), len(unscanned), strings.Join(unscanned[:min(3, len(unscanned))], ", ")))
 	}
-	scan.analyses = analysesFromMatches(root, matches)
+	parsed := analysesFromMatches(root, matches)
+	scan.analyses = append(scan.analyses, parsed...)
+	if useCache && len(jobs) > 0 {
+		byPath := make(map[string]*FileAnalysis, len(parsed))
+		for i := range parsed {
+			byPath[parsed[i].Path] = &parsed[i]
+		}
+		for i, j := range jobs {
+			if errs[i] != nil {
+				continue
+			}
+			for _, path := range j.paths {
+				key := filepath.ToSlash(path)
+				stamp, ok := stamps[key]
+				if !ok || started.UnixNano()-max(stamp.Modified, stamp.Changed) < int64(racyWindow) {
+					continue
+				}
+				current[key] = toCached(stamp, j.importsOnly, byPath[key])
+			}
+		}
+		if len(current) > 0 {
+			saveAnalysisCache(root, cacheKey, current)
+		}
+	}
 	return scan, nil
 }
 
@@ -1284,6 +1340,26 @@ func parseSwiftDecl(text string) (swiftDecl, bool) {
 	return decl, true
 }
 
+// qtTranslation reports whether the .ts file at path is a Qt Linguist
+// translation, which is XML, and not TypeScript.
+func qtTranslation(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 64)
+	n, _ := io.ReadFull(f, head)
+	return IsQtTranslation(head[:n])
+}
+
+// IsQtTranslation reports whether a .ts file that starts with head is a Qt
+// Linguist translation. No TypeScript file can start with these tags.
+func IsQtTranslation(head []byte) bool {
+	head = bytes.TrimSpace(bytes.TrimPrefix(head, []byte("\xef\xbb\xbf")))
+	return bytes.HasPrefix(head, []byte("<?xml")) || bytes.HasPrefix(head, []byte("<!DOCTYPE TS"))
+}
+
 func extractFunctionName(text string, lang string) string {
 	text = strings.TrimSpace(text)
 
@@ -1306,11 +1382,11 @@ func extractFunctionName(text string, lang string) string {
 
 	case "typescript", "javascript":
 		// function name(...) or async function name(...)
-		if strings.Contains(text, "function ") {
-			idx := strings.Index(text, "function ") + 9
-			text = text[idx:]
-			if paren := strings.Index(text, "("); paren > 0 {
-				return strings.TrimSpace(text[:paren])
+		if head, _, _ := strings.Cut(text, "("); strings.Contains(head, "function ") {
+			_, name, _ := strings.Cut(head, "function ")
+			name, _, _ = strings.Cut(name, "<")
+			if name = strings.TrimSpace(strings.TrimPrefix(name, "*")); name != "" {
+				return name
 			}
 		}
 		// Method definitions: [modifiers] name(...) or get/set name(...)
@@ -1333,8 +1409,8 @@ func extractFunctionName(text string, lang string) string {
 		// def name(...):
 		if strings.HasPrefix(text, "def ") {
 			text = strings.TrimPrefix(text, "def ")
-			if paren := strings.Index(text, "("); paren > 0 {
-				return text[:paren]
+			if end := strings.IndexAny(text, "(["); end > 0 {
+				return text[:end]
 			}
 		}
 
@@ -1366,16 +1442,11 @@ func extractFunctionName(text string, lang string) string {
 	case "ruby":
 		// def name or def name(...)
 		if strings.HasPrefix(text, "def ") {
-			text = strings.TrimPrefix(text, "def ")
-			if paren := strings.Index(text, "("); paren > 0 {
-				return text[:paren]
-			}
-			// No parens - take first word
-			if space := strings.Index(text, " "); space > 0 {
-				return text[:space]
-			}
-			if newline := strings.Index(text, "\n"); newline > 0 {
-				return text[:newline]
+			text = strings.TrimPrefix(strings.TrimPrefix(text, "def "), "self.")
+			// The name ends at its parameters, which need no parentheses, or
+			// where the body starts.
+			if end := strings.IndexAny(text, "( \t\r\n;"); end > 0 {
+				return text[:end]
 			}
 			return text
 		}
@@ -1384,7 +1455,12 @@ func extractFunctionName(text string, lang string) string {
 		// func name(...) or fun name(...)
 		for _, prefix := range []string{"func ", "fun "} {
 			if idx := strings.Index(text, prefix); idx >= 0 {
-				text = text[idx+len(prefix):]
+				text = strings.TrimSpace(text[idx+len(prefix):])
+				if strings.HasPrefix(text, "<") { // fun <T> name(...)
+					if end := strings.Index(text, "> "); end > 0 {
+						text = strings.TrimSpace(text[end+2:])
+					}
+				}
 				if paren := strings.Index(text, "("); paren > 0 {
 					name := text[:paren]
 					if bracket := strings.Index(name, "<"); bracket > 0 {

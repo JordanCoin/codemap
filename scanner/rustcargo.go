@@ -66,6 +66,10 @@ func runCargoMetadata(ctx context.Context, manifestPath string, args []string) (
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cargo, args...)
 	cmd.Dir = filepath.Dir(manifestPath)
+	// A rust-toolchain file naming a version that is not installed makes
+	// rustup download it, which reading a project must not do, and which
+	// used up the whole timeout.
+	cmd.Env = append(cmd.Environ(), "RUSTUP_AUTO_INSTALL=0")
 	output, err := cmd.Output()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

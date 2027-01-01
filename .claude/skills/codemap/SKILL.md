@@ -1,23 +1,28 @@
 ---
 name: codemap
-description: Analyze codebase structure, dependencies, changes, cross-agent handoffs, and get code-aware intelligence. Use when user asks about project structure, where code is located, how files connect, what changed, how to resume work, before starting any coding task, when you need risk analysis and skill guidance, or when Codemap should tune project config before analysis.
+description: Analyze codebase structure, dependencies, changes, cross-agent handoffs, and get code-aware intelligence. Use when user asks about project structure, where code is located, how files connect, what changed, how to resume work, or what a change may break.
 ---
 
 # Codemap
 
 Codemap gives you instant architectural context about any codebase. It classifies your intent, detects risk, matches relevant skills, and tracks your working set, all automatically via hooks.
 
-Codemap should also keep its own per-project config healthy. On first use in a repo, or when output is obviously noisy, tune `.codemap/config.json` before doing deeper analysis so future calls stay code-first instead of asset-first.
+Start with the question you have:
+
+- **Which files handle this?** `codemap find "<what it does>"`
+- **What breaks if I change this file?** `codemap --importers <file>`, or `codemap blast-radius` for a whole change
+- **What is this repo?** `codemap .`
 
 ## Commands
 
 ```bash
+codemap find "<what it does>"   # Files that handle it, best first, with the line that matches
 codemap .                       # Project structure and top files
 codemap --deps                  # Dependency flow (imports/functions/hubs)
 codemap --diff                  # Changes vs main branch
 codemap --diff --ref <branch>   # Changes vs specific branch
 codemap --importers <file>      # Who imports this file? Is it a hub?
-codemap find "<query>"          # Where is X defined (names first, then body text); grep exact symptoms
+codemap blast-radius            # Every file a change can affect
 codemap layers                  # Layers the paths encode and the imports between them
 codemap check --diff            # Did this change add a forbidden import or function? (.codemap/boundaries.json)
 codemap check --explain <file>  # Rules that cover a file, before you edit it
@@ -37,48 +42,35 @@ codemap context --compact       # Minimal for token-constrained agents
 codemap serve --port 9471       # HTTP API for non-MCP integrations
 ```
 
-## First-Use Setup
+## Config
 
-Before deeper Codemap analysis in a repo:
-
-1. Check `.codemap/config.json`. A repo with no `.codemap/` folder was never set up: leave it that way unless the user asks (codemap keeps its state outside the repo).
-2. If it is missing, clearly boilerplate, or obviously too noisy for the stack, run `codemap skill show config-setup` and follow it.
-3. After writing or improving config, rerun `codemap .` and `codemap --deps`.
-
-Treat config as repo memory. Once tuned, future Codemap calls should benefit automatically.
-
-Signals that config needs setup or tuning:
-- `.codemap/config.json` is missing
-- config only contains generic auto-detected `only` values with no real project shaping
-- large non-code directories dominate the tree output
-- stack-specific noise is overwhelming source structure (`.xcassets`, screenshots, PDFs, training-data, fixtures, generated files, models, vendor directories)
-- the repo stack is obvious, but the config does not reflect it
+Codemap works without a config, so do the user's task first. Offer to tune `.codemap/config.json` (`codemap skill show config-setup`) only when noise hides the source: screenshots, PDFs, fixtures, generated files, models or vendor directories filling the tree. A repo with no `.codemap/` folder was never set up: leave it that way unless the user asks.
 
 ## When to Use
 
-### ALWAYS run `codemap .` when:
-- Starting any new task or feature
+### Run `codemap find "<what it does>"` when:
+- The task describes behavior and you don't know the files: give it the words of the task
 - User asks "where is X?" or "what files handle Y?"
+- It ranks words, not meaning. The right file is often not the first, so check the ones below it. If you know the exact name or message, grep does as well
+
+### Run `codemap .` when:
 - User asks about project structure or organization
-- You need to understand the codebase before making changes
+- The repo is new to you and the session-start hook did not already print the tree
 
-### ALWAYS run `codemap --deps` when:
-- User asks "how does X work?" or "what uses Y?"
-- Refactoring or moving code
-- Need to trace imports or dependencies
-- Finding hub files (most-imported)
+### Run `codemap --deps` when:
+- You need the whole import graph, or the most-imported files. It is long on a large repo; for one file, `--importers` is shorter
 
-### ALWAYS run `codemap --diff` when:
+### Run `codemap --diff` when:
 - User asks "what changed?" or "what did I modify?"
 - Reviewing changes before commit
 - Summarizing work done on a branch
 
-### ALWAYS run `codemap --importers <file>` when:
-- About to edit a file: check if it's a hub
+### Run `codemap --importers <file>` when:
+- About to change what a file exports or how it behaves
 - Need to know the blast radius of a change
 - Deciding whether to refactor or leave alone
 
-### ALWAYS run `codemap check --diff` when:
+### Run `codemap check --diff` when:
 - The repo has `.codemap/boundaries.json` and you are about to commit
 - It exits 1 for a violation this change added, and 2 when it could not evaluate the rules. Only 0 is a pass, and `UNKNOWN` names what to check by hand
 
@@ -88,10 +80,7 @@ Signals that config needs setup or tuning:
 - Risk level is medium or high
 
 ### Run `codemap skill show config-setup` when:
-- The repo has no `.codemap/config.json`
-- The config looks like a bare bootstrap and not a real project policy
-- Codemap output is cluttered by large non-code directories
-- You want Codemap to make better future decisions for this specific repo
+- The user asks for it, or agreed to it after you said codemap's output is cluttered by non-code directories
 
 ### Run `codemap context` when:
 - Piping codemap intelligence to another tool
@@ -124,7 +113,7 @@ The edit hooks print hub facts only (hub warning, dependents, `Imported by N`, `
 
 | Skill | When to Pull |
 |-------|-------------|
-| `config-setup` | Missing, boilerplate, or noisy `.codemap/config.json` |
+| `config-setup` | The user wants codemap's output tuned to the repo |
 | `boundaries` | Changing code in a repo with `.codemap/boundaries.json`, or banning an import or function |
 | `hub-safety` | Editing files imported by 3+ others |
 | `refactor` | Restructuring, renaming, moving code |
@@ -147,6 +136,11 @@ The edit hooks print hub facts only (hub warning, dependents, `Imported by N`, `
 - Internal import chains showing how files connect
 - HUBS section shows most-imported files (3+ importers)
 
+### Find (`codemap find`)
+- `path ←N · names` then `:line  text`: N files import it, the names that match, and the best matching line
+- `←N (its package)` counts importers of the whole Go package
+- Tests, examples and generated files come after source that matches as well
+
 ### Diff Mode (`codemap --diff`)
 - `(new)` = untracked, `✎` = modified, `(+N -M)` = lines changed
 - Warning icons show hub files (high impact)
@@ -168,7 +162,7 @@ If codemap MCP server is configured, these tools are available:
 | `get_structure` | Project tree |
 | `get_dependencies` | Dependency flow + hubs |
 | `get_diff` | Changed files with impact |
-| `find` | Where X is defined, by path, symbol name, then body text |
+| `find` | Files that handle something, by path, names and text |
 | `find_file` | Search by filename |
 | `get_importers` | Who imports a file |
 | `get_hubs` | List all hub files |

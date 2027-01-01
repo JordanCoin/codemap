@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"codemap/internal/buildinfo"
 	pluginbundle "codemap/plugins"
@@ -36,8 +38,15 @@ const (
 	pluginActivationUnchanged pluginActivationStatus = "unchanged"
 )
 
+// codexCommandTimeout bounds one call of the Codex CLI, which can wait for the
+// network or a login without end.
+var codexCommandTimeout = 20 * time.Second
+
 var runCodexPluginCommand = func(home string, args ...string) ([]byte, error) {
-	cmd := exec.Command("codex", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), codexCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "codex", args...)
+	cmd.WaitDelay = time.Second // a process it started can hold the output open
 	if home != "" {
 		env := make([]string, 0, len(os.Environ())+3)
 		for _, entry := range os.Environ() {
@@ -50,6 +59,9 @@ var runCodexPluginCommand = func(home string, args ...string) ([]byte, error) {
 		cmd.Env = append(env, "HOME="+home, "USERPROFILE="+home, "CODEX_HOME="+filepath.Join(home, ".codex"))
 	}
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("codex %s did not answer within %s", strings.Join(args, " "), codexCommandTimeout)
+	}
 	return out, codexCommandError(err)
 }
 

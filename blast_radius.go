@@ -464,7 +464,8 @@ func resolveBlastRadiusRoot(root string) (string, func(), error) {
 }
 
 func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blastRadiusBundle, error) {
-	diffInfo, err := scanner.GitDiffInfo(context.Background(), absRoot, ref)
+	ctx := scanner.ShareWalks(context.Background())
+	diffInfo, err := scanner.GitDiffInfo(ctx, absRoot, ref)
 	if err != nil {
 		return blastRadiusBundle{}, &blastRadiusDiffError{ref: ref, err: err}
 	}
@@ -473,7 +474,7 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 	cfg := config.Load(absRoot)
 	filters := scanner.Filters{Only: cfg.Only, Exclude: cfg.Exclude, MaxFiles: cfg.MaxFiles}
 	gitCache := scanner.NewGitIgnoreCache(absRoot)
-	allFiles, err := scanner.ScanFiles(context.Background(), absRoot, gitCache, filters.Only, filters.Exclude)
+	allFiles, err := scanner.ScanFiles(ctx, absRoot, gitCache, filters.Only, filters.Exclude)
 	if err != nil {
 		return blastRadiusBundle{}, err
 	}
@@ -503,11 +504,11 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 	var fg *scanner.FileGraph
 	var impact []scanner.ImpactInfo
 	if diffTotal > 0 {
-		scanOutcome, err = scanForDepsOutcomeWithHint(absRoot, filters)
+		scanOutcome, err = scanForDepsOutcomeWithHint(ctx, absRoot, filters)
 		if err != nil {
 			return blastRadiusBundle{}, err
 		}
-		fg, err = scanner.BuildFileGraphFromOutcome(context.Background(), absRoot, scanOutcome, filters)
+		fg, err = scanner.BuildFileGraphFromOutcome(ctx, absRoot, scanOutcome, filters)
 		if err != nil {
 			return blastRadiusBundle{}, err
 		}

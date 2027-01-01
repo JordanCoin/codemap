@@ -29,7 +29,7 @@ description: Systematic codebase exploration using codemap's analysis tools. Use
 | Question | Command |
 |----------|---------|
 | Where is X defined? | `codemap find "<words from its name>"` |
-| Where is this bug? | `codemap find "<symptom words>"` scores names first, then body text (`(body)` hits); grep for the exact symptom text |
+| Where is this bug? | `codemap find "<symptom words>"` ranks files by path, names and text; grep for the exact symptom text |
 | Who uses X? | `codemap --importers <file>` |
 | What's the architecture? | `codemap layers` for the layers the paths encode, then `codemap --deps .` → look at hub files |
 | What may this file import or use? | `codemap check --explain <file>`, when `.codemap/boundaries.json` exists |

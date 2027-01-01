@@ -63,7 +63,7 @@ func TestSessionStartAfterCompaction(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".codemap"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	const nag = "Codemap setup is not finished"
+	const nag = "config for this repo is missing"
 	if out := run("startup", claude); !strings.Contains(out, nag) {
 		t.Errorf("want the setup hint in a new session:\n%s", out)
 	}

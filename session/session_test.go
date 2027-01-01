@@ -305,6 +305,23 @@ func TestPlainWordsNeedADefinition(t *testing.T) {
 	}
 }
 
+// A word many files define, such as Create, ties none of them to the edit.
+func TestPlainWordsDefinedEverywhereSayNothing(t *testing.T) {
+	root := t.TempDir()
+	inventory := []string{"use.ts"}
+	write(t, filepath.Join(root, "use.ts"), "open(Create)\n")
+	for _, name := range []string{"a.ts", "b.ts", "c.ts"} {
+		write(t, filepath.Join(root, name), "const Create = 1\n")
+		inventory = append(inventory, name)
+	}
+	m := &Map{Root: root, Source: SourceGit, Edits: []Edit{{Path: "a.ts"}}, names: map[string]*nameInfo{}}
+	m.changed("", "const Create = 1", time.Time{})
+	m.FindChecks(context.Background(), inventory, func(string) []string { return nil })
+	if len(m.Checks) != 0 {
+		t.Errorf("checks = %+v", m.Checks)
+	}
+}
+
 func TestOverlapsComeNewestFirst(t *testing.T) {
 	root, tree := fixtureRepo(t)
 	path := filepath.Join(t.TempDir(), "s1.jsonl")

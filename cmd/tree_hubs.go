@@ -50,10 +50,51 @@ func rankHubs(fg *scanner.FileGraph) ([]scanner.HubEntry, string) {
 	if hubs == nil {
 		hubs = []scanner.HubEntry{}
 	}
+	var notes []string
 	if coverage == analysis.CoveragePartial {
-		return hubs, "graph coverage partial, counts are lower bounds (codemap --deps lists the gaps)"
+		notes = append(notes, "graph coverage partial, counts are lower bounds (codemap --deps lists the gaps)")
 	}
-	return hubs, ""
+	if gap := unlinkedLanguage(fg); gap != "" {
+		notes = append(notes, gap)
+	}
+	return hubs, strings.Join(notes, "; ")
+}
+
+// unlinkedLanguage names the repository's largest language whose files have
+// next to no import links in fg. Its central files cannot show up as hubs, and
+// a hub list that only holds the smaller language reads as if it were all.
+func unlinkedLanguage(fg *scanner.FileGraph) string {
+	files, linked := map[string]int{}, map[string]int{}
+	total := 0
+	for path := range fg.KnownFiles {
+		language := scanner.DetectLanguage(path)
+		if language == "" || scanner.IsTestFile(path) {
+			continue
+		}
+		total++
+		files[language]++
+		if len(fg.Imports[path]) > 0 || len(fg.Importers[path]) > 0 {
+			linked[language]++
+		}
+	}
+	worst := ""
+	for language, n := range files {
+		// Scripts seldom import each other, so a small share says nothing.
+		if n < 50 || n*3 < total || linked[language]*10 >= n {
+			continue
+		}
+		if worst == "" || n > files[worst] || n == files[worst] && language < worst {
+			worst = language
+		}
+	}
+	if worst == "" {
+		return ""
+	}
+	name := scanner.LangDisplay[worst]
+	if name == "" {
+		name = worst
+	}
+	return fmt.Sprintf("%s is missing here: only %d of its %d files have import links codemap can follow", name, linked[worst], files[worst])
 }
 
 // UntrackedDirs returns the directories under root that git reports as

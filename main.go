@@ -407,7 +407,7 @@ func main() {
 		fmt.Println("  codemap handoff [path]          # Build handoff artifact for agent switching")
 		fmt.Println("  codemap blast-radius [path]     # Review bundle that lists every affected file")
 		fmt.Println("  codemap collide                 # Rank open PRs by shared-file merge-order hazard")
-		fmt.Println("  codemap find <query>            # Where is X defined: rank by path, symbol names, then body text")
+		fmt.Println("  codemap find <query>            # Where is X handled: files ranked by path, names and text")
 		fmt.Println("  codemap layers                  # Layers the paths encode, and the imports between them")
 		fmt.Println("  codemap session                 # Prototype: what this agent session edited, and what it may have missed")
 		fmt.Println("  codemap check                   # Enforce .codemap/boundaries.json: exit 1 names each forbidden import or symbol")
@@ -657,9 +657,10 @@ func main() {
 	}
 
 	// Scan files, keeping at most the bound and counting the rest (#186).
+	ctx := scanner.ShareWalks(context.Background())
 	treeFilters := filters
 	treeFilters.IncludeSymlinks = true
-	files, totalFiles, err := scanner.ScanFilesBounded(context.Background(), root, gitCache, treeFilters)
+	files, totalFiles, err := scanner.ScanFilesBounded(ctx, root, gitCache, treeFilters)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error walking tree: %v\n", err)
 		os.Exit(1)
@@ -687,7 +688,7 @@ func main() {
 		}
 		var reused bool
 		if impact, reused = scanner.ImpactFromCachedGraph(files, scanned, ready); !reused {
-			impact, err = scanner.AnalyzeImpact(context.Background(), absRoot, files)
+			impact, err = scanner.AnalyzeImpact(ctx, absRoot, files)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error analyzing impact: %v\n", err)
@@ -723,7 +724,7 @@ func main() {
 		render.Skyline(os.Stdout, project, *animateMode)
 	} else {
 		if diffInfo == nil {
-			project.Hubs, project.HubNote = cmd.TreeHubs(context.Background(), absRoot, len(files), filters)
+			project.Hubs, project.HubNote = cmd.TreeHubs(ctx, absRoot, len(files), filters)
 			project.UntrackedDirs = cmd.UntrackedDirs(root)
 			project.LineCounts = cmd.CountLines(absRoot, files)
 		}
@@ -747,7 +748,7 @@ func main() {
 		fmt.Printf("  Coverage: partial — %s\n", scanBound.Note())
 	}
 	if !*jsonMode && !*skylineMode {
-		printHiddenSource(absRoot, filters)
+		printHiddenSource(ctx, absRoot, filters)
 	}
 }
 
@@ -862,6 +863,7 @@ func safeStdinManifestPath(rel string) (string, bool) {
 }
 
 func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFiles map[string]bool, stdinMode bool, filters scanner.Filters) {
+	ctx := scanner.ShareWalks(context.Background())
 	var outcome scanner.ScanOutcome
 	var externalDeps map[string][]string
 	var graph *scanner.FileGraph
@@ -877,7 +879,7 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 			externalDeps = make(map[string][]string)
 		}
 	} else {
-		outcome, err = scanForDepsOutcomeWithHint(absRoot, filters)
+		outcome, err = scanForDepsOutcomeWithHint(ctx, absRoot, filters)
 		if err != nil {
 			if errors.Is(err, scanner.ErrAstGrepNotFound) {
 				printAstGrepInstallHint(os.Stderr, err)
@@ -886,7 +888,7 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 			}
 			os.Exit(1)
 		}
-		externalDeps, err = scanner.ReadExternalDeps(context.Background(), absRoot, 0)
+		externalDeps, err = scanner.ReadExternalDeps(ctx, absRoot, 0)
 		if err != nil {
 			externalDeps = make(map[string][]string)
 		}
@@ -894,7 +896,7 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 		// fail-closed scan or a non-fatal graph build problem must not turn
 		// --deps into a hard error. Coverage falls back to the scan outcome's
 		// own sources when no graph is available.
-		if built, graphErr := scanner.BuildFileGraphFromOutcome(context.Background(), absRoot, outcome, filters); graphErr == nil {
+		if built, graphErr := scanner.BuildFileGraphFromOutcome(ctx, absRoot, outcome, filters); graphErr == nil {
 			graph = built
 		}
 	}
@@ -917,22 +919,22 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 	if jsonMode {
 		json.NewEncoder(os.Stdout).Encode(depsProject)
 	} else {
-		render.Depgraph(context.Background(), os.Stdout, depsProject)
+		render.Depgraph(ctx, os.Stdout, depsProject)
 		if !stdinMode {
-			printHiddenSource(absRoot, filters)
+			printHiddenSource(ctx, absRoot, filters)
 		}
 	}
 }
 
-func printHiddenSource(root string, filters scanner.Filters) {
-	if note := scanner.HiddenSourceNote(context.Background(), root, filters); note != "" {
+func printHiddenSource(ctx context.Context, root string, filters scanner.Filters) {
+	if note := scanner.HiddenSourceNote(ctx, root, filters); note != "" {
 		fmt.Println(note)
 	}
 }
 
 // scanForDepsOutcomeWithHint wraps scanner.ScanForDeps (extracted for testability).
-func scanForDepsOutcomeWithHint(root string, filters scanner.Filters) (scanner.ScanOutcome, error) {
-	return scanner.ScanForDeps(context.Background(), root, filters)
+func scanForDepsOutcomeWithHint(ctx context.Context, root string, filters scanner.Filters) (scanner.ScanOutcome, error) {
+	return scanner.ScanForDeps(ctx, root, filters)
 }
 
 // runDepsFromStdin reads a JSON manifest from stdin, writes files to a temp

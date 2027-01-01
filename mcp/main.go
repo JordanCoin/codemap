@@ -78,7 +78,7 @@ var statusTools = []statusTool{
 	{"get_diff", "Changed files vs branch"},
 	{"find_file", "Search by filename"},
 	{"get_importers", "Find what imports a file"},
-	{"find", "Rank files by path and symbol match"},
+	{"find", "Rank files by path, names and text"},
 	{"status", "Verify MCP connection"},
 	{"start_watch", "Start watching a project"},
 	{"stop_watch", "Stop watching a project"},

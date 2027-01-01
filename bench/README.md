@@ -76,6 +76,10 @@ There is **no substitution**: a held-out repo whose toolchain truth cannot be bu
 
 The **tuned** group (`sindresorhus/ky`, `excalidraw/excalidraw`, `trpc/trpc`, `expressjs/express`, `eslint/eslint`, `NodeBB/NodeBB`, `pytest-dev/pytest`, `pallets/werkzeug`) is the set of repositories earlier codemap fixes were developed against, pinned to their default branch heads at selection time. It is scored the same way but reported separately and never pooled into the held-out numbers. There is no tuned Go repository.
 
+## Finding files
+
+`bench/find` scores `codemap find` against questions whose right files are known: `go run ./bench/find QUESTIONS.json REPOS_DIR`. `bench/find/mine.py` makes questions from a repository's own commits: the title is the question, and the source files the commit changed are right. A commit can touch files its title says nothing about, so 100% is not reachable. Tune on some repositories and report on others.
+
 ## Spot check
 
 `bench/score.py` draws five disagreeing edges per language (seed 20261103, mixing false negatives and false positives) from the held-out pool and lists them at the end of `results/v<version>.md`. Each is classified by hand in `results/v<version>-spotcheck.md` (with `bench/spotcheck.py` printing the evidence for one edge: the import line, universe membership, codemap's auto config and codemap's own `--importers` answer) as **codemap wrong**, **truth wrong** or **scope ambiguity**, with the reason, so a reader can judge whether the truth generators are themselves trustworthy. When a spot check shows a generator is wrong, the generator is fixed and the run is repeated; codemap is never changed to improve its score.

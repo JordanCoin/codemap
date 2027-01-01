@@ -151,6 +151,7 @@ type fileIndex struct {
 // an incomplete ast-grep outcome, Cargo metadata recovers what topology it can
 // and the graph is marked partial.
 func BuildFileGraph(ctx context.Context, root string, filters Filters) (*FileGraph, error) {
+	ctx = ShareWalks(ctx)
 	return buildFileGraphWithFallbackWithFilters(ctx, root, filters, func(r string) (ScanOutcome, error) {
 		return scanForDepsPrimaryOutcome(ctx, r)
 	}, loadCargoFallbackMetadata)

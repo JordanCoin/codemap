@@ -379,7 +379,7 @@ codemap
 Hubs (top 10 of 15, by importers):
   ←79  scanner/
   ←25  watch/
-Next: codemap --deps · codemap --importers scanner/astgrep.go
+Next: codemap find "<what it does>" · codemap --importers scanner/astgrep.go
 ```
 
 Above the large-repo file limit the hub list is replaced by the tree's `No ⭐️ hub marks:` note, and so it is when the dependency graph takes longer than 3 seconds. Outside a git repository, or on any error, it prints nothing and exits 0 so a subagent never fails on it. `codemap setup` wires it for Claude Code and for Codex (which needs a Codex version with the `SubagentStart` hook event; 0.163.0 has it).
@@ -468,8 +468,8 @@ brew tap JordanCoin/tap && brew install codemap
 scoop bucket add codemap https://github.com/JordanCoin/scoop-codemap
 scoop install codemap
 
-# Go
-go install github.com/JordanCoin/codemap@latest
+# From source
+git clone https://github.com/JordanCoin/codemap && cd codemap && go build .
 ```
 
 ---

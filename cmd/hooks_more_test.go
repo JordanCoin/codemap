@@ -593,7 +593,7 @@ func TestHookPromptSubmitStaysQuietAboutConfigOutsideGitRepo(t *testing.T) {
 		if hookErr != nil {
 			t.Fatalf("hookPromptSubmit() error: %v", hookErr)
 		}
-		for _, banned := range []string{`"name":"config-setup"`, "Codemap setup is not finished"} {
+		for _, banned := range []string{`"name":"config-setup"`, "config for this repo is missing"} {
 			if strings.Contains(out, banned) {
 				t.Fatalf("non-git root must not nag about config-setup (%q), got:\n%s", banned, out)
 			}
@@ -636,11 +636,11 @@ func TestShowConfigSetupHint(t *testing.T) {
 		if !strings.Contains(out, "codemap:config") {
 			t.Fatalf("expected config marker, got:\n%s", out)
 		}
-		if !strings.Contains(out, "🛑 Codemap setup is not finished. Before continuing the user's task") {
-			t.Fatalf("expected escalated setup heading, got:\n%s", out)
+		if !strings.Contains(out, "That does not block your task") {
+			t.Fatalf("expected the setup line, got:\n%s", out)
 		}
-		if !strings.Contains(out, "Run now: codemap skill show config-setup") {
-			t.Fatalf("expected run-now line, got:\n%s", out)
+		if !strings.Contains(out, "How: codemap skill show config-setup") {
+			t.Fatalf("expected how to tune it, got:\n%s", out)
 		}
 		if !strings.Contains(out, "config-setup") {
 			t.Fatalf("expected config-setup guidance, got:\n%s", out)
@@ -665,8 +665,8 @@ func TestShowConfigSetupHint(t *testing.T) {
 		root := t.TempDir()
 		writeProjectConfig(t, root, config.ProjectConfig{Only: []string{"go"}})
 		out := captureOutput(func() { showConfigSetupHint(root) })
-		if !strings.Contains(out, "🛑 Codemap setup is not finished. Before continuing the user's task") {
-			t.Fatalf("expected escalated line for boilerplate config, got:\n%s", out)
+		if !strings.Contains(out, "That does not block your task") {
+			t.Fatalf("expected the setup line for boilerplate config, got:\n%s", out)
 		}
 		if !strings.Contains(out, `"state":"boilerplate"`) {
 			t.Fatalf("expected boilerplate marker, got:\n%s", out)
@@ -1073,8 +1073,8 @@ func TestDaemonCommandHelpersAndMultiRepoShellout(t *testing.T) {
 			if len(out) > capBytes {
 				t.Fatalf("cap %d: output is %d bytes", capBytes, len(out))
 			}
-			if capBytes == limits.MaxHookOutputBytes && !strings.Contains(out, "more repos (output budget reached)") {
-				t.Fatalf("missing budget notice:\n%s", out)
+			if capBytes == limits.MaxHookOutputBytes && !strings.Contains(out, "6 repositories in") {
+				t.Fatalf("with no room for a map of each, the repos are only named:\n%s", out)
 			}
 		}
 	})

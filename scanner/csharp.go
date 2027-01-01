@@ -7,9 +7,13 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
+	"unicode/utf8"
 )
 
 // C# imports name namespaces, and files in one namespace need no import at
@@ -17,8 +21,6 @@ import (
 // type it names in a namespace it can see.
 
 var (
-	// Identifiers, or any other single non-space character.
-	csharpToken = regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_]*|\S`)
 	// MSBuild <Using Include="X" />: a global using no .cs file spells.
 	csharpUsingItem = regexp.MustCompile(`<Using\s+Include="([^"]+)"`)
 )
@@ -76,16 +78,17 @@ type csharpIndex struct {
 // like a visible type gets one. A Roslyn pass is the upgrade.
 func addCSharpTypeReferenceEdges(absRoot string, files []FileInfo, fg *FileGraph) bool {
 	index := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
-	var parsed []*csharpFile
+	var sources []string
 	for _, info := range files {
-		if fileInfoLanguage(info) != "csharp" {
-			continue
+		if fileInfoLanguage(info) == "csharp" {
+			sources = append(sources, info.Path)
 		}
-		data, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(info.Path)))
-		if err != nil {
-			continue
+	}
+	var parsed []*csharpFile
+	for i, tokens := range readCSharpTokens(absRoot, sources) {
+		if tokens != nil {
+			parsed = append(parsed, index.parse(keyPath(sources[i]), tokens))
 		}
-		parsed = append(parsed, index.parse(keyPath(info.Path), data))
 	}
 	if len(index.types) == 0 {
 		return false
@@ -121,10 +124,58 @@ func addCSharpTypeReferenceEdges(absRoot string, files []FileInfo, fg *FileGraph
 	return true
 }
 
+// readCSharpTokens returns each file's tokens, nil for an unreadable file.
+// Reading and splitting is most of the work and needs no other file, so it
+// runs on every core.
+func readCSharpTokens(absRoot string, files []string) [][]string {
+	tokens := make([][]string, len(files))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(files)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := int(next.Add(1)) - 1; i < len(files); i = int(next.Add(1)) - 1 {
+				if data, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(files[i]))); err == nil {
+					tokens[i] = csharpTokens(data)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return tokens
+}
+
+// csharpTokens splits source into identifiers and any other single characters
+// that are not a space. It never returns nil.
+func csharpTokens(data []byte) []string {
+	src := string(blankCSharp(data))
+	tokens := make([]string, 0, len(src)/6)
+	for i := 0; i < len(src); {
+		r, size := utf8.DecodeRuneInString(src[i:])
+		end := i + size
+		switch {
+		case r == '_' || unicode.IsLetter(r):
+			for end < len(src) {
+				r, size := utf8.DecodeRuneInString(src[end:])
+				if r != '_' && !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+					break
+				}
+				end += size
+			}
+		case r == ' ' || '\t' <= r && r <= '\r' && r != '\v':
+			i = end
+			continue
+		}
+		tokens = append(tokens, src[i:end])
+		i = end
+	}
+	return tokens
+}
+
 // parse reads one file's usings and records the types it declares.
-func (ix *csharpIndex) parse(file string, src []byte) *csharpFile {
-	f := &csharpFile{path: file, aliases: map[string]string{}, skip: map[int]bool{}}
-	f.tokens = csharpToken.FindAllString(string(blankCSharp(src)), -1)
+func (ix *csharpIndex) parse(file string, tokens []string) *csharpFile {
+	f := &csharpFile{path: file, tokens: tokens, aliases: map[string]string{}, skip: map[int]bool{}}
 	t := f.tokens
 	at := func(i int) string {
 		if i >= 0 && i < len(t) {

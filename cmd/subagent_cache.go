@@ -12,6 +12,7 @@ import (
 
 	"codemap/internal/projectpath"
 	"codemap/internal/runtimefile"
+	"codemap/scanner"
 	"codemap/watch"
 )
 
@@ -19,7 +20,7 @@ import (
 // state directory, so a large repo renders it once per commit, not once per
 // subagent spawn.
 const (
-	subagentCacheVersion = "1" // bump when the block's format changes
+	subagentCacheVersion = "2" // bump when the block's format changes
 	subagentCacheFile    = "subagent-start.json"
 	subagentRefreshLock  = "subagent-start.lock"
 	subagentRefreshHook  = "subagent-refresh" // internal: the background render
@@ -79,6 +80,11 @@ func subagentCacheKey(root string) string {
 	head := strings.TrimSpace(string(out))
 	if head == "" {
 		head = "unborn"
+	}
+	// Without ast-grep the block has no hubs: installing it must not leave
+	// that block in use until the next commit.
+	if !scanner.NewAstGrepAnalyzer().Available() {
+		head += "/no-ast-grep"
 	}
 	return head + "/v" + subagentCacheVersion
 }

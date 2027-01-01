@@ -1346,12 +1346,6 @@ func showMatchedSkills(root string, intent TaskIntent) {
 		names[i] = r.Name
 	}
 	fmt.Printf("Skills matched: %s — run `codemap skill show <name>`%s for guidance\n", strings.Join(names, ", "), mcpToolHint(root)("codemap skill show <name>"))
-	for _, r := range refs {
-		if r.Name == "config-setup" && strings.HasPrefix(r.Reason, "config:") {
-			fmt.Println("🛑 Codemap setup is not finished. Before continuing the user's task: run `codemap skill show config-setup`, tune .codemap/config.json, rerun `codemap .`, then proceed.")
-			break
-		}
-	}
 }
 
 // setupNeedsAttention is config.AssessSetup gated for #224 and #184: a
@@ -1418,11 +1412,12 @@ func showConfigSetupHint(root string) {
 		fmt.Printf("<!-- codemap:config %s -->\n", string(data))
 	}
 
-	fmt.Println("🛑 Codemap setup is not finished. Before continuing the user's task: run `codemap skill show config-setup`, tune .codemap/config.json, rerun `codemap .`, then proceed.")
+	// The agent was started for the user's task, not for this.
+	fmt.Println("codemap's config for this repo is missing or untuned. That does not block your task; offer to tune it if codemap's output is noisy.")
 	for _, reason := range assessment.Reasons {
 		fmt.Printf("   • %s\n", reason)
 	}
-	fmt.Println("Run now: codemap skill show config-setup" + mcpToolHint(root)("codemap skill show config-setup"))
+	fmt.Println("How: codemap skill show config-setup" + mcpToolHint(root)("codemap skill show config-setup"))
 	fmt.Println()
 }
 
@@ -2529,6 +2524,9 @@ func findChildRepos(root string) []string {
 	return repos
 }
 
+// minRepoBudget is the least output that makes a repository's map useful.
+const minRepoBudget = 2000
+
 // hookSessionStartMultiRepo handles meta-repos containing multiple child repos.
 // Every emitted byte counts against sessionStartOutputCap, the host hook limit.
 func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []string, compacted bool) error {
@@ -2539,8 +2537,12 @@ func hookSessionStartMultiRepo(ctx context.Context, root string, childRepos []st
 
 	totalBudget := sessionStartOutputCap()
 	perRepoBudget := totalBudget / len(childRepos)
-	if perRepoBudget < 2000 {
-		perRepoBudget = 2000 // minimum useful output per repo
+	if perRepoBudget < minRepoBudget {
+		// A map of the few repos that come first in the alphabet says nothing
+		// about the one the session is for.
+		fmt.Print(cutAtLine(fmt.Sprintf("📍 %d repositories in %s, too many to map here:\n   %s\nRun `codemap <name>` for the one you work in.\n",
+			len(childRepos), filepath.Base(root), strings.Join(childRepos, "\n   ")), totalBudget, ""))
+		return nil
 	}
 	const truncated = "\n   ... (repo output truncated)\n"
 	more := func(n int) string {
