@@ -21,7 +21,7 @@ It compares forms of a word (`parse` finds `parser`), weighs rare words more, pu
 
 | | First file is right | A right file in the top 10 |
 |---|---|---|
-| 63 written questions | 35% → 75% | 89% → 97% |
+| 63 written questions, also used for tuning | 35% → 75% | 89% → 97% |
 | 125 commit titles from 5 repos not used for tuning | 25% → 29% | 58% → 75% |
 
 It still matches words, not meaning. When you know the exact name, grep does as well. The scorer is in `bench/find`.
