@@ -20,6 +20,7 @@ import (
 	"codemap/analysis"
 	"codemap/cmd"
 	"codemap/config"
+	"codemap/limits"
 	"codemap/render"
 	"codemap/scanner"
 )
@@ -48,6 +49,10 @@ type blastRadiusLimits struct {
 	MaxImportersChars     int `json:"max_importers_chars"`
 	MaxImporterFiles      int `json:"max_importer_files"`
 	MaxImportersPerFile   int `json:"max_importers_per_file"`
+
+	// totalCharsSet records that the caller chose MaxTotalChars, which then
+	// also bounds the affected-file list.
+	totalCharsSet bool
 }
 
 type blastRadiusDiff struct {
@@ -62,6 +67,13 @@ type blastRadiusDiff struct {
 	Exclude           []string             `json:"exclude,omitempty"`
 	ChangedFilesTotal int                  `json:"changed_files_total"`
 	DiffTotals        *scanner.DiffTotals  `json:"diff_totals,omitempty"`
+	Deleted           []string             `json:"deleted,omitempty"`
+	ChangedNotScanned []string             `json:"changed_not_scanned,omitempty"`
+}
+
+// hasUnlisted reports changed files that Files does not hold.
+func (d blastRadiusDiff) hasUnlisted() bool {
+	return len(d.Deleted)+len(d.ChangedNotScanned) > 0
 }
 
 type blastRadiusDeps struct {
@@ -190,16 +202,16 @@ func executeBlastRadiusSubcommand(args []string) int {
 		}
 	}
 	var help bool
-	ref := fs.String("ref", "main", "Branch/ref to compare against")
+	ref := fs.String("ref", "", "Branch/ref to compare against (default: main, else the repository's default branch)")
 	fs.BoolFunc("json", "Emit a single JSON object", chooseFormat(blastRadiusFormatJSON))
 	fs.BoolFunc("markdown", "Emit Markdown output", chooseFormat(blastRadiusFormatMarkdown))
 	fs.BoolFunc("md", "Emit Markdown output", chooseFormat(blastRadiusFormatMarkdown))
 	fs.BoolFunc("text", "Emit plain text output", chooseFormat(blastRadiusFormatText))
 	fs.BoolVar(&help, "help", false, "Show blast-radius help")
 	fs.BoolVar(&help, "h", false, "Show blast-radius help")
-	fs.IntVar(&limits.MaxTotalChars, "max-total-chars", limits.MaxTotalChars, "Hard cap for markdown/text output")
+	fs.IntVar(&limits.MaxTotalChars, "max-total-chars", limits.MaxTotalChars, "Cap for markdown/text output; the affected-file list is cut to it only when you set it")
 	fs.IntVar(&limits.MaxChangedFiles, "max-changed-files", limits.MaxChangedFiles, "Maximum changed files to include")
-	fs.IntVar(&limits.MaxAffected, "max-affected", limits.MaxAffected, "Maximum affected files outside diff")
+	fs.IntVar(&limits.MaxAffected, "max-affected", limits.MaxAffected, "Maximum affected files outside diff (-1 lists every one)")
 	fs.IntVar(&limits.MaxContext, "max-context", limits.MaxContext, "Maximum dependency context entries outside diff")
 	fs.IntVar(&limits.MaxSnippets, "max-snippets", limits.MaxSnippets, "Maximum impact snippets")
 	fs.IntVar(&limits.MaxSnippetsPerChanged, "max-snippets-per-changed", limits.MaxSnippetsPerChanged, "Maximum snippets per changed file")
@@ -227,6 +239,11 @@ func executeBlastRadiusSubcommand(args []string) int {
 		return 0
 	}
 
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-total-chars" {
+			limits.totalCharsSet = true
+		}
+	})
 	limits = clampBlastRadiusLimits(limits)
 	absRoot, cleanup, err := resolveBlastRadiusRoot(root)
 	if err != nil {
@@ -239,6 +256,11 @@ func executeBlastRadiusSubcommand(args []string) int {
 		return 1
 	}
 
+	refExplicit := false
+	fs.Visit(func(f *flag.Flag) { refExplicit = refExplicit || f.Name == "ref" })
+	if !refExplicit {
+		*ref = scanner.DefaultBaseRef(context.Background(), absRoot)
+	}
 	bundle, err := buildBlastRadiusBundle(absRoot, *ref, limits)
 	if err != nil {
 		var diffErr *blastRadiusDiffError
@@ -273,7 +295,7 @@ func printBlastRadiusUsage(fs *flag.FlagSet) {
 		out = os.Stderr
 	}
 
-	fmt.Fprintln(out, "codemap blast-radius - Build a compact, bounded blast-radius bundle")
+	fmt.Fprintln(out, "codemap blast-radius - Build a review bundle that lists every affected file")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Usage:")
 	fmt.Fprintln(out, "  codemap blast-radius [--json|--markdown|--text] [--ref <base-ref>] [path]")
@@ -341,10 +363,12 @@ func (e *blastRadiusDiffError) Error() string { return e.err.Error() }
 func (e *blastRadiusDiffError) Unwrap() error { return e.err }
 
 func defaultBlastRadiusLimits() blastRadiusLimits {
+	_, totalCharsSet := envIntValue("CODEMAP_BLAST_MAX_TOTAL_CHARS")
 	return blastRadiusLimits{
+		totalCharsSet:         totalCharsSet,
 		MaxTotalChars:         envInt("CODEMAP_BLAST_MAX_TOTAL_CHARS", 24000),
 		MaxChangedFiles:       envInt("CODEMAP_BLAST_MAX_CHANGED_FILES", 20),
-		MaxAffected:           envInt("CODEMAP_BLAST_MAX_AFFECTED", 12),
+		MaxAffected:           envInt("CODEMAP_BLAST_MAX_AFFECTED", blastAffectedUnlimited),
 		MaxContext:            envInt("CODEMAP_BLAST_MAX_CONTEXT", 8),
 		MaxSnippets:           envInt("CODEMAP_BLAST_MAX_SNIPPETS", 8),
 		MaxSnippetsPerChanged: envInt("CODEMAP_BLAST_MAX_SNIPPETS_PER_CHANGED", 2),
@@ -359,15 +383,17 @@ func defaultBlastRadiusLimits() blastRadiusLimits {
 }
 
 func envInt(key string, fallback int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return fallback
+	if value, ok := envIntValue(key); ok {
+		return value
 	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return fallback
-	}
-	return value
+	return fallback
+}
+
+// envIntValue reports the integer a variable holds, and false when it is unset
+// or not an integer.
+func envIntValue(key string) (int, bool) {
+	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	return value, err == nil
 }
 
 func clampBlastRadiusLimits(limits blastRadiusLimits) blastRadiusLimits {
@@ -378,7 +404,7 @@ func clampBlastRadiusLimits(limits blastRadiusLimits) blastRadiusLimits {
 		limits.MaxChangedFiles = 0
 	}
 	if limits.MaxAffected < 0 {
-		limits.MaxAffected = 0
+		limits.MaxAffected = blastAffectedUnlimited
 	}
 	if limits.MaxContext < 0 {
 		limits.MaxContext = 0
@@ -474,23 +500,34 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 	// file graph below. Previously each of those triggered its own full-repo
 	// ScanForDeps, tripling latency on large repositories.
 	var scanOutcome scanner.ScanOutcome
+	var fg *scanner.FileGraph
+	var impact []scanner.ImpactInfo
 	if diffTotal > 0 {
 		scanOutcome, err = scanForDepsOutcomeWithHint(absRoot, filters)
 		if err != nil {
 			return blastRadiusBundle{}, err
 		}
+		fg, err = scanner.BuildFileGraphFromOutcome(context.Background(), absRoot, scanOutcome, filters)
+		if err != nil {
+			return blastRadiusBundle{}, err
+		}
+		impact = scanner.AnalyzeImpactFromGraph(changedFiles, scanOutcome.Analyses, fg)
 	}
 	analyses := scanOutcome.Analyses
+	deleted, notScanned := diffInfo.Unlisted(changedFiles)
 
 	diffProject := scanner.Project{
 		Root:    absRoot,
 		Mode:    "tree",
 		Files:   changedFiles,
 		DiffRef: ref,
-		Impact:  scanner.AnalyzeImpactFromAnalyses(changedFiles, analyses),
+		Impact:  impact,
 		Depth:   cfg.Depth,
 		Only:    cfg.Only,
 		Exclude: cfg.Exclude,
+
+		Deleted:           deleted,
+		ChangedNotScanned: notScanned,
 	}
 	diffCapped := capBlastRadiusProject(diffProject, limits.MaxChangedFiles)
 
@@ -520,11 +557,6 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 		}
 		depsTotal = len(depsProject.Files)
 
-		fg, err := scanner.BuildFileGraphFromOutcome(context.Background(), absRoot, scanOutcome, filters)
-		if err != nil {
-			return blastRadiusBundle{}, err
-		}
-
 		// Carry scan provenance into the deps project so a fail-closed scan
 		// never reads as an empty, complete dependency graph.
 		depsProject.Coverage = fg.Coverage.Contract()
@@ -552,7 +584,7 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 
 		rawImpacted = collectBlastRadiusImpacted(allReports, changedSet)
 		rawContext = collectBlastRadiusContext(allReports, changedSet)
-		impacted = capBlastRadiusRelations(rawImpacted, limits.MaxAffected)
+		impacted = capAffectedFiles(rawImpacted, limits.MaxAffected)
 		ctxRelations = capBlastRadiusRelations(rawContext, limits.MaxContext)
 		snippets = buildBlastRadiusSnippets(absRoot, changedFiles, depsProject.Files, impacted, ctxRelations, limits)
 	}
@@ -576,6 +608,8 @@ func buildBlastRadiusBundle(absRoot, ref string, limits blastRadiusLimits) (blas
 			Exclude:           diffCapped.Exclude,
 			ChangedFilesTotal: diffTotal,
 			DiffTotals:        diffCapped.DiffTotals,
+			Deleted:           diffCapped.Deleted,
+			ChangedNotScanned: diffCapped.ChangedNotScanned,
 		},
 		Deps: blastRadiusDeps{
 			Root:              depsCapped.Root,
@@ -611,26 +645,24 @@ func capBlastRadiusProject(project scanner.Project, max int) scanner.Project {
 	}
 	project.DiffTotals = totals
 	project.Files = append([]scanner.FileInfo(nil), project.Files[:max]...)
-	// Impact is an independent, usage-sorted list keyed by basename; filter it to
+	// Impact is an independent, usage-sorted list keyed by path; filter it to
 	// the files actually shown rather than slicing it by the changed-file cap,
 	// which would drop or mis-attribute the diff impact footer.
 	project.Impact = filterImpactToShownFiles(project.Impact, project.Files)
 	return project
 }
 
-// filterImpactToShownFiles keeps only impact entries whose basename matches a
-// shown changed file (or its directory, for package-style imports).
+// filterImpactToShownFiles keeps only impact entries that name a shown changed
+// file, or its directory for a Go package.
 func filterImpactToShownFiles(impact []scanner.ImpactInfo, files []scanner.FileInfo) []scanner.ImpactInfo {
 	if len(impact) == 0 {
 		return impact
 	}
 	allowed := make(map[string]bool, len(files)*2)
 	for _, f := range files {
-		allowed[filepath.Base(f.Path)] = true
-		dir := filepath.Dir(f.Path)
-		if dir != "." && dir != "" {
-			allowed[filepath.Base(dir)] = true
-		}
+		slashPath := filepath.ToSlash(f.Path)
+		allowed[slashPath] = true
+		allowed[path.Dir(slashPath)+"/"] = true
 	}
 	var filtered []scanner.ImpactInfo
 	for _, imp := range impact {
@@ -1057,6 +1089,9 @@ func buildBlastRadiusRendered(diffProject scanner.Project, depsProject scanner.D
 				Deps: "Changed files omitted by --max-changed-files.\n",
 			}
 		}
+		if notes := render.DiffNotes(diffProject); notes != "" {
+			return blastRadiusRendered{Diff: notes, Deps: "No changed source files to analyze.\n"}
+		}
 		return blastRadiusRendered{
 			Diff: fmt.Sprintf("No files changed vs %s\n", ref),
 			Deps: "No changed source files to analyze.\n",
@@ -1121,12 +1156,22 @@ func renderBlastRadiusMarkdown(bundle blastRadiusBundle) string {
 		_, _ = fmt.Fprintf(&summary, "- Changed files: %d shown of %d\n", bundle.Summary.ChangedFiles, bundle.Summary.ChangedFilesTotal)
 	}
 	_, _ = fmt.Fprintf(&summary, "- Changed files with direct dependents: %d\n", bundle.Summary.FilesWithDependents)
-	_, _ = fmt.Fprintf(&summary, "- Affected files outside diff: %d shown of %d\n", bundle.Summary.ImpactedOutsideDiffShown, bundle.Summary.ImpactedOutsideDiffTotal)
+	if bundle.Summary.ImpactedOutsideDiffShown < bundle.Summary.ImpactedOutsideDiffTotal {
+		_, _ = fmt.Fprintf(&summary, "- Affected files outside diff: %d shown of %d (raise --max-affected)\n", bundle.Summary.ImpactedOutsideDiffShown, bundle.Summary.ImpactedOutsideDiffTotal)
+	} else {
+		// The total only: a total-output cap can still cut the list below,
+		// which then states its own count.
+		_, _ = fmt.Fprintf(&summary, "- Affected files outside diff: %d\n", bundle.Summary.ImpactedOutsideDiffTotal)
+	}
 	_, _ = fmt.Fprintf(&summary, "- Dependency context outside diff: %d shown of %d\n", bundle.Summary.DependencyContextOutsideDiffShown, bundle.Summary.DependencyContextOutsideDiffTotal)
 	if bundle.Summary.HighestBlastRadius != nil {
 		_, _ = fmt.Fprintf(&summary, "- Highest blast radius: `%s` (%d direct dependents)\n", bundle.Summary.HighestBlastRadius.File, bundle.Summary.HighestBlastRadius.ImporterCount)
 	}
-	_, _ = fmt.Fprintf(&summary, "- Output budgets: total %d chars, diff %d, deps %d, importers %d\n", bundle.Limits.MaxTotalChars, bundle.Limits.MaxDiffChars, bundle.Limits.MaxDepsChars, bundle.Limits.MaxImportersChars)
+	uncounted := " plus the affected-file list"
+	if bundle.Limits.totalCharsSet {
+		uncounted = ""
+	}
+	_, _ = fmt.Fprintf(&summary, "- Output budgets: total %d chars%s, diff %d, deps %d, importers %d\n", bundle.Limits.MaxTotalChars, uncounted, bundle.Limits.MaxDiffChars, bundle.Limits.MaxDepsChars, bundle.Limits.MaxImportersChars)
 	_, _ = fmt.Fprintf(&summary, "- Snippet limits: %d total, %d per changed file, %d chars max\n\n", bundle.Limits.MaxSnippets, bundle.Limits.MaxSnippetsPerChanged, bundle.Limits.MaxSnippetChars)
 	if !builder.Append(summary.String(), "summary") {
 		return builder.String()
@@ -1134,22 +1179,15 @@ func renderBlastRadiusMarkdown(bundle blastRadiusBundle) string {
 
 	if bundle.Summary.ChangedFilesTotal == 0 {
 		empty := fmt.Sprintf("## No Changes\n\n- No files changed vs `%s`.\n- Dependency, snippet, and importer sections are omitted.\n", bundle.Ref)
+		if bundle.Diff.hasUnlisted() {
+			empty = "## No Scanned Files Changed\n\n" + bundle.Rendered.Diff
+		}
 		builder.Append(empty, "no changes")
 		return builder.String()
 	}
 
 	if len(bundle.ImpactedOutsideDiff) > 0 {
-		var section strings.Builder
-		section.WriteString("## Affected Outside Diff\n\n")
-		for _, item := range bundle.ImpactedOutsideDiff {
-			section.WriteString(fmt.Sprintf("- `%s` depends on changed file `%s`", item.Path, item.Via))
-			if item.ViaIsHub {
-				section.WriteString(fmt.Sprintf(" [hub, %d dependents]", item.ViaImporterCount))
-			}
-			section.WriteString("\n")
-		}
-		section.WriteString("\n")
-		if !builder.Append(section.String(), "affected outside diff") {
+		if !builder.appendAffected("## Affected Outside Diff\n\n", affectedMarkdownLines(bundle.ImpactedOutsideDiff), bundle) {
 			return builder.String()
 		}
 	}
@@ -1252,18 +1290,15 @@ func renderBlastRadiusText(bundle blastRadiusBundle) string {
 
 	if bundle.Summary.ChangedFilesTotal == 0 {
 		empty := fmt.Sprintf("[no_changes]\nNo files changed vs %s.\nDependency, snippet, and importer sections are omitted.\n", bundle.Ref)
+		if bundle.Diff.hasUnlisted() {
+			empty = "[no_scanned_files_changed]\n" + bundle.Rendered.Diff
+		}
 		builder.Append(empty, "no changes")
 		return builder.String()
 	}
 
 	if len(bundle.ImpactedOutsideDiff) > 0 {
-		var section strings.Builder
-		section.WriteString("[affected_outside_diff]\n")
-		for _, item := range bundle.ImpactedOutsideDiff {
-			section.WriteString(fmt.Sprintf("%s <= %s\n", item.Path, item.Via))
-		}
-		section.WriteString("\n")
-		if !builder.Append(section.String(), "affected outside diff") {
+		if !builder.appendAffected("[affected_outside_diff]\n", affectedTextLines(bundle.ImpactedOutsideDiff), bundle) {
 			return builder.String()
 		}
 	}
@@ -1403,7 +1438,7 @@ func renderDepsProject(project scanner.DepsProject) string {
 
 func renderImportersReportString(report scanner.ImportersReport) string {
 	var buf bytes.Buffer
-	renderImportersReport(&buf, report)
+	renderImportersReport(&buf, report, bundleImporterNames)
 	return buf.String()
 }
 
@@ -1411,6 +1446,16 @@ func renderImportersReportString(report scanner.ImportersReport) string {
 // token-budgeted blast-radius bundle (which omits empty sections), a human ran
 // this command and deserves an explanation when the answer is "none".
 func renderImportersReportCLI(w io.Writer, report scanner.ImportersReport) {
+	// Every name prints. Captured output has the tree's limit, because the
+	// agent's shell would cut a longer list without a count.
+	maxNameBytes := limits.MaxTreeOutputBytes
+	if render.StdoutIsTerminal() {
+		maxNameBytes = 0
+	}
+	renderImportersReportWithin(w, report, maxNameBytes)
+}
+
+func renderImportersReportWithin(w io.Writer, report scanner.ImportersReport, maxNameBytes int) {
 	if len(report.Importers) == 0 && len(report.HubImports) == 0 {
 		if report.NotIndexed {
 			// Distinct from "scanned and found zero importers": codemap never
@@ -1446,7 +1491,7 @@ func renderImportersReportCLI(w io.Writer, report scanner.ImportersReport) {
 		renderCoverage(w, report.CoverageStatus, report.CoverageNotes)
 		return
 	}
-	renderImportersReport(w, report)
+	renderImportersReport(w, report, importersThatFit(report.Importers, maxNameBytes))
 }
 
 // importersGranularity names the unit an importer count was measured at when
@@ -1467,29 +1512,46 @@ func pluralFiles(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-func renderImportersReport(w io.Writer, report scanner.ImportersReport) {
+// bundleImporterNames is how many importers the blast-radius bundle names per
+// changed file, to fit its character budget.
+const bundleImporterNames = 5
+
+// importersThatFit is how many names print within maxBytes, all of them when
+// maxBytes is 0.
+func importersThatFit(importers []string, maxBytes int) int {
+	if maxBytes <= 0 {
+		return len(importers)
+	}
+	for i, imp := range importers {
+		if maxBytes -= len("   • \n") + len(imp); maxBytes < 0 {
+			return i
+		}
+	}
+	return len(importers)
+}
+
+// renderImporterNames lists the first maxNames importers and says how many it
+// left out.
+func renderImporterNames(w io.Writer, file string, importers []string, maxNames int) {
+	for _, imp := range importers[:min(len(importers), maxNames)] {
+		fmt.Fprintf(w, "   • %s\n", imp)
+	}
+	if more := len(importers) - maxNames; more > 0 {
+		fmt.Fprintf(w, "   ... and %d more (all: codemap --json --importers %s)\n", more, file)
+	}
+}
+
+func renderImportersReport(w io.Writer, report scanner.ImportersReport, maxNames int) {
 	if report.Package != "" && report.PackageSiblings > 0 && len(report.Importers) > 0 {
 		fmt.Fprintf(w, "📍 File: %s\n", report.File)
 		fmt.Fprintf(w, "   Package %s is imported by %s (Go imports name packages, not files)\n", report.Package, pluralFiles(len(report.Importers), "file"))
-		for i, imp := range report.Importers {
-			if i >= 5 {
-				fmt.Fprintf(w, "   ... and %d more\n", len(report.Importers)-5)
-				break
-			}
-			fmt.Fprintf(w, "   • %s\n", imp)
-		}
+		renderImporterNames(w, report.File, report.Importers, maxNames)
 	} else if scanner.CountHubImporters(report.Importers) >= scanner.HubThreshold {
 		fmt.Fprintf(w, "⚠️  HUB FILE: %s\n", report.File)
 		fmt.Fprintf(w, "   Imported by %d files%s - changes have wide impact!\n", len(report.Importers), importersGranularity(report))
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "   Dependents:")
-		for i, imp := range report.Importers {
-			if i >= 5 {
-				fmt.Fprintf(w, "   ... and %d more\n", len(report.Importers)-5)
-				break
-			}
-			fmt.Fprintf(w, "   • %s\n", imp)
-		}
+		renderImporterNames(w, report.File, report.Importers, maxNames)
 	} else if len(report.Importers) > 0 {
 		fmt.Fprintf(w, "📍 File: %s\n", report.File)
 		fmt.Fprintf(w, "   Imported by %d file(s)%s\n", len(report.Importers), importersGranularity(report))

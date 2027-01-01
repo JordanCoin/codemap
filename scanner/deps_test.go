@@ -720,9 +720,9 @@ func TestDepsDetectModule(t *testing.T) {
 				}
 			}
 
-			got := detectModule(dir)
+			got := newGoModuleSet(detectGoModules(dir, nil)).byDir[""].path
 			if got != tt.want {
-				t.Fatalf("detectModule(): want %q, got %q", tt.want, got)
+				t.Fatalf("root module: want %q, got %q", tt.want, got)
 			}
 		})
 	}

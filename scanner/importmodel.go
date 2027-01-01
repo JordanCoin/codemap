@@ -40,7 +40,7 @@ const symbolLevelCoverageNote = "imports name modules, not files, and same-packa
 // knows it is name-matched rather than compiler-resolved.
 const swiftTypeReferenceNote = "intra-project edges resolved by type-name reference; extensions, same-name types, nested types used without naming their outer type, and protocol-only or generic references may be missed"
 
-const csharpTypeReferenceNote = "intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, and same-named types in separate projects are not told apart"
+const csharpTypeReferenceNote = "intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge; an edge can be wrong: a call links to every visible extension method with its name, a member named like a type links to that type, and same-named types in separate projects are not told apart"
 
 // ResolvesFileLevelImports reports whether import resolution can produce
 // file-to-file edges for a language.
@@ -89,6 +89,10 @@ func symbolLevelInventory(files []FileInfo) map[string]int {
 	return inspectFileLanguages(files).symbolLevel
 }
 
+// SymbolImportsSource starts the name of the coverage source for a language
+// whose imports name symbols, not files.
+const SymbolImportsSource = "symbol-imports/"
+
 // symbolLevelSources renders one source per symbol-level language present, so
 // the source list names which slice of the project the graph cannot see rather
 // than emitting a bare "partial" with nothing to point at.
@@ -109,7 +113,7 @@ func symbolLevelSources(counts map[string]int, resolved map[string]string) []ana
 			status, note = analysis.SourceMixed, resolved[display]
 		}
 		sources = append(sources, analysis.Source{
-			Name:      "symbol-imports/" + strings.ToLower(display),
+			Name:      SymbolImportsSource + strings.ToLower(display),
 			Status:    status,
 			Detail:    fmt.Sprintf("%s (%d files): %s", display, counts[display], note),
 			Languages: languagesForDisplay(display),

@@ -6,7 +6,7 @@ This doc answers: how does codemap decide what imports what, how much of each an
 
 | Ecosystem | Resolved via |
 |-----------|--------------|
-| **Go** | module path from `go.mod`; stdlib and third-party imports are not fuzzy-matched into local files |
+| **Go** | module path from the nearest `go.mod`, wherever it sits; imports between modules of one repository resolve too; stdlib and third-party imports are not fuzzy-matched into local files |
 | **Rust** | `cargo metadata`: workspace membership, target kinds (lib/bin/test/bench/example/build), and `dev-dependencies` reachable from `#[cfg(test)]` blocks |
 | **JS/TS** | `package.json` `exports`/`imports` maps, npm/pnpm/Bun workspaces, Deno import maps, and `tsconfig` `rootDir`/`outDir` remapping (including `extends`) |
 | **Dart/Flutter** | `pubspec.yaml` package names and declared dependencies; `package:` URIs resolve within the owning package's `lib/`, while undeclared or duplicate package names fail closed |
@@ -17,7 +17,7 @@ This doc answers: how does codemap decide what imports what, how much of each an
 
 A `using` names a namespace, not a file, so C# edges come from the names a file uses. Coverage is `partial`, and the C# source is `mixed`, in both modes.
 
-**Name matching (default, no .NET needed).** A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file. It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
+**Name matching (default, no .NET needed).** A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file, except names .NET already has (`Count`, `ToString`). It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
 
 **Roslyn (opt-in).**
 

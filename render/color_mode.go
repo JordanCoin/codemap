@@ -46,6 +46,9 @@ func ParseColorMode(value string) (ColorMode, error) {
 	return ColorAuto, fmt.Errorf("--color: unknown mode %q (want auto, always or never)", value)
 }
 
+// StdoutIsTerminal reports whether a person is reading stdout directly.
+func StdoutIsTerminal() bool { return stdoutIsTerminal() }
+
 // stdoutIsTerminal reports whether the process's stdout is a terminal. Tests
 // override it to simulate piped output.
 var stdoutIsTerminal = func() bool {

@@ -169,16 +169,29 @@ func TestBlastRadiusMarkdownFenceBalancedWhenTruncated(t *testing.T) {
 	requireBlastRadiusTools(t)
 	root := makeBlastRadiusHubRepo(t)
 
-	md, stderr, err := runCodemapWithInput("", "blast-radius", "--ref", "HEAD",
-		"--max-total-chars", "650", root)
+	bundle, err := buildBlastRadiusBundle(root, "HEAD", defaultBlastRadiusLimits())
 	if err != nil {
-		t.Fatalf("blast-radius failed: %v\nstderr=%s", err, stderr)
+		t.Fatal(err)
 	}
-	if !strings.Contains(md, "omitted after total budget") {
-		t.Fatalf("expected output to be truncated by total budget, got:\n%s", md)
+	full := renderBlastRadiusMarkdown(bundle)
+
+	// Cut at every offset past the first fence. One fixed budget lands in a
+	// different section depending on how long the temp directory's path is.
+	bundle.Limits.totalCharsSet = true
+	start := runeLen(full[:strings.Index(full, "```")])
+	cutInFence := 0
+	for budget := start; budget < runeLen(full); budget++ {
+		bundle.Limits.MaxTotalChars = budget
+		md := renderBlastRadiusMarkdown(bundle)
+		if strings.Count(md, "```")%2 != 0 {
+			t.Fatalf("budget %d: unbalanced code fences after truncation:\n%s", budget, md)
+		}
+		if strings.Contains(md, "\n```\n\n... [") {
+			cutInFence++
+		}
 	}
-	if strings.Count(md, "```")%2 != 0 {
-		t.Fatalf("unbalanced code fences after truncation:\n%s", md)
+	if cutInFence == 0 {
+		t.Fatal("no budget cut the output inside a code fence")
 	}
 }
 
@@ -439,9 +452,9 @@ func TestBlastRadiusSingleScanParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AnalyzeImpact: %v", err)
 	}
-	impInjected := scanner.AnalyzeImpactFromAnalyses(changed, outcome.Analyses)
-	if len(impWrap) != len(impInjected) {
-		t.Fatalf("impact parity mismatch: %v vs %v", impWrap, impInjected)
+	impInjected := scanner.AnalyzeImpactFromGraph(changed, outcome.Analyses, fgInjected)
+	if !reflect.DeepEqual(impWrap.Impact, impInjected) {
+		t.Fatalf("impact parity mismatch: %v vs %v", impWrap.Impact, impInjected)
 	}
 	for _, importer := range fgInjected.Importers["pkg/hub/hub.go"] {
 		if importer == "c/c.go" {

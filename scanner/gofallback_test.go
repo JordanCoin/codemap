@@ -54,14 +54,16 @@ func TestFeature(t *testing.T) {}
 			Path:     "cmd/main.go",
 			Language: "go",
 			// `Run` is a method; ast-grep only reports function_declaration.
-			Functions: []string{"main"},
-			Imports:   []string{"example.com/lib", "example.com/side-effect"},
+			Functions:   []string{"main"},
+			Imports:     []string{"example.com/lib", "example.com/side-effect"},
+			ImportSites: []ImportSite{{Specifier: "example.com/lib", Line: 4}, {Specifier: "example.com/side-effect", Line: 5}},
 		},
 		{
-			Path:      "cmd/main_test.go",
-			Language:  "go",
-			Functions: []string{"TestFeature"},
-			Imports:   []string{"testing"},
+			Path:        "cmd/main_test.go",
+			Language:    "go",
+			Functions:   []string{"TestFeature"},
+			Imports:     []string{"testing"},
+			ImportSites: []ImportSite{{Specifier: "testing", Line: 3}},
 		},
 	}
 	if !reflect.DeepEqual(outcome.Analyses, want) {
@@ -97,7 +99,7 @@ func TestScanForDepsOutcomeUsesGoFallbackWithoutAstGrep(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []FileAnalysis{
-		{Path: "cmd/main.go", Language: "go", Functions: []string{"main"}, Imports: []string{"example.com/lib"}},
+		{Path: "cmd/main.go", Language: "go", Functions: []string{"main"}, Imports: []string{"example.com/lib"}, ImportSites: []ImportSite{{Specifier: "example.com/lib", Line: 3}}},
 		{Path: "docs.cue", Language: "cue", Package: "docs", Imports: []string{"example.com/acme/templates"}},
 	}
 	if !reflect.DeepEqual(outcome.Analyses, want) {

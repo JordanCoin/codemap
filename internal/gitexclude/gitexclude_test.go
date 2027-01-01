@@ -57,6 +57,8 @@ func TestStateIgnoreHidesLegacyLeftoversAndLeavesExclude(t *testing.T) {
 		filepath.Join(stateDir, "state.json"):                         "{}",
 		filepath.Join(root, ".codemap", "agent_edits.jsonl"):          "{}",
 		filepath.Join(root, ".codemap", "config.json"):                "{}",
+		filepath.Join(root, ".codemap", "boundaries.json"):            "{}",
+		filepath.Join(root, ".codemap", "boundaries-baseline.json"):   "{}",
 		filepath.Join(root, ".codemap", "skills", "mine", "SKILL.md"): "x",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -67,7 +69,7 @@ func TestStateIgnoreHidesLegacyLeftoversAndLeavesExclude(t *testing.T) {
 		}
 	}
 	status := gitRun(t, root, "status", "--porcelain", "--untracked-files=all")
-	for _, want := range []string{".codemap/.gitignore", ".codemap/config.json", ".codemap/skills/mine/SKILL.md"} {
+	for _, want := range []string{".codemap/.gitignore", ".codemap/boundaries-baseline.json", ".codemap/boundaries.json", ".codemap/config.json", ".codemap/skills/mine/SKILL.md"} {
 		if !strings.Contains(status, want) {
 			t.Fatalf("git status should offer %s for commit:\n%s", want, status)
 		}
@@ -120,5 +122,17 @@ func TestTrackedStateFiles(t *testing.T) {
 	}
 	if len(files) != 2 {
 		t.Fatalf("tracked = %v, want 2 entries", files)
+	}
+}
+
+func TestCheckIgnoredReadsNegatedRules(t *testing.T) {
+	clone := freshClone(t)
+	if err := os.WriteFile(filepath.Join(clone, ".gitignore"), []byte(".codemap/*\n!.codemap/boundaries.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{".codemap/boundaries.json": false, ".codemap/state.json": true, "main.go": false} {
+		if got, rule, err := CheckIgnored(clone, path); err != nil || got != want {
+			t.Errorf("%s: ignored = %v (%s), %v; want %v", path, got, rule, err, want)
+		}
 	}
 }

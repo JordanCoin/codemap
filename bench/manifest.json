@@ -427,6 +427,25 @@
      "solution": "Files.slnx",
      "source_files": 1242,
      "truth_unavailable": "Windows only: the build runs cswinrt.exe and the XAML compiler"
+    },
+    {
+     "repo": "ShareX/ShareX",
+     "url": "https://github.com/ShareX/ShareX",
+     "sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4",
+     "slug": "ShareX__ShareX",
+     "solution": "ShareX.sln",
+     "source_files": 1777,
+     "chosen": "by hand on 2026-12-31, after the resolver was written",
+     "truth_unavailable": "needs the 12.2.1-sharex.1 Avalonia packages, which are published on no feed; ShareX builds them from its own fork, and that was not done"
+    },
+    {
+     "repo": "KnifeLemon/Filee",
+     "url": "https://github.com/KnifeLemon/Filee",
+     "sha": "992450ee54d3f5cc59d399ebf2650e664587ffab",
+     "slug": "KnifeLemon__Filee",
+     "solution": "Filee.slnx",
+     "source_files": 1770,
+     "chosen": "by hand on 2026-12-31, after the resolver was written"
     }
    ]
   },

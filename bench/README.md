@@ -1,5 +1,7 @@
 # Import-accuracy benchmark
 
+Whether codemap saves an agent tokens is measured separately, in [agent/](agent/README.md). Speed, and whether hooks print anything, on 44 repositories is in [speed/](speed/README.md).
+
 Measures how well a released `codemap` binary recovers file-to-file import edges, against truth produced by each language's own toolchain. One command, pinned inputs, full census, pre-registered repositories.
 
 ```bash
@@ -103,11 +105,16 @@ Truth comes from Roslyn, built in a container: see [truth/roslyn/README.md](trut
 `run.sh` does not run C# yet. `results/v4.9.0-csharp.md` is the baseline before
 type-name resolution; `results/csharp-resolver.md` is the first resolver and
 `results/csharp-roslyn.md` the `CODEMAP_TRY_ROSLYN=true` mode, both built
-from source, with misses grouped by cause. The resolver was tuned on the fixture, Polly and MediatR, and the
-held-out repositories were scored after tuning stopped.
+from source, with misses grouped by cause. The resolver was first tuned on the
+fixture, Polly and MediatR. The rule that standard .NET method names link no
+extension method was then chosen by comparing variants on every scored
+repository, held-out ones included.
 
-The held-out set has two parts: NSwag, DevToys and testcontainers-dotnet, chosen
+The held-out set has three parts: NSwag, DevToys and testcontainers-dotnet, chosen
 by hand, and jellyfin, PowerShell and Files, chosen on 2026-12-30 by
 `python3 -P bench/select_csharp.py` from `selection/search-csharp.json` (the
 rule is in its docstring and in the manifest, with the screen log). Files builds
 only on Windows, so its truth is unavailable.
+ShareX and Filee were added by hand on 2026-12-31, after the resolver was
+written. ShareX needs Avalonia packages that no feed publishes, so its truth is
+unavailable.

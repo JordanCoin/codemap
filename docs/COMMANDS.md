@@ -10,6 +10,10 @@ codemap --importers f  # who imports a file
 codemap blast-radius   # review bundle: diff + deps + importers
 codemap collide        # rank open PRs by shared-file merge-order hazard
 codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
+codemap layers         # layers the paths encode, and the imports between them (docs/BOUNDARIES.md)
+codemap session        # prototype: map one agent session onto the repository
+codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import or symbol
+codemap comments       # comments that name a workaround or sit next to a banned symbol; --diff for added ones
 codemap handoff .      # save layered handoff for cross-agent continuation
 codemap context        # machine-readable project context JSON
 codemap doctor         # validate agent integrations
@@ -52,11 +56,11 @@ subdirectory; relative setup paths resolve from the project root.
 |------|-------------|
 | `-C, --project-root <dir>` | Operate on exactly `<dir>` (may be a subdirectory of a repository; storage and config discovery still walk up to the git root) |
 | `--setup-root <repo>` | Explicitly reuse policy and runtime state from `<repo>/.codemap` |
-| `--depth, -d <n>` | Limit tree depth (0 = unlimited) |
+| `--depth, -d <n>` | Tree depth, `0` = everything, any size. Without it the config `depth` applies, and piped or captured output is [cut to 28,000 bytes](#large-repos) |
 | `--only <exts>` | Only include files with these extensions |
 | `--exclude <patterns>` | Exclude files matching patterns |
 | `--max-files <n>` | Scan bound: files kept by the tree, and the largest repo a dependency scan runs on (default 100000, or config `max_files`; `-1` = unbounded). Above it the output says `bounded: scanned N of M files` instead of presenting a prefix as the repo |
-| `--diff` | Show files changed vs main branch |
+| `--diff` | Show files changed vs main, or vs the repository's default branch when there is no `main` |
 | `--ref <branch>` | Branch to compare against (with `--diff`) |
 | `--include-untracked` | With `--diff --ref`: also list untracked files |
 | `--deps` | Dependency flow mode |
@@ -71,13 +75,37 @@ subdirectory; relative setup paths resolve from the project root.
 | `--ecosystem <provider>` | Filter topology by provider |
 | `--skyline` | City skyline visualization |
 | `--animate` | Animate the skyline (with `--skyline`) |
-| `--json` | Output JSON |
+| `--json` | Output JSON (with the tree, `--diff`, `--deps`, `--importers`, `--file`, `--hubs`, `--hotspots` and topology modes) |
 | `--debug` | Show scanner and path diagnostics |
 | `--color <mode>` | `auto` (default): ANSI colour only when stdout is a terminal and `NO_COLOR` is unset; `always` keeps colour when piping into `less -R`; `never` turns it off |
 
-> Flags come before the path/URL: `codemap --json github.com/user/repo`
+> Flags can come before or after the path/URL: `codemap . --deps` and `codemap --deps .` are the same
 
 **Pattern matching** needs no quotes: `.png` matches any `.png` file, `Fonts` matches any `/Fonts/` directory, `*Test*` is a glob.
+
+## Large repos
+
+Four or more sibling directories holding the same file names print once, with
+every directory named (up to 600 bytes of names, then a count):
+
+```
+├── locale/ (270 files, 3.0MB)
+│   ├── 8 directories, same file names in each: de_CH, en_CA, en_IE, es_NI, es_PR, fr_BE, fr_CA, fr_CH (16 files, 8.7KB)
+│   │   └── __init__.py  formats.py
+```
+
+A directory that holds a hub or is untracked always keeps its own line. Sizes and
+line counts inside a folded entry are left out because they differ per directory.
+
+When output is piped or captured, as it is for an agent, and no `--depth` is
+given, `codemap .` also stays under 28,000 bytes. It gives up the insides of tests
+directories first, then depth, and uses the space left to open the smallest closed
+directories. The hub list stays whole and the last line says what was cut. A
+terminal gets the uncut tree; `--depth 0` lifts the limit anywhere, for example in
+`codemap --depth 0 . > tree.txt`.
+
+Folding and the limit only shape the printed tree. `only` and `exclude` in
+[the config](CONFIG.md) are different: they remove files from every command.
 
 ## Modes
 
@@ -96,8 +124,18 @@ codemap --diff --ref develop
 │   └── (new) auth.go         ✎ handlers.go (+45 -12)
 └── ✎ main.go (+29 -3)
 
-⚠ handlers.go is used by 3 other files
+⚠ api/handlers.go is used by 3 other files
+Renamed (1): api/util.go -> api/helpers.go
+Deleted (1): api/legacy.go
+Not shown: 1 changed, ignored or left out by only/exclude (git diff --stat main)
+Impact coverage: complete
 ```
+
+The importer counts come from the same graph as `--importers`; a multi-file Go
+package gets one row (`api/`). `--json` carries the same facts as `renamed_from`
+(per file), `deleted`, `changed_not_scanned`, `impact`, `coverage_status` and
+`coverage_notes`, and prints an object with an empty `files` when nothing changed.
+A `--ref` that starts with `-` is rejected.
 
 ### Dependency flow
 
@@ -145,6 +183,43 @@ codemap blast-radius --json --ref main .
 codemap blast-radius --text --ref main .
 ```
 
+It lists every file outside the diff that imports a changed file, one path each:
+
+```
+- 2 files depend on changed file `pkg/math/math.go`:
+  - `internal/service/service.go`
+  - `internal/worker/worker.go`
+```
+
+The list does not count toward `--max-total-chars` unless you set that flag, or
+`CODEMAP_BLAST_MAX_TOTAL_CHARS`, yourself. `--max-affected N` caps the list at N
+files. Either cut states how many affected files it left out.
+In `--json`, `impacted_outside_diff` holds one entry per affected and changed
+file pair.
+
+### Session map (prototype)
+
+What one agent session did to this repository, for an agent that lost the thread or a person checking on several:
+
+```bash
+codemap session                 # this session inside Claude Code or Codex, else the newest that touched the repo (Cursor too)
+codemap session --list          # the sessions to choose from
+codemap session --id 1382adcc   # one of them
+codemap session --ref main      # no transcript: map the git changes instead, for any other agent
+```
+
+It reads the transcripts Claude Code, Codex and Cursor keep on this machine, sub-agents included, and sends nothing. It prints:
+
+- the files each agent edited, when, and in which worktree
+- files one agent looked at and another changed while the first was still working
+- files edited in more than one worktree whose copies differ now
+- files changed on disk that no recorded edit explains
+- files nobody edited that use a name the edits touched, and whether anyone opened them; a session with more than 20 edited files is judged by the 20 edited last
+
+A transcript records tool calls, not attention. "No record of anyone opening it" means no read tool call and no `cat`, `sed`, `head` or similar command named the file; a script could still have read it. Tool calls codemap cannot interpret are counted on a `Not seen` line. A shared name is a place to look, not a proven break. The transcript formats are not documented as stable, and the output will change.
+
+Cursor records less than the others: not whether an edit succeeded, and a time only on the user's messages. An edit in its map is one the agent asked for, a time marked `~` is that of the message it was working on, and a file is listed as out of date only when the order is certain. Compactions are not recorded.
+
 ### Hotspots
 
 Which files carry the most size and the most connections, top 10:
@@ -172,6 +247,26 @@ Files are ranked by lines x max(fan-out, 1). A count codemap does not have is le
 | | `score` | The rank value |
 
 Test files, ignored directories and gitignored files are skipped. The JSON also has `total_files`, `uncounted_files` (binary, unreadable or over 2MB), `coverage_status` and `coverage_notes`.
+
+### Layers, check and comments
+
+```bash
+codemap layers             # directories and filename roles (.client, .server), with imports between them
+codemap layers --suggest   # draft .codemap/boundaries.json on stdout
+codemap check              # enforce it: exit 0 no violation, 1 violation, 2 could not evaluate
+codemap check --diff       # only violations this branch added (merge base with main, or --ref)
+codemap check --strict     # also exit 2 when an import edge is missing or a file was not checked
+codemap check --baseline write   # record old violations so only NEW ones fail; prune drops fixed ones
+codemap check --debt       # the recorded ones, most imported file first
+codemap check --explain X  # a rule by id, or the rules that cover file X; checks nothing
+```
+
+```bash
+codemap comments           # comment counts, workaround markers, comments next to a symbol check bans
+codemap comments --diff    # only lines this branch added
+```
+
+All three take `--json`. Rules, exit codes, CI and limits: [BOUNDARIES.md](BOUNDARIES.md).
 
 ### Skyline
 

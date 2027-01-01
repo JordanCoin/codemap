@@ -74,3 +74,50 @@ delegate Task<T> Run<T>(T x);`
 		t.Fatalf("delegate declarations = %v", ix.types)
 	}
 }
+
+// Searches that start over at each token stop after csharpLookahead tokens.
+// Without that, parsing took time quadratic in the input (#329 review). This
+// checks where they stop, not seconds, which vary too much between machines.
+func TestCSharpSearchesStopAtLookahead(t *testing.T) {
+	parse := func(src string) *csharpIndex {
+		ix := &csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
+		ix.parse("A.cs", []byte(src))
+		return ix
+	}
+	list := func(n int) string { return "<" + strings.Repeat("T,", n-1) + "T>" }
+	for name, found := range map[string]func(n int) bool{
+		"type arguments": func(n int) bool {
+			return csharpArity(csharpToken.FindAllString(list(n), -1), 0) == n
+		},
+		"delegate name": func(n int) bool {
+			return len(parse("delegate " + strings.Repeat("a ", n) + "Run(int x);").types["Run"]) == 1
+		},
+		"type parameters before a name": func(n int) bool {
+			return len(parse("static class C { void Ext" + list(n) + "(this int x) {} }").extensions["Ext"]) == 1
+		},
+		"qualified name": func(n int) bool {
+			namespace := strings.Repeat("N.", n-1) + "N"
+			ix := csharpIndex{types: map[string][]csharpType{"T": {{namespace: namespace, path: "T.cs"}}}}
+			return ix.references(ix.parse("A.cs", []byte("class A : "+namespace+".T {}")), nil)["T.cs"]
+		},
+	} {
+		if !found(10) {
+			t.Errorf("%s: a short one was not read", name)
+		}
+		if found(csharpLookahead + 10) {
+			t.Errorf("%s: read past %d tokens", name, csharpLookahead)
+		}
+	}
+}
+
+// A .NET call such as Count() must not link a same-named extension method.
+func TestCSharpStandardMethodNamesLinkNoExtension(t *testing.T) {
+	ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
+	ix.parse("Ext.cs", []byte("namespace A; static class Ext { public static int Count(this int x) => x; public static int Twice(this int x) => x; }"))
+	for call, linked := range map[string]bool{"Count": false, "Twice": true} {
+		caller := ix.parse("B.cs", []byte("namespace A; class B { int M(int y) => y."+call+"(); }"))
+		if got := ix.references(caller, nil)["Ext.cs"]; got != linked {
+			t.Errorf("%s: linked = %v, want %v", call, got, linked)
+		}
+	}
+}

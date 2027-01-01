@@ -100,11 +100,12 @@ func stubStandInDaemon(t *testing.T, newChild func(absRoot string) *exec.Cmd) (s
 }
 
 // helperDaemon is the test binary as a stand-in daemon: one process whose
-// argv ends in "watch daemon <root>", so killing it leaves nothing behind.
-func helperDaemon(publishAfter time.Duration) func(string) *exec.Cmd {
+// argv ends in "watch daemon <root>", so killing it leaves nothing behind. It
+// reports ready once the file release exists, or at once when release is "".
+func helperDaemon(release string) func(string) *exec.Cmd {
 	return func(absRoot string) *exec.Cmd {
 		cmd := exec.Command(os.Args[0], "-test.run=TestMainWatchHelperProcess", "--", "watch", "daemon", absRoot)
-		cmd.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH_AFTER="+publishAfter.String())
+		cmd.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH=1", "CODEMAP_MAIN_WATCH_HELPER_RELEASE="+release)
 		return cmd
 	}
 }
@@ -113,8 +114,10 @@ func helperDaemon(publishAfter time.Duration) func(string) *exec.Cmd {
 // `watch start` keeps it. Its late publish hits a pipe nobody reads, and it
 // must survive that.
 func TestRunWatchStartKeepsDaemonStillBuilding(t *testing.T) {
-	const publishAfter = 400 * time.Millisecond
-	root, _ := stubStandInDaemon(t, helperDaemon(publishAfter))
+	// A file, not a delay: on a loaded machine `watch start` can take longer to
+	// begin waiting than any fixed build time.
+	release := filepath.Join(t.TempDir(), "release")
+	root, _ := stubStandInDaemon(t, helperDaemon(release))
 	watchReadinessTimeout = 100 * time.Millisecond
 
 	var err error
@@ -125,7 +128,17 @@ func TestRunWatchStartKeepsDaemonStillBuilding(t *testing.T) {
 	if !strings.Contains(out, "still building") {
 		t.Fatalf("watch start output = %q, want a still-building line", out)
 	}
-	time.Sleep(publishAfter + 300*time.Millisecond)
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(release + ".published"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon did not survive its late publish")
+		}
+	}
 	out, _ = captureMainStreams(t, func() { err = runWatchSubcommand("start", root) })
 	if err != nil || !strings.Contains(out, "already running") {
 		t.Fatalf("second watch start = %v %q, want the kept daemon alive after its late publish", err, out)
@@ -139,7 +152,7 @@ func TestRunWatchStartPassesNoReadinessPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("readiness is a handle, not a descriptor, on Windows")
 	}
-	root, child := stubStandInDaemon(t, helperDaemon(0))
+	root, child := stubStandInDaemon(t, helperDaemon(""))
 	var err error
 	captureMainStreams(t, func() { err = runWatchSubcommand("start", root) })
 	if err != nil {

@@ -131,6 +131,8 @@ and managed MCP definitions created while it is active retain it automatically.
 
 `get_structure`, `get_diff`, `get_importers`, `get_dependencies`, and `get_handoff` declare an `OutputSchema` and return typed structured content alongside the text response, so callers get parseable results instead of prose.
 
+Every tool except `get_handoff` (which writes files with `save=true`), `start_watch` and `stop_watch` carries the `readOnlyHint` annotation, so a client can run it in parallel or without a prompt.
+
 ### Project Analysis
 
 | Tool | Description |

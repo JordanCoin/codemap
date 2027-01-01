@@ -1,7 +1,6 @@
 package scanner
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -21,19 +20,26 @@ import (
 // FileGraph represents internal file-to-file dependencies within a project
 type FileGraph struct {
 	Root        string              // project root
-	Module      string              // go module name (e.g., "codemap")
+	Module      string              // module path of the root go.mod, "" without one
 	Imports     map[string][]string // file -> files it imports
 	Importers   map[string][]string // file -> files that import it
 	Packages    map[string][]string // package path -> files in that package
 	PathAliases map[string][]string // TS/JS path aliases from tsconfig.json (e.g., "@modules/*" -> ["src/modules/*"])
 	BaseURL     string              // TS/JS baseUrl from tsconfig.json
 	Coverage    GraphCoverage
+	// Sites is, per file, its import statements, including the ones that
+	// resolved to no project file (no Targets). An edge with no site (Rust,
+	// Swift, CUE, or a graph rebuilt from a cache) has no known line, which is
+	// not line 0.
+	Sites map[string][]ResolvedImport
 	// KnownFiles is every file this graph actually scanned (post filters),
 	// keyed by slash-separated path relative to Root. A path absent here was
 	// never indexed at all — e.g. it lives under an excluded or hidden
 	// directory — which is a distinct, worse state than "indexed and found
 	// to have zero importers": see Indexed.
 	KnownFiles map[string]bool
+
+	goModules goModuleSet // every go.mod in the project, the root's included
 }
 
 // Indexed reports whether path (slash-separated, relative to fg.Root) was
@@ -114,6 +120,8 @@ type fileIndex struct {
 	bySuffix    []string            // paths ordered by suffix for nested lookup
 	byDir       map[string][]string // directory -> files in it
 	goPkgs      map[string][]string // Go package path -> files
+	goDirs      map[string][]string // directory -> its non-test Go files
+	goModules   goModuleSet
 	cueModules  []cueModuleInfo
 	cuePackages map[string]string
 	// bashAssigned is filled on first use by bashAssignedVariables.
@@ -191,6 +199,7 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 		Imports:   make(map[string][]string),
 		Importers: make(map[string][]string),
 		Packages:  make(map[string][]string),
+		Sites:     make(map[string][]ResolvedImport),
 	}
 	hasCargoSource := false
 	for _, source := range sources {
@@ -199,9 +208,6 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 			hasCargoSource = true
 		}
 	}
-
-	// Detect module name from go.mod (for Go import resolution)
-	fg.Module = detectModule(absRoot)
 
 	analysisLanguages := inspectAnalysisLanguages(analyses)
 	useJSWorkspace := analysisLanguages.hasJS
@@ -263,10 +269,13 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 	}
 
 	// Build file index for fast fuzzy matching
-	idx, err := buildFileIndexContext(ctx, files, fg.Module, absRoot, filters)
+	goModules := detectGoModules(absRoot, files)
+	idx, err := buildFileIndexContext(ctx, files, goModules, absRoot, filters)
 	if err != nil {
 		return nil, err
 	}
+	fg.goModules = idx.goModules
+	fg.Module = idx.goModules.byDir[""].path
 	if len(filters.Only) > 0 {
 		idx.unfilteredFiles = func() ([]FileInfo, error) {
 			return ScanFiles(ctx, root, gitCache, nil, filters.Exclude)
@@ -328,6 +337,7 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 			return nil, err
 		}
 		var resolvedImports []string
+		sites := firstImportSites(a.ImportSites)
 
 		if a.Language == "rust" {
 			resolvedImports = resolveRustReferences(absRoot, a, idx, rustWorkspace)
@@ -357,7 +367,7 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 					resolved, found = resolvePythonMember(imp, a.Path, idx)
 				} else {
 					resolved = fuzzyResolveWithWorkspace(
-						spelled, a.Path, idx, fg.Module, fg.PathAliases, fg.BaseURL, jsResolver, dartResolver,
+						spelled, a.Path, idx, fg.PathAliases, fg.BaseURL, jsResolver, dartResolver,
 					)
 					found = len(resolved) > 0 || sourceLanguage == "python" && idx.pythonNamespacePackage(imp, pythonFromDir(a.Path))
 				}
@@ -378,6 +388,10 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 				// Text renderers that need package granularity collapse these
 				// edges themselves; the graph keeps the file edges.
 				resolvedImports = append(resolvedImports, resolved...)
+				if site, ok := sites[imp]; ok {
+					from := keyPath(a.Path)
+					fg.Sites[from] = append(fg.Sites[from], ResolvedImport{ImportSite: site, Targets: resolved})
+				}
 			}
 		}
 
@@ -388,7 +402,7 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 		}
 	}
 	batsReached := resolveBatsHelperLoads(analyses, fg, func(imp, from string) []string {
-		return fuzzyResolveWithWorkspace(imp, from, idx, fg.Module, fg.PathAliases, fg.BaseURL, jsResolver, dartResolver)
+		return fuzzyResolveWithWorkspace(imp, from, idx, fg.PathAliases, fg.BaseURL, jsResolver, dartResolver)
 	})
 	for key, imports := range fg.Imports {
 		for _, imported := range imports {
@@ -410,6 +424,9 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 	}
 	fg.Coverage.Issues = append(fg.Coverage.Issues, unresolved.issues...)
 	if CoverageFromSources(fg.Coverage.Sources).Status != analysis.CoverageUnavailable {
+		if source, missing := goOutsideModuleSource(analyses, idx); missing {
+			fg.Coverage.AddSource(source)
+		}
 		for _, source := range missingEdgeSources(absRoot, files, unresolved.phpUnresolvedUse, idx, batsReached) {
 			fg.Coverage.AddSource(source)
 		}
@@ -437,6 +454,34 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 	}
 	fg.sortEdges()
 	return fg, nil
+}
+
+// firstImportSites keeps the first site of each specifier. One specifier can be
+// imported twice, once for types; it is type-only when every site is, and a
+// site that runs code wins the line.
+func firstImportSites(sites []ImportSite) map[string]ImportSite {
+	first := make(map[string]ImportSite, len(sites))
+	for _, site := range sites {
+		if seen, ok := first[site.Specifier]; !ok || seen.TypeOnly && !site.TypeOnly || seen.TypeOnly == site.TypeOnly && site.Line < seen.Line {
+			first[site.Specifier] = site
+		}
+	}
+	return first
+}
+
+// EdgeSites maps each file that file imports to the statement that imports it.
+// Targets with no recorded statement are absent.
+func (fg *FileGraph) EdgeSites(file string) map[string]ImportSite {
+	edges := make(map[string]ImportSite)
+	for _, imported := range fg.Sites[file] {
+		for _, target := range imported.Targets {
+			target = keyPath(target)
+			if seen, ok := edges[target]; !ok || seen.TypeOnly && !imported.TypeOnly || seen.TypeOnly == imported.TypeOnly && imported.Line < seen.Line {
+				edges[target] = imported.ImportSite
+			}
+		}
+	}
+	return edges
 }
 
 // swiftIdentifier matches one identifier token; type references in Swift are
@@ -729,22 +774,24 @@ func inspectAnalysisLanguages(analyses []FileAnalysis) analysisLanguageInventory
 // no project root behind it (callers pass bare FileInfo values, often in
 // tests), so the on-disk fallback in tryExactMatch stays disabled; use
 // buildFileIndexContext directly to enable it.
-func buildFileIndex(files []FileInfo, goModule string) *fileIndex {
-	idx, _ := buildFileIndexContext(context.Background(), files, goModule, "", Filters{})
+func buildFileIndex(files []FileInfo, rootModule string) *fileIndex {
+	idx, _ := buildFileIndexContext(context.Background(), files, []goModule{{path: rootModule}}, "", Filters{})
 	return idx
 }
 
-func buildFileIndexContext(ctx context.Context, files []FileInfo, goModule string, absRoot string, filters Filters) (*fileIndex, error) {
+func buildFileIndexContext(ctx context.Context, files []FileInfo, goModules []goModule, absRoot string, filters Filters) (*fileIndex, error) {
 	directoryHint := min(len(files), 1024)
 	idx := &fileIndex{
 		byExact:  make(map[string]uint32, len(files)),
 		bySuffix: make([]string, 0, len(files)),
 		byDir:    make(map[string][]string, directoryHint),
 		goPkgs:   make(map[string][]string, directoryHint),
+		goDirs:   make(map[string][]string, directoryHint),
 		absRoot:  absRoot,
 		filters:  filters,
+
+		goModules: newGoModuleSet(goModules),
 	}
-	goPackagePaths := make(map[string]string, directoryHint)
 
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
@@ -762,19 +809,15 @@ func buildFileIndexContext(ctx context.Context, files []FileInfo, goModule strin
 		idx.byExact[path]++
 		idx.bySuffix = append(idx.bySuffix, path)
 
-		// Go package index. Import paths always use forward slashes, so the
-		// key must be slash-normalized or lookups fail on Windows.
-		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") && goModule != "" {
-			pkgPath := goModule
-			if dir != "" {
-				var ok bool
-				pkgPath, ok = goPackagePaths[dir]
-				if !ok {
-					pkgPath = goModule + "/" + filepath.ToSlash(dir)
-					goPackagePaths[dir] = pkgPath
-				}
-			}
-			idx.goPkgs[pkgPath] = append(idx.goPkgs[pkgPath], path)
+		// A Go package is the non-test files of one directory.
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			idx.goDirs[dir] = append(idx.goDirs[dir], path)
+		}
+	}
+	for dir, packageFiles := range idx.goDirs {
+		if module, ok := idx.goModules.owner(dir); ok {
+			importPath := module.importPath(dir)
+			idx.goPkgs[importPath] = append(idx.goPkgs[importPath], packageFiles...)
 		}
 	}
 	sort.Slice(idx.bySuffix, func(i, j int) bool {
@@ -871,14 +914,15 @@ func (idx *fileIndex) suffixMatches(suffix string) []string {
 }
 
 // fuzzyResolve converts an import path to compatible local file paths.
-func fuzzyResolve(imp, fromFile string, idx *fileIndex, goModule string, pathAliases map[string][]string, baseURL string) []string {
-	return fuzzyResolveWithWorkspace(imp, fromFile, idx, goModule, pathAliases, baseURL, nil, nil)
+func fuzzyResolve(imp, fromFile string, idx *fileIndex, rootModule string, pathAliases map[string][]string, baseURL string) []string {
+	scoped := *idx
+	scoped.goModules = newGoModuleSet([]goModule{{path: rootModule}})
+	return fuzzyResolveWithWorkspace(imp, fromFile, &scoped, pathAliases, baseURL, nil, nil)
 }
 
 func fuzzyResolveWithWorkspace(
 	imp, fromFile string,
 	idx *fileIndex,
-	goModule string,
 	pathAliases map[string][]string,
 	baseURL string,
 	jsResolver *jsWorkspaceResolver,
@@ -899,10 +943,7 @@ func fuzzyResolveWithWorkspace(
 		if strings.HasPrefix(imp, ".") {
 			return resolveRelative(imp, fromDir, idx, sourceLanguage)
 		}
-		if !isLocalGoImport(imp, goModule) {
-			return nil
-		}
-		return idx.goPkgs[strings.Trim(imp, "\"'`")]
+		return idx.goModules.resolve(strings.Trim(imp, "\"'`"), fromFile, idx.goDirs)
 	}
 	if sourceLanguage == "dart" {
 		return dartResolver.resolve(imp, fromFile, idx)
@@ -1326,14 +1367,6 @@ func resolveCUEPackage(files []string, packages map[string]string, selector stri
 		}
 	}
 	return resolved
-}
-
-func isLocalGoImport(imp, module string) bool {
-	if module == "" {
-		return false
-	}
-	imp = strings.Trim(imp, "\"'`")
-	return imp == module || strings.HasPrefix(imp, module+"/")
 }
 
 // normalizeImport converts various import syntaxes to a path-like format
@@ -1799,25 +1832,6 @@ func isJavaScriptLanguage(language string) bool {
 	return language == "javascript" || language == "typescript"
 }
 
-// detectModule reads go.mod to find the module name
-func detectModule(root string) string {
-	modFile := filepath.Join(root, "go.mod")
-	f, err := os.Open(modFile)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "module ") {
-			return strings.TrimPrefix(line, "module ")
-		}
-	}
-	return ""
-}
-
 // HubThreshold is the number of non-test importers at which a file counts as
 // a hub.
 const HubThreshold = 3
@@ -1879,21 +1893,32 @@ func (fg *FileGraph) SharedGoPackage(path string) (string, bool) {
 // resolved Go imports at package granularity: the package's import path and
 // its non-test files, which include path itself unless path is a _test.go
 // file (one lives in the package but is never an import target, so it is
-// absent from Packages). ok is false for a non-Go file, for a graph with no
+// absent from Packages). ok is false for a non-Go file, for one outside every
 // go.mod, and for a directory the index never saw.
 func (fg *FileGraph) GoPackage(path string) (importPath string, files []string, ok bool) {
-	if fg == nil || fg.Module == "" || len(fg.Packages) == 0 {
+	if fg == nil || len(fg.Packages) == 0 {
 		return "", nil, false
 	}
 	if !strings.EqualFold(filepath.Ext(path), ".go") {
 		return "", nil, false
 	}
-	importPath = fg.Module
-	if dir := pathpkg.Dir(filepath.ToSlash(path)); dir != "" && dir != "." {
-		importPath += "/" + dir
+	dir := fileDir(path)
+	module, owned := fg.goModules.owner(dir)
+	if len(fg.goModules.byDir) == 0 && fg.Module != "" {
+		// A graph assembled by hand has only the root module's name.
+		module, owned = goModule{path: fg.Module}, true
 	}
-	files, ok = fg.Packages[importPath]
-	if !ok {
+	if !owned {
+		return "", nil, false
+	}
+	importPath = module.importPath(dir)
+	// Two modules may declare one path, so keep to this directory's files.
+	for _, file := range fg.Packages[importPath] {
+		if fileDir(file) == dir {
+			files = append(files, file)
+		}
+	}
+	if len(files) == 0 {
 		return "", nil, false
 	}
 	return importPath, files, true
