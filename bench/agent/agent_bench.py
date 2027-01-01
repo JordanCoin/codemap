@@ -9,6 +9,7 @@ See README.md in this directory for the method and its limits.
 """
 import argparse
 import concurrent.futures
+from decimal import Decimal
 import json
 import math
 import os
@@ -141,14 +142,19 @@ def claude_args(task, arm, args):
 def run_one(job, args, sources, repos, out):
     task, arm, rep = job
     run_dir = out / f"{task['id']}.{arm}.{rep}"
-    if (run_dir / "score.json").exists():
-        return json.loads((run_dir / "score.json").read_text())
+    # Resume is handled before admission. A partial attempt may have incurred
+    # usage even without a terminal receipt. Never delete or retry it here.
     if run_dir.exists():
-        shutil.rmtree(run_dir)
+        raise RuntimeError(f"Existing attempt preserved: {run_dir}")
     run_dir.mkdir(parents=True)
     work = run_dir / "work" / task["repo"]
     env = arm_env(arm, run_dir, args.codemap)
-    make_workspace(repos[task["repo"]], sources[task["repo"]], arm, work, args.codemap, env)
+    try:
+        make_workspace(repos[task["repo"]], sources[task["repo"]], arm, work, args.codemap, env)
+    except BaseException:
+        # The agent never started, so there is no usage to preserve.
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise
     started = time.time()
     timed_out = False
     try:
@@ -161,10 +167,11 @@ def run_one(job, args, sources, repos, out):
         if arm == "codemap":
             sh([args.codemap, "watch", "stop"], cwd=work, env=env, timeout=60, check=False)
     meta = {"task": task["id"], "kind": task["kind"], "arm": arm, "rep": rep, "model": args.model,
-            "seconds": round(time.time() - started, 1), "timed_out": timed_out}
+            "seconds": round(time.time() - started, 1), "timed_out": timed_out,
+            "max_run_usd": args.max_run_usd}
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
     score = score_run(run_dir, task, work)
-    if not args.keep_work:
+    if not args.keep_work and charge(score) is not None:
         shutil.rmtree(run_dir / "work")
     return score
 
@@ -183,6 +190,33 @@ def read_transcript(path):
 
 def context_of(usage):
     return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
+def nonnegative_cost(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and value >= 0 and value < math.inf)
+
+
+def charge(s):
+    """What a run counts against the total budget. A run killed at its time
+    limit has no receipt, so it counts as its whole cap. None: unknown."""
+    if s["receipt_complete"]:
+        return Decimal(str(s["cost_usd"]))
+    if s["timed_out"] and nonnegative_cost(s.get("max_run_usd")):
+        return Decimal(str(max(s["max_run_usd"], s["cost_usd"] or 0)))
+    return None
+
+
+def usage_totals(result):
+    fields = {"input": "inputTokens", "cache_write": "cacheCreationInputTokens",
+              "cache_read": "cacheReadInputTokens", "output": "outputTokens"}
+    models = (result or {}).get("modelUsage")
+    if not isinstance(models, dict) or not models:
+        return None
+    if any(not isinstance(u, dict) or any(type(u.get(f)) is not int or u[f] < 0
+                                         for f in fields.values()) for u in models.values()):
+        return None
+    return {k: sum(u[f] for u in models.values()) for k, f in fields.items()}
 
 
 def measure(events):
@@ -211,17 +245,20 @@ def measure(events):
          "first_context": contexts[0] if contexts else 0, "peak_context": max(contexts, default=0),
          "map_chars": sum(len(str(e.get("output") or e.get("stdout") or "")) for e in hooks),
          "map_timed_out": any(re.search(r"session-start\W+timed out after", json.dumps(e)) for e in hooks),
-         "agent_seconds": ((result or {}).get("duration_ms") or 0) / 1000,
+         "agent_seconds": result["duration_ms"] / 1000 if (result or {}).get("duration_ms") else None,
          "denials": len((result or {}).get("permission_denials") or []),
-         "cost_usd": (result or {}).get("total_cost_usd") or 0.0}
-    totals = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
-    for u in ((result or {}).get("modelUsage") or {}).values():
-        totals["input"] += u.get("inputTokens") or 0
-        totals["cache_write"] += u.get("cacheCreationInputTokens") or 0
-        totals["cache_read"] += u.get("cacheReadInputTokens") or 0
-        totals["output"] += u.get("outputTokens") or 0
-    m.update(totals)
-    m["context_tokens"] = totals["input"] + totals["cache_write"] + totals["cache_read"]
+         "cost_usd": (result or {}).get("total_cost_usd")}
+    if not nonnegative_cost(m["cost_usd"]):
+        m["cost_usd"] = None
+    totals = usage_totals(result)
+    if totals is None and not requests and m["cost_usd"] == 0 and result.get("modelUsage") == {}:
+        # Claude Code says it made no request, as when it is not signed in.
+        totals = dict.fromkeys(("input", "cache_write", "cache_read", "output"), 0)
+    m.update(totals if totals is not None else dict.fromkeys(("input", "cache_write", "cache_read", "output")))
+    m["context_tokens"] = (totals["input"] + totals["cache_write"] + totals["cache_read"]
+                           if totals is not None else None)
+    m["receipt_complete"] = (totals is not None and m["cost_usd"] is not None
+                             and (not requests or m["context_tokens"] > 0))
     m["codemap_calls"] = sum(1 for i, b in calls.items() if i not in denied and uses_codemap(b))
     # "pending" is a server still starting when the session began.
     m["codemap_ready"] = any(s.get("name") == "codemap" and s.get("status") in ("connected", "pending")
@@ -330,6 +367,7 @@ def invalid_reason(s):
 
 METRICS = (("context_tokens", "context tokens"), ("cost_usd", "cost"), ("tool_calls", "tool calls"),
            ("output", "output tokens"), ("agent_seconds", "agent time"))
+RECEIPT_METRICS = ("context_tokens", "cost_usd", "output")
 
 
 def geomean(xs):
@@ -363,7 +401,65 @@ def change(r):
 
 
 def k(n):
-    return f"{n / 1000:.0f}k" if n >= 1000 else f"{n:.0f}"
+    return "unknown" if n is None else (f"{n / 1000:.0f}k" if n >= 1000 else f"{n:.0f}")
+
+
+def money(n):
+    return "unknown" if n is None else f"${n:.3f}"
+
+
+def comparable(groups, metric):
+    # Missing measurements are not zero, and a zero has no percent change.
+    # Withhold the metric instead of dropping the rows that lack it.
+    if metric in RECEIPT_METRICS and not all(s["receipt_complete"] for g in groups for a in ARMS for s in g[a]):
+        return False
+    return all(s[metric] is not None and s[metric] > 0 for g in groups for a in ARMS for s in g[a])
+
+
+def comparison(groups, metric):
+    return change(ratio(groups, metric)) if comparable(groups, metric) else "not comparable"
+
+
+def median_known(rows, metric):
+    return statistics.median(s[metric] for s in rows) if all(s[metric] is not None for s in rows) else None
+
+
+def planned_jobs(header):
+    """The immutable comparison slots, or None for a legacy run."""
+    jobs = header.get("planned_jobs")
+    if jobs is None:
+        return None
+    if (not isinstance(jobs, list) or not jobs or
+            any(not isinstance(j, str) or not j for j in jobs) or len(set(jobs)) != len(jobs)):
+        raise ValueError("invalid benchmark plan; reconcile the header before comparing")
+    slots = {}
+    for j in jobs:
+        parts = j.rsplit(".", 2)
+        if (len(parts) != 3 or not parts[0] or parts[1] not in ARMS
+                or not re.fullmatch(r"[1-9][0-9]*", parts[2])):
+            raise ValueError("invalid benchmark slot; reconcile the header before comparing")
+        task, arm, rep = parts
+        slots.setdefault((task, rep), set()).add(arm)
+    if any(arms != set(ARMS) for arms in slots.values()):
+        raise ValueError("unbalanced benchmark plan; reconcile the header before comparing")
+    return set(jobs)
+
+
+def comparison_coverage(scores, header):
+    expected = planned_jobs(header)
+    observed = [f"{s['task']}.{s['arm']}.{s['rep']}" for s in scores]
+    valid = {j for j, s in zip(observed, scores) if not s["invalid"]}
+    actual = set(observed)
+    missing = sorted(expected - actual) if expected is not None else None
+    unexpected = sorted(actual - expected) if expected is not None else None
+    complete = (expected is not None and not missing and not unexpected
+                and len(actual) == len(observed) and valid == expected)
+    return {"status": "complete" if complete else "unknown" if expected is None else "partial",
+            "planned": len(expected) if expected is not None else None,
+            "observed": len(observed), "valid": len(valid),
+            "missing_slots": missing, "unexpected_slots": unexpected,
+            "invalid_slots": sorted({j for j, s in zip(observed, scores) if s["invalid"]}),
+            "duplicate_slots": len(observed) - len(actual)}
 
 
 def build_report(scores, header):
@@ -372,33 +468,59 @@ def build_report(scores, header):
     for s in valid:
         by.setdefault(s["task"], {}).setdefault(s["arm"], []).append(s)
     paired = {t: a for t, a in by.items() if all(a.get(x) for x in ARMS)}
+    coverage = comparison_coverage(scores, header)
+    complete = coverage["status"] == "complete"
+    missing = [s for s in scores if not s["receipt_complete"]]
+    observed_cost = sum(s["cost_usd"] for s in scores if s["cost_usd"] is not None)
     L = [f"# Agent benchmark: {header['name']}", "",
          f"- Model: {header['model']}. Claude Code: {header['claude']}. codemap: {header['codemap']}.",
-         f"- Runs: {len(scores)}, invalid: {len(scores) - len(valid)}. Tasks compared: {len(paired)}. "
-         f"Cost: ${sum(s['cost_usd'] for s in scores):.2f} at list price.", ""]
+         f"- Runs: {len(scores)}, invalid: {len(scores) - len(valid)}. Tasks with both arms observed: {len(paired)}. "
+         f"Observed cost: ${observed_cost:.2f} at list price; "
+         f"{len(missing)} incomplete usage/cost receipts.", ""]
+    L += [f"Comparison coverage: {coverage['status']}; planned "
+          f"{coverage['planned'] if coverage['planned'] is not None else 'unknown'}, "
+          f"observed {coverage['observed']}, valid {coverage['valid']} slots.", ""]
+    if not complete:
+        L += ["Benchmark-wide comparison withheld: planned coverage is incomplete or unknown.", ""]
+        for key, label in (("missing_slots", "Missing"), ("unexpected_slots", "Unexpected"),
+                           ("invalid_slots", "Invalid")):
+            if coverage[key]:
+                L += [f"{label} slots: " + ", ".join(coverage[key]) + ".", ""]
+    if missing:
+        L += ["Observed cost is not a complete bill. Token and cost ratios are withheld wherever a compared run lacks a receipt.", ""]
     if paired:
         groups = list(paired.values())
         L += ["## Overall", "", "| Metric | With codemap | 95% interval |", "|---|---|---|"]
         for metric, label in METRICS:
+            if not complete or not comparable(groups, metric):
+                L.append(f"| {label} | not comparable | — |")
+                continue
             lo, hi = interval(groups, metric)
             L.append(f"| {label} | {change(ratio(groups, metric))} | {change(lo)} to {change(hi)} |")
         ok = {a: (sum(s["correct"] for g in groups for s in g[a]), sum(len(g[a]) for g in groups)) for a in ARMS}
-        L += ["", "Correct: " + ", ".join(f"{a} {n}/{d}" for a, (n, d) in ok.items()) + ".", ""]
+        L += ["", "Correct (paired observed runs): " + ", ".join(f"{a} {n}/{d}" for a, (n, d) in ok.items()) + ".", ""]
+        if any(sum(s["correct"] for s in g["codemap"]) * len(g["baseline"])
+               < sum(s["correct"] for s in g["baseline"]) * len(g["codemap"]) for g in groups):
+            L += ["Correctness declined on at least one paired task; do not claim a savings win.", ""]
         L += ["## By kind", "", "| Kind | Tasks | Context tokens | Cost | Correct (baseline, codemap) |", "|---|---|---|---|---|"]
         kinds = {}
         for t, g in paired.items():
             kinds.setdefault(g["baseline"][0]["kind"], []).append(g)
         for kind, gs in kinds.items():
             c = [f"{sum(s['correct'] for g in gs for s in g[a])}/{sum(len(g[a]) for g in gs)}" for a in ARMS]
-            L.append(f"| {kind} | {len(gs)} | {change(ratio(gs, 'context_tokens'))} | {change(ratio(gs, 'cost_usd'))} | {', '.join(c)} |")
-        L += ["", "## By task", "", "Medians. Start is the context of the first request: what the arm costs before any work.", "",
+            context, cost = (comparison(gs, m) if complete else "not comparable" for m in ("context_tokens", "cost_usd"))
+            L.append(f"| {kind} | {len(gs)} | {context} | {cost} | {', '.join(c)} |")
+    if by:
+        L += ["", "## By task (observed valid runs)", "", "Medians. Start is the context of the first request: what the arm costs before any work.", "",
               "| Task | Arm | Correct | Context | Start | Peak | Cost | Tool calls | codemap calls | Denied |",
               "|---|---|---|---|---|---|---|---|---|---|"]
-        for t, g in paired.items():
+        for t, g in by.items():
             for a in ARMS:
-                med = lambda key: statistics.median(s[key] for s in g[a])
+                if not g.get(a):
+                    continue
+                med = lambda key: median_known(g[a], key)
                 L.append(f"| {t} | {a} | {sum(s['correct'] for s in g[a])}/{len(g[a])} | {k(med('context_tokens'))} | "
-                         f"{k(med('first_context'))} | {k(med('peak_context'))} | ${med('cost_usd'):.3f} | "
+                         f"{k(med('first_context'))} | {k(med('peak_context'))} | {money(med('cost_usd'))} | "
                          f"{med('tool_calls'):g} | {med('codemap_calls'):g} | {med('denials'):g} |")
     wrong = [s for s in valid if not s["correct"]]
     if wrong:
@@ -410,17 +532,31 @@ def build_report(scores, header):
     invalid = [s for s in scores if s["invalid"]]
     if invalid:
         L += ["", "## Invalid runs", ""] + [f"- {s['task']} {s['arm']} {s['rep']}: {s['invalid']}" for s in invalid]
+    if missing:
+        L += ["", "## Incomplete receipts", ""] + [
+            f"- {s['task']} {s['arm']} {s['rep']}: cost {money(s['cost_usd'])}, context {k(s['context_tokens'])}"
+            for s in missing]
     return "\n".join(L) + "\n"
 
 
 def write_report(out, header, tasks):
     by_id = {t["id"]: t for t in tasks}
-    scores = [score_run(p.parent, by_id[json.loads(p.read_text())["task"]])
-              for p in sorted(out.glob("*/meta.json")) if json.loads(p.read_text())["task"] in by_id]
+    incomplete = [p.name for p in sorted(out.iterdir()) if p.is_dir() and
+                  not all((p / f).is_file() for f in ("meta.json", "score.json", "transcript.jsonl"))]
+    if incomplete:
+        raise RuntimeError("Unscored attempts preserved; reconcile before comparing: " + ", ".join(incomplete))
+    scores = []
+    for p in sorted(out.glob("*/meta.json")):
+        meta = json.loads(p.read_text())
+        if p.parent.name != f"{meta['task']}.{meta['arm']}.{meta['rep']}" or meta["task"] not in by_id:
+            raise RuntimeError(f"Cannot identify saved attempt {p.parent.name}; reconcile before comparing")
+        scores.append(score_run(p.parent, by_id[meta["task"]]))
     header = {**header, "claude": next((s["claude"] for s in scores if s.get("claude")), "unknown")}
     text = build_report(scores, header)
     (out / "report.md").write_text(text)
-    (out / "report.json").write_text(json.dumps({"schema": "codemap.agent-bench/v1", **header, "runs": scores}, indent=1))
+    (out / "report.json").write_text(json.dumps({"schema": "codemap.agent-bench/v2", **header,
+                                               "comparison_coverage": comparison_coverage(scores, header),
+                                               "runs": scores}, indent=1))
     return text
 
 
@@ -435,6 +571,76 @@ def preflight(args):
     probe = sh([args.codemap, "check"], cwd=FIXTURES.parent.parent.parent, check=False)
     if "ast-grep" in probe.stdout + probe.stderr:
         sys.exit("codemap cannot find ast-grep, so its dependency graph would be empty: " + (probe.stdout + probe.stderr).strip())
+
+
+def job_name(job):
+    task, arm, rep = job
+    return f"{task['id']}.{arm}.{rep}"
+
+
+def resume_receipts(out):
+    """Count the entire named run, including tasks omitted by a resumed filter.
+    Refuse incomplete artifacts rather than destroying them or assuming $0.
+    """
+    spent, completed, failures = Decimal(0), set(), 0
+    for path in sorted(out.iterdir()):
+        if not path.is_dir():
+            continue
+        try:
+            score = json.loads((path / "score.json").read_text())
+            meta = json.loads((path / "meta.json").read_text())
+            measured = measure(read_transcript(path / "transcript.jsonl"))
+            cost = charge({**meta, **measured})
+            if cost is None:
+                raise ValueError("missing terminal usage/cost receipt")
+            if any(meta[k] != score[k] for k in ("task", "arm", "rep")) or (
+                    path.name != f"{meta['task']}.{meta['arm']}.{meta['rep']}"):
+                raise ValueError("receipt identity mismatch")
+            spent += cost
+            completed.add(path.name)
+            failures += invalid_reason({**meta, **measured}) is not None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(f"Reconcile preserved attempt {path.name} before resuming: {exc}") from exc
+    return spent, completed, failures
+
+
+def run_budgeted(jobs, args, sources, repos, out, spent, completed, failures):
+    """Reserve each outstanding run's CLI budget. This is admission control
+    against reported estimates, not a provider-enforced spending ceiling."""
+    reserve = Decimal(str(args.max_run_usd))
+    ceiling = Decimal(str(args.max_total_usd))
+    unknown = False
+    queue = [j for j in jobs if job_name(j) not in completed]
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        pending = set()
+        while queue or pending:
+            while (queue and len(pending) < args.jobs and not unknown and failures < 2
+                   and spent + reserve * (len(pending) + 1) <= ceiling):
+                pending.add(pool.submit(run_one, queue.pop(0), args, sources, repos, out))
+            if not pending:
+                break
+            done, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+            for f in done:
+                try:
+                    s = f.result()
+                except Exception as exc:
+                    unknown = True
+                    print(f"Attempt failed; artifacts preserved, no further admission: {exc}", file=sys.stderr)
+                    continue
+                cost = charge(s)
+                if cost is None:
+                    unknown = True
+                    cost = Decimal(str(s["cost_usd"] or 0))
+                spent += cost
+                failures += s["invalid"] is not None
+                print(f"{s['task']} {s['arm']} {s['rep']}: {'correct' if s['correct'] else 'WRONG'}, "
+                      f"{k(s['context_tokens'])} context, {s['tool_calls']} calls, {money(s['cost_usd'])}, {s['seconds']:.0f}s"
+                      + (f", INVALID: {s['invalid']}" if s['invalid'] else "") + f"  [${spent:.2f} counted]", flush=True)
+    if queue:
+        reason = ("incomplete receipt; reconcile before resuming" if unknown else
+                  "two runs were invalid" if failures >= 2 else "insufficient unreserved estimated budget")
+        print(f"Stopped early, {len(queue)} runs not launched: {reason}", file=sys.stderr)
+    return spent, len(queue), unknown
 
 
 def main():
@@ -469,47 +675,50 @@ def main():
     # Arms alternate in time, so a slow or busy hour hits both.
     random.Random(20261230).shuffle(jobs)
     jobs.sort(key=lambda j: j[2])
+    if args.jobs < 1 or args.reps < 1 or not all(nonnegative_cost(v) and v > 0
+            for v in (args.max_run_usd, args.max_total_usd)):
+        ap.error("jobs, reps, and finite budgets must be positive")
     if args.cmd == "plan":
         for t, a, r in jobs:
             print(f"{t['id']} {a} {r}")
-        print(f"{len(jobs)} runs, at most ${min(len(jobs) * args.max_run_usd, args.max_total_usd + args.jobs * args.max_run_usd):.0f}")
+        print(f"{len(jobs)} runs, estimated admission budget ${min(len(jobs) * args.max_run_usd, args.max_total_usd):.2f}; not a hard provider cap")
         return
 
     preflight(args)
     version = sh([args.codemap, "--version"]).stdout.strip()
     out = HERE / "runs" / (args.name or time.strftime("%Y%m%d-%H%M%S"))
     out.mkdir(parents=True, exist_ok=True)
-    header = {"name": out.name, "model": args.model, "effort": args.effort, "codemap": version, "reps": args.reps}
+    header = {"name": out.name, "model": args.model, "effort": args.effort, "codemap": version,
+              "reps": args.reps, "planned_jobs": sorted(job_name(j) for j in jobs)}
     if (out / "header.json").exists():
         old = json.loads((out / "header.json").read_text())
         if any(old[key] != header[key] for key in ("model", "effort", "codemap")):
             sys.exit(f"{out} was run with another model, effort or codemap; use a new --name")
+        try:
+            expected = planned_jobs(old)
+        except ValueError as exc:
+            sys.exit(str(exc))
+        if expected is not None and not set(header["planned_jobs"]).issubset(expected):
+            sys.exit("Resume would expand the original benchmark plan; use its original task/repetition flags or a new --name")
+        # A filtered resume cannot shrink the comparison denominator. Legacy
+        # headers stay unknown rather than inventing a plan after seeing results.
+        header = old
+    if not (out / "header.json").exists() and any(p.is_dir() for p in out.iterdir()):
+        sys.exit(f"{out} has attempts but no header; preserve and reconcile")
+    try:
+        spent, completed, failures = resume_receipts(out)
+    except RuntimeError as exc:
+        sys.exit(str(exc))
     (out / "header.json").write_text(json.dumps(header, indent=1))
     sources = {}
     for name in {t["repo"] for t in tasks}:
         r = repos[name]
         sources[name] = FIXTURES / r["fixture"] if "fixture" in r else fetch_repo(name, r, args.cache)
 
-    spent, failures = 0.0, 0
-    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        pending, queue = set(), list(jobs)
-        while queue or pending:
-            while queue and len(pending) < args.jobs and spent < args.max_total_usd and failures < 2:
-                pending.add(pool.submit(run_one, queue.pop(0), args, sources, repos, out))
-            if not pending:
-                break
-            done, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
-            for f in done:
-                s = f.result()
-                spent += s["cost_usd"]
-                failures += s["invalid"] is not None
-                print(f"{s['task']} {s['arm']} {s['rep']}: {'correct' if s['correct'] else 'WRONG'}, "
-                      f"{k(s['context_tokens'])} context, {s['tool_calls']} calls, ${s['cost_usd']:.3f}, {s['seconds']:.0f}s"
-                      + (f", INVALID: {s['invalid']}" if s["invalid"] else "") + f"  [${spent:.2f} so far]", flush=True)
-    if queue:
-        print(f"Stopped early, {len(queue)} runs not launched: "
-              + ("two runs were invalid" if failures >= 2 else "the total budget is spent"), file=sys.stderr)
-    print(write_report(out, header, tasks))
+    _, _, unknown = run_budgeted(jobs, args, sources, repos, out, spent, completed, failures)
+    if unknown:
+        sys.exit("One or more attempts lack a complete receipt; preserved for reconciliation. No final comparison.")
+    print(write_report(out, header, load_tasks()[1]))
 
 
 if __name__ == "__main__":

@@ -64,6 +64,13 @@ jobs:
         run: go test -v -race -coverprofile=coverage.out ./...
         shell: bash
 
+      - name: Test agent benchmark without model calls
+        if: matrix.coverage
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/codemap-agent-bench" .
+          CODEMAP="$RUNNER_TEMP/codemap-agent-bench" python3 -m unittest discover -s bench/agent
+
       - name: Enforce coverage floor
         if: matrix.coverage
         run: |
