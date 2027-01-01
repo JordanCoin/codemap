@@ -928,6 +928,8 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 	// Convert map to slice and dedupe
 	var results []FileAnalysis
 	for _, a := range fileMap {
+		// ast-grep reports the matches of different rules in no fixed order.
+		slices.SortStableFunc(a.swiftDecls, func(x, y swiftDecl) int { return x.start - y.start })
 		a.Functions = dedupe(a.Functions)
 		a.Types = dedupe(a.Types)
 		a.Imports = dedupe(a.Imports)

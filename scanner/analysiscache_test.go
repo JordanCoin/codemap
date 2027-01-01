@@ -104,8 +104,14 @@ func TestAnalysisCacheGivesTheSameAnswers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, analysisCacheFile), []byte("not a cache"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if fourth := analysesByPath(t, root); !reflect.DeepEqual(third, fourth) {
-		t.Error("a damaged cache must read as none")
+	fourth := analysesByPath(t, root)
+	for path, want := range third {
+		if !reflect.DeepEqual(fourth[path], want) {
+			t.Errorf("with a damaged cache: got %#v, want %#v", fourth[path], want)
+		}
+	}
+	if len(fourth) != len(third) {
+		t.Errorf("with a damaged cache: %d files, want %d", len(fourth), len(third))
 	}
 }
 
