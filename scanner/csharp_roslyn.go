@@ -100,7 +100,8 @@ func runCSharpRoslyn(ctx context.Context, toolchain roslynToolchain, absRoot, in
 	cmd.Dir = filepath.Dir(command[len(command)-1])
 	// The server collector halves the pauses of this allocation-heavy work.
 	// .NET before 6 reads only the COMPlus_ name.
-	cmd.Env = append(os.Environ(), "DOTNET_gcServer=1", "COMPlus_gcServer=1")
+	// Profiling code to optimize it later does not pay off in so short a run.
+	cmd.Env = append(os.Environ(), "DOTNET_gcServer=1", "COMPlus_gcServer=1", "DOTNET_TieredPGO=0")
 	// Stdin stays open while codemap lives: the helper exits when it closes, so
 	// it stops even if codemap is killed, as a hook over its time limit is.
 	stdin, err := cmd.StdinPipe()
