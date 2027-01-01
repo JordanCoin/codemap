@@ -30,14 +30,14 @@
        "codemap": "codemap dev",
        "method": "daemon",
        "edges": 1952,
-       "seconds": 12.1,
+       "seconds": 9.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
         "status": "partial",
         "notes": [
          "ast-grep read only imports from 10 files with a line over 16 KiB; their functions and types are not listed (src/NSwag.AspNet.Owin/SwaggerUi/swagger-ui-bundle.js, src/NSwag.AspNet.Owin/SwaggerUi/swagger-ui-es-bundle-core.js, src/NSwag.AspNet.Owin/SwaggerUi/swagger-ui-es-bundle.js)",
-         "C# (438 files): intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+         "C# (438 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
         ],
         "issues": 0
        },
@@ -79,13 +79,13 @@
        "codemap": "codemap dev",
        "method": "daemon",
        "edges": 3877,
-       "seconds": 24.1,
+       "seconds": 15.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
         "status": "partial",
         "notes": [
-         "C# (868 files): intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+         "C# (868 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
         ],
         "issues": 0
        },
@@ -127,14 +127,14 @@
        "codemap": "codemap dev",
        "method": "daemon",
        "edges": 1718,
-       "seconds": 18.1,
+       "seconds": 15.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
         "status": "partial",
         "notes": [
          "ast-grep read only imports from 1 files with a line over 16 KiB; their functions and types are not listed (src/app/dev/DevToys.Blazor/wwwroot/js/require.js)",
-         "C# (587 files): intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+         "C# (587 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
         ],
         "issues": 0
        },
@@ -176,13 +176,13 @@
        "codemap": "codemap dev",
        "method": "daemon",
        "edges": 13660,
-       "seconds": 30.1,
+       "seconds": 21.4,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
         "status": "partial",
         "notes": [
-         "C# (2320 files): intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+         "C# (2320 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
         ],
         "issues": 0
        },
@@ -224,14 +224,14 @@
        "codemap": "codemap dev",
        "method": "daemon",
        "edges": 13379,
-       "seconds": 27.1,
+       "seconds": 21.3,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
         "status": "partial",
         "notes": [
          "Bash: source, . or load with a dynamic argument resolves only when its literal remainder names one shell file (first at tools/install-powershell.sh:153, 1 in total): search the file name before treating 0 importers as unused",
-         "C# (1277 files): intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+         "C# (1277 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
         ],
         "issues": 0
        },
@@ -258,22 +258,80 @@
       "reason": "Windows only: the build runs cswinrt.exe and the XAML compiler",
       "repo_sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9"
      }
+    },
+    {
+     "lang": "csharp",
+     "repo": "ShareX/ShareX",
+     "sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4",
+     "status": {
+      "status": "skipped",
+      "reason": "needs the 12.2.1-sharex.1 Avalonia packages, which are published on no feed; ShareX builds them from its own fork, and that was not done",
+      "repo_sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4"
+     }
+    },
+    {
+     "sources": 1768,
+     "n_truth": 11197,
+     "n_codemap": 11120,
+     "tp": 11120,
+     "fn": 77,
+     "fp": 0,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.993123157988747,
+      0.9914142706358685,
+      0.9944938006942418
+     ],
+     "precision": [
+      1.0,
+      0.9996546643625319,
+      1.0
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 11120,
+       "seconds": 27.4,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (1768 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 1909,
+       "file_count": 2069,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "KnifeLemon/Filee",
+     "sha": "992450ee54d3f5cc59d399ebf2650e664587ffab",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "992450ee54d3f5cc59d399ebf2650e664587ffab"
+     }
     }
    ],
    "pooled": {
     "csharp": {
-     "n_truth": 32424,
-     "n_codemap": 31839,
-     "tp": 31439,
+     "n_truth": 43621,
+     "n_codemap": 42959,
+     "tp": 42559,
      "recall": [
-      0.9696212681963977,
-      0.9676968160316145,
-      0.9714344560456792
+      0.9756539281538709,
+      0.9741651868035065,
+      0.9770589004888931
      ],
      "precision": [
-      0.9874367913565124,
-      0.9861532356012318,
-      0.9886027402459835
+      0.990688796294141,
+      0.9897356804056836,
+      0.9915541637576586
      ]
     }
    }
@@ -304,13 +362,13 @@
        "codemap": "codemap dev",
        "method": "daemon",
        "edges": 8799,
-       "seconds": 15.0,
+       "seconds": 12.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
         "status": "partial",
         "notes": [
-         "C# (802 files): intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+         "C# (802 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
         ],
         "issues": 0
        },
@@ -352,13 +410,13 @@
        "codemap": "codemap dev",
        "method": "daemon",
        "edges": 682,
-       "seconds": 9.0,
+       "seconds": 9.1,
        "jobs": 12,
        "graph_status": "available",
        "coverage": {
         "status": "partial",
         "notes": [
-         "C# (159 files): intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed"
+         "C# (159 files): intra-project edges resolved by Roslyn from .NET SDK 11.0.101 over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
         ],
         "issues": 0
        },
@@ -400,33 +458,33 @@
   "csharp": [
    {
     "kind": "FN",
-    "repo": "testcontainers/testcontainers-dotnet",
-    "source": "build/Tasks.cs",
-    "target": "build/Credentials.cs"
+    "repo": "jellyfin/jellyfin",
+    "source": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs",
+    "target": "src/Jellyfin.Database/Jellyfin.Database.Implementations/Entities/MediaStreamInfo.cs"
    },
    {
     "kind": "FP",
     "repo": "PowerShell/PowerShell",
-    "source": "src/System.Management.Automation/namespaces/RegistrySecurity.cs",
-    "target": "src/System.Management.Automation/namespaces/RegistryProvider.cs"
+    "source": "src/System.Management.Automation/namespaces/RegistryProvider.cs",
+    "target": "src/System.Management.Automation/namespaces/CoreCommandContext.cs"
    },
    {
     "kind": "FN",
     "repo": "jellyfin/jellyfin",
-    "source": "Emby.Server.Implementations/ScheduledTasks/Tasks/PeopleValidationTask.cs",
-    "target": "src/Jellyfin.Database/Jellyfin.Database.Implementations/Entities/People.cs"
+    "source": "tests/Jellyfin.Server.Implementations.Tests/Library/LibraryManagerConvertImageTests.cs",
+    "target": "MediaBrowser.Common/Configuration/IApplicationPaths.cs"
    },
    {
     "kind": "FP",
     "repo": "PowerShell/PowerShell",
-    "source": "src/Microsoft.PowerShell.Commands.Management/commands/management/Computer.cs",
-    "target": "src/System.Management.Automation/utils/Verbs.cs"
+    "source": "src/System.Management.Automation/namespaces/RegistryProvider.cs",
+    "target": "src/System.Management.Automation/engine/MshObject.cs"
    },
    {
     "kind": "FN",
-    "repo": "jellyfin/jellyfin",
-    "source": "Jellyfin.Server.Implementations/Item/ItemCountService.cs",
-    "target": "src/Jellyfin.Database/Jellyfin.Database.Implementations/Entities/AncestorId.cs"
+    "repo": "PowerShell/PowerShell",
+    "source": "src/Microsoft.PowerShell.Commands.Management/commands/management/ComputerUnix.cs",
+    "target": "src/System.Management.Automation/engine/CommandSearcher.cs"
    }
   ]
  }
