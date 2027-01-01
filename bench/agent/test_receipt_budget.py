@@ -12,7 +12,8 @@ from unittest.mock import patch
 import agent_bench as ab
 from test_agent_bench import assistant, init, result
 
-HEADER = {"name": "fake", "model": "fake", "claude": "fake", "codemap": "fake"}
+HEADER = {"name": "fake", "model": "fake", "claude": "fake", "codemap": "fake",
+          "planned_jobs": ["demo.baseline.1", "demo.codemap.1"]}
 TASK = {"id": "demo", "kind": "locate", "grade": {"type": "fields", "expect": {"file": ["x"]}}}
 
 
@@ -100,6 +101,60 @@ class Receipts(unittest.TestCase):
         self.assertIn("do not claim a savings win", ab.build_report([a,b], HEADER))
 
 
+class Coverage(unittest.TestCase):
+    def test_partial_plan_retains_observations_without_headline(self):
+        a = score("baseline", receipt(tokens=100))
+        b = score("codemap", receipt(tokens=50))
+        c = {**score("baseline", receipt(tokens=100)), "task": "second"}
+        d = {**score("codemap", receipt(tokens=200)), "task": "second"}
+        header = {**HEADER, "planned_jobs": HEADER["planned_jobs"] +
+                  ["second.baseline.1", "second.codemap.1"]}
+        rows = [a, b, c]
+        partial = ab.build_report(rows, header)
+        self.assertIn("Comparison coverage: partial; planned 4, observed 3, valid 3", partial)
+        self.assertIn("| context tokens | not comparable |", partial)
+        self.assertIn("| second | baseline |", partial)
+        self.assertIn("Observed cost: $0.06", partial)
+        self.assertNotIn("-50%", partial)
+        self.assertEqual(ab.comparison_coverage(rows, header)["missing_slots"], ["second.codemap.1"])
+        complete = ab.build_report(rows + [d], header)
+        self.assertIn("Comparison coverage: complete", complete)
+        self.assertIn("| context tokens | +0% |", complete)
+
+    def test_missing_repetition_and_invalid_slot_are_partial(self):
+        a, b = score("baseline", receipt()), score("codemap", receipt())
+        invalid = {**score("baseline", receipt(), rep=2), "invalid": "fixture invalid"}
+        header = {**HEADER, "planned_jobs": HEADER["planned_jobs"] +
+                  ["demo.baseline.2", "demo.codemap.2"]}
+        coverage = ab.comparison_coverage([a, b, invalid], header)
+        self.assertEqual(coverage["status"], "partial")
+        self.assertEqual(coverage["missing_slots"], ["demo.codemap.2"])
+        self.assertEqual(coverage["invalid_slots"], ["demo.baseline.2"])
+        self.assertIn("| context tokens | not comparable |", ab.build_report([a,b,invalid], header))
+
+    def test_legacy_unknown_and_explicit_small_plan(self):
+        rows = [score("baseline", receipt()), score("codemap", receipt())]
+        legacy = {k: v for k, v in HEADER.items() if k != "planned_jobs"}
+        self.assertEqual(ab.comparison_coverage(rows, legacy)["status"], "unknown")
+        self.assertIn("| context tokens | not comparable |", ab.build_report(rows, legacy))
+        self.assertEqual(ab.comparison_coverage(rows, HEADER)["status"], "complete")
+        self.assertIn("| context tokens | +0% |", ab.build_report(rows, HEADER))
+
+    def test_malformed_or_unbalanced_manifest_is_rejected(self):
+        for slots in (["demo.baseline.1"], ["demo.baseline.0", "demo.codemap.0"],
+                      ["demo.baseline.1", "demo.codemap.1", "demo.baseline.1"]):
+            with self.subTest(slots=slots), self.assertRaises(ValueError):
+                ab.planned_jobs({**HEADER, "planned_jobs": slots})
+
+    def test_unexpected_and_duplicate_slots_are_partial(self):
+        a, b = score("baseline", receipt()), score("codemap", receipt())
+        c = score("baseline", receipt(), rep=2)
+        coverage = ab.comparison_coverage([a, b, a, c], HEADER)
+        self.assertEqual(coverage["status"], "partial")
+        self.assertEqual(coverage["unexpected_slots"], ["demo.baseline.2"])
+        self.assertEqual(coverage["duplicate_slots"], 1)
+
+
 class Resume(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -170,6 +225,16 @@ class Resume(unittest.TestCase):
         (p/"transcript.jsonl").write_text("{}")
         with self.assertRaises(RuntimeError):
             ab.write_report(self.out, HEADER, [TASK])
+
+    def test_manual_report_preserves_incomplete_plan(self):
+        self.saved()
+        text = ab.write_report(self.out, HEADER, [TASK])
+        report = json.loads((self.out / "report.json").read_text())
+        self.assertEqual(report["comparison_coverage"]["status"], "partial")
+        self.assertEqual(report["comparison_coverage"]["missing_slots"], ["demo.codemap.1"])
+        self.assertIn("Observed cost: $0.80", text)
+        self.assertIn("| demo | baseline |", text)
+        self.assertIn("Benchmark-wide comparison withheld", text)
 
     def test_report_regrades_receipts_and_serializes_unknown(self):
         self.saved(terminal=receipt(cost=.02), old_cost=0)

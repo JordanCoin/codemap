@@ -35,6 +35,8 @@ Fixed before the first run:
 
 The headline is codemap over baseline: the median per task and arm, then the geometric mean over tasks, with a 95% bootstrap interval that resamples tasks. A saving counts only if correctness holds. Missing terminal cost or per-model token receipts are unknown, not zero; the usage/cost headline is withheld until receipts are comparable. A partial run is preserved, not retried automatically. The observed list-price sum is not a provider bill. The v2 JSON report uses null for unknown cost/token totals and includes receipt_complete; regrade saved transcripts instead of reusing a v1 score.
 
+A new run records its selected task/arm/repetition slots before launching an agent. Reports compare that fixed plan with observed valid slots; a budget stop, invalid run, missing repetition or unexpected slot makes the comparison partial, even when every observed receipt is complete. The headline is withheld, while observed cost and valid rows remain visible. A deliberately smaller plan can be complete. Filtered resumes may execute a subset but cannot shrink or expand the original plan; older headers without a plan report unknown coverage. The JSON report includes `comparison_coverage`.
+
 A run is invalid, reported and left out when it did not test its arm: codemap was visible to the baseline, did not load in the other arm, or its session-start hook timed out so the agent never saw the map. The codemap arm starts warm: the hook has run twice in the workspace before the agent does, as it would have for someone who uses codemap.
 
 ## Limits

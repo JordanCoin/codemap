@@ -173,6 +173,14 @@ class EndToEnd(unittest.TestCase):
                     ab.main()
                 before = {p.parent.name: p.read_bytes() for p in out.glob("*/transcript.jsonl")}
                 self.assertEqual(len(before), 1)
+                initial_header = (out / "header.json").read_bytes()
+                initial_report = json.loads((out / "report.json").read_text())
+                self.assertEqual(initial_report["comparison_coverage"]["status"], "partial")
+                self.assertEqual(initial_report["comparison_coverage"]["planned"], 2)
+                with patch("sys.argv", ["agent_bench.py", "report", str(out)]):
+                    ab.main()
+                self.assertEqual(json.loads((out / "report.json").read_text())["comparison_coverage"],
+                                 initial_report["comparison_coverage"])
                 with patch("sys.argv", common + ["--max-total-usd", ".03"]):
                     ab.main()
             after = {p.parent.name: p.read_bytes() for p in out.glob("*/transcript.jsonl")}
@@ -180,8 +188,34 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(all(after[k] == v for k, v in before.items()))
             report = json.loads((out / "report.json").read_text())
             self.assertEqual(report["schema"], "codemap.agent-bench/v2")
+            self.assertEqual((out / "header.json").read_bytes(), initial_header)
+            self.assertEqual(report["comparison_coverage"]["status"], "complete")
             self.assertEqual({r["arm"] for r in report["runs"]}, set(ab.ARMS))
             self.assertAlmostEqual(sum(r["cost_usd"] for r in report["runs"]), .02)
+
+    def test_filtered_resume_cannot_shrink_or_expand_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            shutil.copyfile(ab.HERE / "tasks.json", tmp / "tasks.json")
+            common = ["agent_bench.py", "run", "--name", "fixed",
+                      "--model", "m", "--reps", "1"]
+            out = tmp / "runs" / "fixed"
+            with patch.object(ab, "HERE", tmp), patch.object(ab, "preflight"), \
+                    patch.object(ab, "sh", return_value=Namespace(stdout="test-version")), \
+                    patch.object(ab, "run_budgeted", return_value=(0, 4, False)) as scheduler, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with patch("sys.argv", common + ["--task", "orders-status", "--task", "orders-backoff"]):
+                    ab.main()
+                original = (out / "header.json").read_bytes()
+                with patch("sys.argv", common + ["--task", "orders-status"]):
+                    ab.main()
+                self.assertEqual((out / "header.json").read_bytes(), original)
+                self.assertEqual(json.loads((out / "report.json").read_text())["comparison_coverage"]["planned"], 4)
+                self.assertEqual(len(scheduler.call_args.args[0]), 2)
+                with patch("sys.argv", common + ["--task", "orders-status", "--reps", "2"]):
+                    with self.assertRaisesRegex(SystemExit, "expand the original"):
+                        ab.main()
+                self.assertEqual(scheduler.call_count, 2)
 
     def test_run(self):
         tmp = Path(tempfile.mkdtemp())
@@ -193,7 +227,9 @@ class EndToEnd(unittest.TestCase):
         task = BY_ID["orders-status"]
         scores = [ab.run_one((task, a, r), args, {"orders": ab.FIXTURES / "orders"}, REPOS, tmp / "out") for a in ab.ARMS for r in (1, 2)]
         self.assertEqual([s["invalid"] for s in scores], [None] * 4)
-        text = ab.write_report(tmp / "out", {"name": "t", "model": "m", "codemap": "x"}, TASKS)
+        header = {"name": "t", "model": "m", "codemap": "x",
+                  "planned_jobs": [ab.job_name((task, a, r)) for a in ab.ARMS for r in (1, 2)]}
+        text = ab.write_report(tmp / "out", header, TASKS)
         self.assertIn("| context tokens | -50% | -50% to -50% |", text)
 
 

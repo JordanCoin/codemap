@@ -405,32 +405,82 @@ def median_known(rows, metric):
     return statistics.median(s[metric] for s in rows) if all(s[metric] is not None for s in rows) else None
 
 
+def planned_jobs(header):
+    """The immutable comparison slots, or None for a legacy run."""
+    jobs = header.get("planned_jobs")
+    if jobs is None:
+        return None
+    if (not isinstance(jobs, list) or not jobs or
+            any(not isinstance(j, str) or not j for j in jobs) or len(set(jobs)) != len(jobs)):
+        raise ValueError("invalid benchmark plan; reconcile the header before comparing")
+    slots = {}
+    for j in jobs:
+        parts = j.rsplit(".", 2)
+        if (len(parts) != 3 or not parts[0] or parts[1] not in ARMS
+                or not re.fullmatch(r"[1-9][0-9]*", parts[2])):
+            raise ValueError("invalid benchmark slot; reconcile the header before comparing")
+        task, arm, rep = parts
+        slots.setdefault((task, rep), set()).add(arm)
+    if any(arms != set(ARMS) for arms in slots.values()):
+        raise ValueError("unbalanced benchmark plan; reconcile the header before comparing")
+    return set(jobs)
+
+
+def comparison_coverage(scores, header):
+    expected = planned_jobs(header)
+    observed = [f"{s['task']}.{s['arm']}.{s['rep']}" for s in scores]
+    valid = {j for j, s in zip(observed, scores) if not s["invalid"]}
+    actual = set(observed)
+    missing = sorted(expected - actual) if expected is not None else None
+    unexpected = sorted(actual - expected) if expected is not None else None
+    complete = (expected is not None and not missing and not unexpected
+                and len(actual) == len(observed) and valid == expected)
+    return {"status": "complete" if complete else "unknown" if expected is None else "partial",
+            "planned": len(expected) if expected is not None else None,
+            "observed": len(observed), "valid": len(valid),
+            "missing_slots": missing, "unexpected_slots": unexpected,
+            "invalid_slots": sorted({j for j, s in zip(observed, scores) if s["invalid"]}),
+            "duplicate_slots": len(observed) - len(actual)}
+
+
 def build_report(scores, header):
     valid = [s for s in scores if not s["invalid"]]
     by = {}
     for s in valid:
         by.setdefault(s["task"], {}).setdefault(s["arm"], []).append(s)
     paired = {t: a for t, a in by.items() if all(a.get(x) for x in ARMS)}
+    coverage = comparison_coverage(scores, header)
+    complete = coverage["status"] == "complete"
     missing = [s for s in scores if not s["receipt_complete"]]
     observed_cost = sum(s["cost_usd"] for s in scores if s["cost_usd"] is not None)
     L = [f"# Agent benchmark: {header['name']}", "",
          f"- Model: {header['model']}. Claude Code: {header['claude']}. codemap: {header['codemap']}.",
-         f"- Runs: {len(scores)}, invalid: {len(scores) - len(valid)}. Tasks compared: {len(paired)}. "
+         f"- Runs: {len(scores)}, invalid: {len(scores) - len(valid)}. Tasks with both arms observed: {len(paired)}. "
          f"Observed cost: ${observed_cost:.2f} at list price; "
          f"{len(missing)} incomplete usage/cost receipts.", ""]
+    L += [f"Comparison coverage: {coverage['status']}; planned "
+          f"{coverage['planned'] if coverage['planned'] is not None else 'unknown'}, "
+          f"observed {coverage['observed']}, valid {coverage['valid']} slots.", ""]
+    if not complete:
+        L += ["Benchmark-wide comparison withheld: planned coverage is incomplete or unknown.", ""]
+        for key, label in (("missing_slots", "Missing"), ("unexpected_slots", "Unexpected"),
+                           ("invalid_slots", "Invalid")):
+            if coverage[key]:
+                L += [f"{label} slots: " + ", ".join(coverage[key]) + ".", ""]
     if missing:
         L += ["Usage/cost headline withheld: incomplete receipts. Observed cost is not a complete bill.", ""]
     if paired:
         groups = list(paired.values())
         L += ["## Overall", "", "| Metric | With codemap | 95% interval |", "|---|---|---|"]
         for metric, label in METRICS:
-            if (missing and metric in ("context_tokens", "cost_usd", "output")) or not comparable(groups, metric):
+            if (not complete or (missing and metric in ("context_tokens", "cost_usd", "output"))
+                    or not comparable(groups, metric)):
                 L.append(f"| {label} | not comparable | — |")
                 continue
             lo, hi = interval(groups, metric)
             L.append(f"| {label} | {change(ratio(groups, metric))} | {change(lo)} to {change(hi)} |")
         ok = {a: (sum(s["correct"] for g in groups for s in g[a]), sum(len(g[a]) for g in groups)) for a in ARMS}
-        L += ["", "Correct: " + ", ".join(f"{a} {n}/{d}" for a, (n, d) in ok.items()) + ".", ""]
+        L += ["", "Correct (paired observed runs): " + ", ".join(f"{a} {n}/{d}" for a, (n, d) in ok.items()) + ".", ""]
         if any(sum(s["correct"] for s in g["codemap"]) * len(g["baseline"])
                < sum(s["correct"] for s in g["baseline"]) * len(g["codemap"]) for g in groups):
             L += ["Correctness declined on at least one paired task; do not claim a savings win.", ""]
@@ -440,14 +490,17 @@ def build_report(scores, header):
             kinds.setdefault(g["baseline"][0]["kind"], []).append(g)
         for kind, gs in kinds.items():
             c = [f"{sum(s['correct'] for g in gs for s in g[a])}/{sum(len(g[a]) for g in gs)}" for a in ARMS]
-            context = "not comparable" if missing else comparison(gs, "context_tokens")
-            cost = "not comparable" if missing else comparison(gs, "cost_usd")
+            context = "not comparable" if missing or not complete else comparison(gs, "context_tokens")
+            cost = "not comparable" if missing or not complete else comparison(gs, "cost_usd")
             L.append(f"| {kind} | {len(gs)} | {context} | {cost} | {', '.join(c)} |")
-        L += ["", "## By task", "", "Medians. Start is the context of the first request: what the arm costs before any work.", "",
+    if by:
+        L += ["", "## By task (observed valid runs)", "", "Medians. Start is the context of the first request: what the arm costs before any work.", "",
               "| Task | Arm | Correct | Context | Start | Peak | Cost | Tool calls | codemap calls | Denied |",
               "|---|---|---|---|---|---|---|---|---|---|"]
-        for t, g in paired.items():
+        for t, g in by.items():
             for a in ARMS:
+                if not g.get(a):
+                    continue
                 med = lambda key: median_known(g[a], key)
                 L.append(f"| {t} | {a} | {sum(s['correct'] for s in g[a])}/{len(g[a])} | {k(med('context_tokens'))} | "
                          f"{k(med('first_context'))} | {k(med('peak_context'))} | {money(med('cost_usd'))} | "
@@ -475,12 +528,18 @@ def write_report(out, header, tasks):
                   not all((p / f).is_file() for f in ("meta.json", "score.json", "transcript.jsonl"))]
     if incomplete:
         raise RuntimeError("Unscored attempts preserved; reconcile before comparing: " + ", ".join(incomplete))
-    scores = [score_run(p.parent, by_id[json.loads(p.read_text())["task"]])
-              for p in sorted(out.glob("*/meta.json")) if json.loads(p.read_text())["task"] in by_id]
+    scores = []
+    for p in sorted(out.glob("*/meta.json")):
+        meta = json.loads(p.read_text())
+        if p.parent.name != f"{meta['task']}.{meta['arm']}.{meta['rep']}" or meta["task"] not in by_id:
+            raise RuntimeError(f"Cannot identify saved attempt {p.parent.name}; reconcile before comparing")
+        scores.append(score_run(p.parent, by_id[meta["task"]]))
     header = {**header, "claude": next((s["claude"] for s in scores if s.get("claude")), "unknown")}
     text = build_report(scores, header)
     (out / "report.md").write_text(text)
-    (out / "report.json").write_text(json.dumps({"schema": "codemap.agent-bench/v2", **header, "runs": scores}, indent=1))
+    (out / "report.json").write_text(json.dumps({"schema": "codemap.agent-bench/v2", **header,
+                                               "comparison_coverage": comparison_coverage(scores, header),
+                                               "runs": scores}, indent=1))
     return text
 
 
@@ -610,11 +669,21 @@ def main():
     version = sh([args.codemap, "--version"]).stdout.strip()
     out = HERE / "runs" / (args.name or time.strftime("%Y%m%d-%H%M%S"))
     out.mkdir(parents=True, exist_ok=True)
-    header = {"name": out.name, "model": args.model, "effort": args.effort, "codemap": version, "reps": args.reps}
+    header = {"name": out.name, "model": args.model, "effort": args.effort, "codemap": version,
+              "reps": args.reps, "planned_jobs": sorted(job_name(j) for j in jobs)}
     if (out / "header.json").exists():
         old = json.loads((out / "header.json").read_text())
         if any(old[key] != header[key] for key in ("model", "effort", "codemap")):
             sys.exit(f"{out} was run with another model, effort or codemap; use a new --name")
+        try:
+            expected = planned_jobs(old)
+        except ValueError as exc:
+            sys.exit(str(exc))
+        if expected is not None and not set(header["planned_jobs"]).issubset(expected):
+            sys.exit("Resume would expand the original benchmark plan; use its original task/repetition flags or a new --name")
+        # A filtered resume cannot shrink the comparison denominator. Legacy
+        # headers stay unknown rather than inventing a plan after seeing results.
+        header = old
     if not (out / "header.json").exists() and any(p.is_dir() for p in out.iterdir()):
         sys.exit(f"{out} has attempts but no header; preserve and reconcile")
     try:
