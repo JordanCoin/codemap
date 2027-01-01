@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -75,7 +76,7 @@ func TestCSharpRoslynHelper(t *testing.T) {
 	}
 	t.Setenv("CODEMAP_TRY_ROSLYN", "true")
 	var graph *FileGraph
-	byRoslyn := func() bool { return strings.Contains(fmt.Sprint(graph.Coverage), "Roslyn") }
+	byRoslyn := func() bool { return strings.Contains(fmt.Sprint(graph.Coverage), "Roslyn from .NET SDK") }
 	graph, err = BuildFileGraph(context.Background(), root, Filters{})
 	if err != nil {
 		t.Fatal(err)
@@ -144,5 +145,14 @@ func TestCSharpRoslynIndirectNames(t *testing.T) {
 		if !slices.Contains(graph.Imports[from], to) {
 			t.Errorf("%s -> %s missing: %v", from, to, graph.Imports)
 		}
+	}
+}
+
+func TestCSharpRoslynNotFound(t *testing.T) {
+	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+	t.Setenv("ProgramFiles(x86)", empty)
+	if _, err := findRoslyn(context.Background()); !errors.Is(err, errNoRoslyn) {
+		t.Fatalf("err = %v", err)
 	}
 }

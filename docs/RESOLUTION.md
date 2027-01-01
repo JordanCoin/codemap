@@ -25,9 +25,14 @@ A `using` names a namespace, not a file, so C# edges come from the names a file 
 CODEMAP_TRY_ROSLYN=true codemap --deps .
 ```
 
-- Needs the .NET 10 SDK or later. The first run builds a helper into the user cache directory and restores its NuGet packages.
+- Uses the Roslyn already installed and downloads nothing. It needs the .NET SDK 2.1 or later; the newest one is used, including releases that came out after codemap did.
+- The first run compiles a small helper into the user cache directory against that SDK's Roslyn.
+- With no Roslyn (a .NET runtime alone, or .NET Framework without Visual Studio), codemap says so and uses name matching.
+- An older SDK does not read newer C# syntax, so links from such code are missed.
+- Tested with SDK 11. Other versions are untested.
 - Reads the `.cs` files only: no restore or build of your repository. A name that needs a NuGet package or generated code to bind is missed.
 - `#if` is read for a .NET build with no platform symbols such as `UNIX`.
+- An ambiguous name links every candidate.
 - It stops after 2 minutes, or when codemap exits.
 - If it fails, codemap prints why and uses name matching. The `Coverage:` line says which mode ran.
 - Only the value `true` turns it on. Hooks, MCP and `watch` read the same variable; restart a running watcher after setting it.

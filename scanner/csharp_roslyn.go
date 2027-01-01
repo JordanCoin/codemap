@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,7 +25,9 @@ import (
 	csharproslyn "codemap/helpers/csharp-roslyn"
 )
 
-const csharpRoslynNote = "intra-project edges resolved by Roslyn over source files alone; names that need a NuGet package or generated code to bind are missed, and #if is read for a .NET build with no platform symbols such as UNIX"
+func csharpRoslynNote(t roslynToolchain) string {
+	return "intra-project edges resolved by Roslyn from " + t.String() + " over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
+}
 
 // Many commands set no deadline of their own. jellyfin takes 31 seconds.
 var csharpRoslynTimeout = 2 * time.Minute
@@ -32,11 +35,12 @@ var csharpRoslynTimeout = 2 * time.Minute
 // A <Using> value that can go into C# source; $(Property) cannot.
 var csharpNamespace = regexp.MustCompile(`^[\w.]+$`)
 
-// addCSharpRoslynEdges reports false, leaving fg untouched, when Roslyn is off
-// or fails, so the caller falls back to name matching.
-func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo, fg *FileGraph) bool {
+// addCSharpRoslynEdges returns the coverage note. It reports false, leaving fg
+// untouched, when Roslyn is off, missing or fails, so the caller falls back to
+// name matching.
+func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo, fg *FileGraph) (string, bool) {
 	if os.Getenv("CODEMAP_TRY_ROSLYN") != "true" {
-		return false
+		return "", false
 	}
 	// The helper reads "using<TAB>namespace" and source paths, up to an empty line.
 	var input strings.Builder
@@ -56,17 +60,25 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 		}
 	}
 	if input.Len() == 0 {
-		return false
+		return "", false
 	}
 	limited, cancel := context.WithTimeout(ctx, csharpRoslynTimeout)
 	defer cancel()
-	out, err := runCSharpRoslyn(limited, absRoot, input.String()+"\n")
+	toolchain, err := findRoslyn(limited)
+	if errors.Is(err, errNoRoslyn) {
+		fmt.Fprintln(os.Stderr, "csharp: no Roslyn found (needs the .NET SDK 2.1 or Visual Studio 2015, or later); used name matching. Unset CODEMAP_TRY_ROSLYN to skip it")
+		return "", false
+	}
+	var out []byte
+	if err == nil {
+		out, err = runCSharpRoslyn(limited, toolchain, absRoot, input.String()+"\n")
+	}
 	if err != nil {
 		if limited.Err() != nil {
 			err = limited.Err()
 		}
 		fmt.Fprintf(os.Stderr, "csharp: Roslyn failed (%v); used name matching. Unset CODEMAP_TRY_ROSLYN to skip it\n", err)
-		return false
+		return "", false
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		from, to, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t")
@@ -76,14 +88,10 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 		fg.Imports[from] = append(fg.Imports[from], to)
 		fg.Importers[to] = append(fg.Importers[to], from)
 	}
-	return true
+	return csharpRoslynNote(toolchain), true
 }
 
-func runCSharpRoslyn(ctx context.Context, absRoot, input string) ([]byte, error) {
-	toolchain, err := findRoslyn(ctx)
-	if err != nil {
-		return nil, err
-	}
+func runCSharpRoslyn(ctx context.Context, toolchain roslynToolchain, absRoot, input string) ([]byte, error) {
 	command, err := buildCSharpRoslyn(ctx, toolchain)
 	if err != nil {
 		return nil, err

@@ -435,8 +435,8 @@ func buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx context.Context, 
 	if addSwiftTypeReferenceEdges(absRoot, analyses, fg) {
 		resolved[symbolLevelImportLanguages["swift"]] = swiftTypeReferenceNote
 	}
-	if addCSharpRoslynEdges(ctx, absRoot, files, fg) { // experiment, see csharp_roslyn.go
-		resolved[symbolLevelImportLanguages["csharp"]] = csharpRoslynNote
+	if note, ok := addCSharpRoslynEdges(ctx, absRoot, files, fg); ok { // experiment, see csharp_roslyn.go
+		resolved[symbolLevelImportLanguages["csharp"]] = note
 	} else if addCSharpTypeReferenceEdges(absRoot, files, fg) {
 		resolved[symbolLevelImportLanguages["csharp"]] = csharpTypeReferenceNote
 	}
