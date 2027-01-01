@@ -10,6 +10,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -56,7 +57,8 @@ class Program
         var generated = CSharpSyntaxTree.ParseText(string.Concat(usings.Select(u => "global using " + u + ";\n")), options);
 
         // The .NET and ASP.NET assemblies of the runtime this is running on.
-        var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
+        // (.NET Framework loads mscorlib from the GAC, so its path would not do.)
+        var runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar);
         var web = runtime.Replace("Microsoft.NETCore.App", "Microsoft.AspNetCore.App");
         var references = new[] { runtime, web }.Distinct().Where(Directory.Exists)
             .SelectMany(d => Directory.GetFiles(d, "*.dll"))

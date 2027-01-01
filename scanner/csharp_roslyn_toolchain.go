@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -28,19 +29,71 @@ func (t roslynToolchain) String() string {
 
 var errNoRoslyn = errors.New("no Roslyn found")
 
-// findRoslyn returns the newest installed toolchain.
+// findRoslyn returns the newest .NET SDK, else Visual Studio.
 func findRoslyn(ctx context.Context) (roslynToolchain, error) {
 	out, err := exec.CommandContext(ctx, "dotnet", "--list-sdks").Output()
 	if err == nil {
-		exists := func(dir string) bool {
-			_, err := os.Stat(filepath.Join(dir, "Microsoft.CodeAnalysis.CSharp.dll"))
-			return err == nil
-		}
-		if t, ok := newestSDK(string(out), exists); ok {
+		if t, ok := newestSDK(string(out), hasRoslyn); ok {
 			return t, nil
 		}
 	}
+	if t, ok := findVisualStudio(ctx); ok {
+		return t, nil
+	}
 	return roslynToolchain{}, errNoRoslyn
+}
+
+func hasRoslyn(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "Microsoft.CodeAnalysis.CSharp.dll"))
+	return err == nil
+}
+
+// findVisualStudio returns the Roslyn of the newest Visual Studio or Build
+// Tools, which Windows machines can have without a .NET SDK.
+func findVisualStudio(ctx context.Context) (roslynToolchain, bool) {
+	programs := os.Getenv("ProgramFiles(x86)")
+	if programs == "" {
+		return roslynToolchain{}, false
+	}
+	vswhere := filepath.Join(programs, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+	out, err := exec.CommandContext(ctx, vswhere, "-latest", "-products", "*", "-utf8", "-format", "json").Output()
+	var installs []struct{ InstallationPath, InstallationVersion string }
+	if err == nil && json.Unmarshal(out, &installs) == nil && len(installs) > 0 {
+		if dir, ok := visualStudioRoslyn(installs[0].InstallationPath, hasRoslyn); ok {
+			return roslynToolchain{kind: "vs", version: installs[0].InstallationVersion, dir: dir}, true
+		}
+	}
+	// Visual Studio 2015 predates vswhere.
+	if dir := filepath.Join(programs, "MSBuild", "14.0", "Bin"); hasRoslyn(dir) {
+		return roslynToolchain{kind: "vs", version: "14.0", dir: dir}, true
+	}
+	return roslynToolchain{}, false
+}
+
+// visualStudioRoslyn finds Roslyn inside a Visual Studio install: "Current"
+// from 2019, "15.0" in 2017.
+func visualStudioRoslyn(install string, exists func(string) bool) (string, bool) {
+	for _, version := range []string{"Current", "15.0"} {
+		if dir := filepath.Join(install, "MSBuild", version, "Bin", "Roslyn"); exists(dir) {
+			return dir, true
+		}
+	}
+	return "", false
+}
+
+// serverGCConfig turns the server collector on in a .NET Framework config file.
+func serverGCConfig(config []byte) []byte {
+	const setting = `<gcServer enabled="true"/>`
+	text := string(config)
+	switch {
+	case strings.Contains(text, "<runtime>"):
+		text = strings.Replace(text, "<runtime>", "<runtime>"+setting, 1)
+	case strings.Contains(text, "</configuration>"):
+		text = strings.Replace(text, "</configuration>", "<runtime>"+setting+"</runtime></configuration>", 1)
+	default:
+		text = "<configuration><runtime>" + setting + "</runtime></configuration>"
+	}
+	return []byte(text)
 }
 
 // newestSDK picks from `dotnet --list-sdks` lines, "<version> [<dir>]", the

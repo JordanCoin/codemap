@@ -156,3 +156,25 @@ func TestCSharpRoslynNotFound(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Runs on the Windows CI runner, which has Visual Studio.
+func TestCSharpRoslynVisualStudio(t *testing.T) {
+	toolchain, ok := findVisualStudio(context.Background())
+	if !ok {
+		t.Skip("no Visual Studio")
+	}
+	command, err := buildCSharpRoslyn(context.Background(), toolchain)
+	if err != nil {
+		t.Fatalf("cannot build the helper with %s: %v", toolchain, err)
+	}
+	root := t.TempDir()
+	for name, text := range map[string]string{"A.cs": "class A { B b; }", "B.cs": "public class B {}"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runCSharpRoslyn(context.Background(), toolchain, root, "A.cs\nB.cs\n\n")
+	if err != nil || !strings.Contains(string(out), "A.cs\tB.cs") {
+		t.Fatalf("%s: %q, %v (%v)", toolchain, out, err, command)
+	}
+}

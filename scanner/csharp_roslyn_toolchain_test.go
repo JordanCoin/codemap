@@ -46,3 +46,25 @@ func TestTargetFramework(t *testing.T) {
 		}
 	}
 }
+
+func TestVisualStudioRoslyn(t *testing.T) {
+	want := filepath.Join("vs", "MSBuild", "15.0", "Bin", "Roslyn")
+	if got, ok := visualStudioRoslyn("vs", func(dir string) bool { return dir == want }); !ok || got != want {
+		t.Errorf("visualStudioRoslyn = %q, %v, want %q", got, ok, want)
+	}
+	if _, ok := visualStudioRoslyn("vs", func(string) bool { return false }); ok {
+		t.Error("an install without Roslyn was chosen")
+	}
+}
+
+func TestServerGCConfig(t *testing.T) {
+	for in, want := range map[string]string{
+		"<configuration><runtime><x/></runtime></configuration>": `<configuration><runtime><gcServer enabled="true"/><x/></runtime></configuration>`,
+		"<configuration></configuration>":                        `<configuration><runtime><gcServer enabled="true"/></runtime></configuration>`,
+		"":                                                       `<configuration><runtime><gcServer enabled="true"/></runtime></configuration>`,
+	} {
+		if got := string(serverGCConfig([]byte(in))); got != want {
+			t.Errorf("serverGCConfig(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

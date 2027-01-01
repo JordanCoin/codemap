@@ -155,10 +155,13 @@ func buildCSharpRoslyn(ctx context.Context, t roslynToolchain) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	sources := roslynProject(t)
+	sources := map[string][]byte{}
+	if t.kind == "sdk" {
+		sources = roslynProject(t)
+	}
 	sources["Program.cs"] = program
 	hash := sha256.New()
-	hash.Write([]byte(t.dir))
+	hash.Write([]byte(t.version + "\n" + t.dir))
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
 		hash.Write(sources[name])
 	}
@@ -168,9 +171,13 @@ func buildCSharpRoslyn(ctx context.Context, t roslynToolchain) ([]string, error)
 	}
 	parent := filepath.Join(cache, "codemap")
 	final := filepath.Join(parent, fmt.Sprintf("csharp-roslyn-%x", hash.Sum(nil)[:6]))
-	dll := filepath.Join(final, "out", "csharp-roslyn.dll")
-	command := []string{"dotnet", dll}
-	if _, err := os.Stat(dll); err == nil {
+	built := filepath.Join(final, "out", "csharp-roslyn.dll")
+	command := []string{"dotnet", built}
+	if t.kind == "vs" {
+		built = filepath.Join(final, "out", "csharp-roslyn.exe")
+		command = []string{built}
+	}
+	if _, err := os.Stat(built); err == nil {
 		return command, nil
 	}
 
@@ -189,23 +196,86 @@ func buildCSharpRoslyn(ctx context.Context, t roslynToolchain) ([]string, error)
 		}
 	}
 	fmt.Fprintf(os.Stderr, "csharp: building the Roslyn helper with %s in %s (first run only)\n", t, final)
-	// No build server outlives codemap. SDKs before 7 lack --disable-build-servers.
-	cmd := exec.CommandContext(ctx, "dotnet", "build", "-c", "Release", "-o", "out", "-nodeReuse:false", "-p:UseSharedCompilation=false", "csharp-roslyn.csproj")
-	cmd.Dir = tmp
-	cmd.Env = append(os.Environ(), "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1", "DOTNET_NOLOGO=1")
-	cmd.WaitDelay = time.Second
-	if output, err := cmd.CombinedOutput(); err != nil {
-		for _, line := range strings.Split(string(output), "\n") {
-			if strings.Contains(line, "error") {
-				return nil, fmt.Errorf("building the helper: %s", strings.TrimSpace(line))
-			}
-		}
+	compile := compileWithSDK
+	if t.kind == "vs" {
+		compile = compileWithVisualStudio
+	}
+	if err := compile(ctx, t, tmp); err != nil {
 		return nil, fmt.Errorf("building the helper: %w", err)
 	}
 	if err := os.Rename(tmp, final); err != nil {
-		if _, statErr := os.Stat(dll); statErr != nil {
+		if _, statErr := os.Stat(built); statErr != nil {
 			return nil, err
 		}
 	}
 	return command, nil
+}
+
+func compileWithSDK(ctx context.Context, _ roslynToolchain, dir string) error {
+	// No build server outlives codemap. SDKs before 7 lack --disable-build-servers.
+	cmd := exec.CommandContext(ctx, "dotnet", "build", "-c", "Release", "-o", "out", "-nodeReuse:false", "-p:UseSharedCompilation=false", "csharp-roslyn.csproj")
+	cmd.Env = append(os.Environ(), "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1", "DOTNET_NOLOGO=1")
+	return runCompiler(cmd, dir)
+}
+
+// compileWithVisualStudio runs the csc.exe beside Visual Studio's Roslyn.
+func compileWithVisualStudio(ctx context.Context, t roslynToolchain, dir string) error {
+	out := filepath.Join(dir, "out")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		return err
+	}
+	// The helper runs against the DLLs beside it, with the compiler's own
+	// binding redirects.
+	libraries, err := filepath.Glob(filepath.Join(t.dir, "*.dll"))
+	if err != nil {
+		return err
+	}
+	for _, library := range libraries {
+		data, err := os.ReadFile(library)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(out, filepath.Base(library)), data, 0o644); err != nil {
+			return err
+		}
+	}
+	config, err := os.ReadFile(filepath.Join(t.dir, "csc.exe.config"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, "csharp-roslyn.exe.config"), serverGCConfig(config), 0o644); err != nil {
+		return err
+	}
+
+	args := []string{"/nologo", "/langversion:6", "/target:exe", "/optimize", "/out:" + filepath.Join("out", "csharp-roslyn.exe")}
+	framework := filepath.Join(os.Getenv("WINDIR"), "Microsoft.NET", "Framework64", "v4.0.30319")
+	for _, reference := range []string{
+		filepath.Join(t.dir, "Microsoft.CodeAnalysis.dll"),
+		filepath.Join(t.dir, "Microsoft.CodeAnalysis.CSharp.dll"),
+		filepath.Join(t.dir, "System.Collections.Immutable.dll"),
+		// Facades that Roslyn's own references need.
+		filepath.Join(framework, "System.Runtime.dll"),
+		filepath.Join(framework, "netstandard.dll"),
+	} {
+		if _, err := os.Stat(reference); err == nil {
+			args = append(args, "/r:"+reference)
+		}
+	}
+	return runCompiler(exec.CommandContext(ctx, filepath.Join(t.dir, "csc.exe"), append(args, "Program.cs")...), dir)
+}
+
+// runCompiler reports the first line of a failed build that names an error.
+func runCompiler(cmd *exec.Cmd, dir string) error {
+	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		if strings.Contains(line, "error") {
+			return errors.New(strings.TrimSpace(line))
+		}
+	}
+	return err
 }
