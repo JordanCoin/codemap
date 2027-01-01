@@ -249,19 +249,26 @@ func compileWithVisualStudio(ctx context.Context, t roslynToolchain, dir string)
 
 	args := []string{"/nologo", "/langversion:6", "/target:exe", "/optimize", "/out:" + filepath.Join("out", "csharp-roslyn.exe")}
 	framework := filepath.Join(os.Getenv("WINDIR"), "Microsoft.NET", "Framework64", "v4.0.30319")
-	for _, reference := range []string{
-		filepath.Join(t.dir, "Microsoft.CodeAnalysis.dll"),
-		filepath.Join(t.dir, "Microsoft.CodeAnalysis.CSharp.dll"),
-		filepath.Join(t.dir, "System.Collections.Immutable.dll"),
-		// Facades that Roslyn's own references need.
-		filepath.Join(framework, "System.Runtime.dll"),
-		filepath.Join(framework, "netstandard.dll"),
-	} {
+	for _, reference := range visualStudioReferences(t.dir, framework) {
 		if _, err := os.Stat(reference); err == nil {
 			args = append(args, "/r:"+reference)
 		}
 	}
 	return runCompiler(exec.CommandContext(ctx, filepath.Join(t.dir, "csc.exe"), append(args, "Program.cs")...), dir)
+}
+
+// visualStudioReferences lists what csc may need; those that exist are used.
+func visualStudioReferences(roslyn, framework string) []string {
+	references := []string{
+		filepath.Join(roslyn, "Microsoft.CodeAnalysis.dll"),
+		filepath.Join(roslyn, "Microsoft.CodeAnalysis.CSharp.dll"),
+		filepath.Join(roslyn, "System.Collections.Immutable.dll"),
+	}
+	// Facades that Roslyn's own references need.
+	for _, facade := range []string{"System.Runtime", "System.Text.Encoding", "System.Threading.Tasks", "netstandard"} {
+		references = append(references, filepath.Join(framework, facade+".dll"))
+	}
+	return references
 }
 
 // runCompiler reports the first line of a failed build that names an error.

@@ -31,8 +31,7 @@ var errNoRoslyn = errors.New("no Roslyn found")
 
 // findRoslyn returns the newest .NET SDK, else Visual Studio.
 func findRoslyn(ctx context.Context) (roslynToolchain, error) {
-	out, err := exec.CommandContext(ctx, "dotnet", "--list-sdks").Output()
-	if err == nil {
+	if out, err := listSDKs(ctx); err == nil {
 		if t, ok := newestSDK(string(out), hasRoslyn); ok {
 			return t, nil
 		}
@@ -41,6 +40,22 @@ func findRoslyn(ctx context.Context) (roslynToolchain, error) {
 		return t, nil
 	}
 	return roslynToolchain{}, errNoRoslyn
+}
+
+// listSDKs runs dotnet from codemap's cache. Run from the scanned repository,
+// its global.json could list SDK folders of its own, whose DLLs would then run.
+func listSDKs(ctx context.Context) ([]byte, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(cache, "codemap")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, "dotnet", "--list-sdks")
+	cmd.Dir = dir
+	return cmd.Output()
 }
 
 func hasRoslyn(dir string) bool {
@@ -56,16 +71,30 @@ func findVisualStudio(ctx context.Context) (roslynToolchain, bool) {
 		return roslynToolchain{}, false
 	}
 	vswhere := filepath.Join(programs, "Microsoft Visual Studio", "Installer", "vswhere.exe")
-	out, err := exec.CommandContext(ctx, vswhere, "-latest", "-products", "*", "-utf8", "-format", "json").Output()
-	var installs []struct{ InstallationPath, InstallationVersion string }
-	if err == nil && json.Unmarshal(out, &installs) == nil && len(installs) > 0 {
-		if dir, ok := visualStudioRoslyn(installs[0].InstallationPath, hasRoslyn); ok {
-			return roslynToolchain{kind: "vs", version: installs[0].InstallationVersion, dir: dir}, true
+	// -sort puts the newest first.
+	out, err := exec.CommandContext(ctx, vswhere, "-sort", "-products", "*", "-utf8", "-format", "json").Output()
+	if err == nil {
+		if t, ok := pickVisualStudio(out, hasRoslyn); ok {
+			return t, true
 		}
 	}
 	// Visual Studio 2015 predates vswhere.
 	if dir := filepath.Join(programs, "MSBuild", "14.0", "Bin"); hasRoslyn(dir) {
 		return roslynToolchain{kind: "vs", version: "14.0", dir: dir}, true
+	}
+	return roslynToolchain{}, false
+}
+
+// pickVisualStudio takes the first install in vswhere's JSON that has Roslyn.
+func pickVisualStudio(vswhere []byte, exists func(string) bool) (roslynToolchain, bool) {
+	var installs []struct{ InstallationPath, InstallationVersion string }
+	if json.Unmarshal(vswhere, &installs) != nil {
+		return roslynToolchain{}, false
+	}
+	for _, install := range installs {
+		if dir, ok := visualStudioRoslyn(install.InstallationPath, exists); ok {
+			return roslynToolchain{kind: "vs", version: install.InstallationVersion, dir: dir}, true
+		}
 	}
 	return roslynToolchain{}, false
 }

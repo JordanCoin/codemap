@@ -1,7 +1,11 @@
 package scanner
 
 import (
+	"context"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -65,6 +69,52 @@ func TestServerGCConfig(t *testing.T) {
 	} {
 		if got := string(serverGCConfig([]byte(in))); got != want {
 			t.Errorf("serverGCConfig(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A global.json in the scanned repository can name its own SDK folders, whose
+// DLLs would then run.
+func TestFindRoslynIgnoresTheRepositoryGlobalJSON(t *testing.T) {
+	installed, err := findRoslyn(context.Background())
+	if err != nil || installed.kind != "sdk" {
+		t.Skip("no .NET SDK")
+	}
+	repo := t.TempDir()
+	fake := filepath.Join(repo, "fake", "sdk", installed.version, "Roslyn", "bincore")
+	if err := os.MkdirAll(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		filepath.Join(fake, "Microsoft.CodeAnalysis.CSharp.dll"): "",
+		filepath.Join(repo, "global.json"):                       `{"sdk":{"paths":["fake"]}}`,
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(repo)
+	got, err := findRoslyn(context.Background())
+	if err != nil || strings.Contains(got.dir, "fake") {
+		t.Fatalf("findRoslyn = %+v, %v", got, err)
+	}
+}
+
+// SSMS and Test Agent are Visual Studio Installer products without Roslyn.
+func TestPickVisualStudio(t *testing.T) {
+	installs := []byte(`[{"installationPath":"ssms","installationVersion":"21.0"},{"installationPath":"vs","installationVersion":"17.9"}]`)
+	got, ok := pickVisualStudio(installs, func(dir string) bool { return strings.HasPrefix(dir, "vs") })
+	if !ok || got.version != "17.9" {
+		t.Fatalf("pickVisualStudio = %+v, %v", got, ok)
+	}
+}
+
+// Roslyn before 2.9 takes these types from the framework's facades.
+func TestVisualStudioReferences(t *testing.T) {
+	got := visualStudioReferences("vs", "fw")
+	for _, name := range []string{"System.Runtime.dll", "System.Text.Encoding.dll", "System.Threading.Tasks.dll", "netstandard.dll"} {
+		if !slices.Contains(got, filepath.Join("fw", name)) {
+			t.Errorf("%s is not referenced: %v", name, got)
 		}
 	}
 }

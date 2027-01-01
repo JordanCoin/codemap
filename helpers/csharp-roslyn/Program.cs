@@ -90,12 +90,14 @@ class Program
         var compilation = CSharpCompilation.Create("repo", sources.Keys.Concat(generated == null ? new SyntaxTree[0] : new[] { generated }), references);
 
         // Every name a file declares: the identifiers that are not uses, using
-        // aliases, and the Program class that top-level statements make. A use
+        // aliases, and the names no file spells (below). A use
         // of any other name cannot lead to a file here, so it is not bound.
         var declared = new HashSet<string>(sources.Keys.AsParallel().SelectMany(t => t.GetRoot().DescendantTokens()
             .Where(k => k.IsKind(SyntaxKind.IdentifierToken) && (!(k.Parent is SimpleNameSyntax) || k.Parent.Parent is NameEqualsSyntax))
             .Select(k => k.ValueText)));
         declared.Add("Program");
+        // A delegate's members lead to the file that declares the delegate.
+        declared.UnionWith(new[] { "Invoke", "BeginInvoke", "EndInvoke" });
 
         var edges = new ConcurrentDictionary<string, bool>();
         Parallel.ForEach(sources, pair =>

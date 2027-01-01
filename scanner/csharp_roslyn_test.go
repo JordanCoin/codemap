@@ -131,6 +131,9 @@ func TestCSharpRoslynIndirectNames(t *testing.T) {
 		"UsesIt.cs":  "class UsesIt { object o = new Renamed(); }",
 		"Main.cs":    "System.Console.WriteLine();",
 		"UsesTop.cs": "class UsesTop { Program p; }",
+		"Handler.cs": "public delegate void Handler(int x);",
+		"Holder.cs":  "class Holder { public Handler H; }",
+		"Calls.cs":   "class Calls { void M(Holder b) { b.H.Invoke(1); } }",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
@@ -141,7 +144,7 @@ func TestCSharpRoslynIndirectNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for from, to := range map[string]string{"UsesIt.cs": "B.cs", "UsesTop.cs": "Main.cs"} {
+	for from, to := range map[string]string{"UsesIt.cs": "B.cs", "UsesTop.cs": "Main.cs", "Calls.cs": "Handler.cs"} {
 		if !slices.Contains(graph.Imports[from], to) {
 			t.Errorf("%s -> %s missing: %v", from, to, graph.Imports)
 		}
