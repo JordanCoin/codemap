@@ -1,4 +1,6 @@
 """python3 -m unittest discover -s bench/agent   (needs go; calls no model)"""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -6,6 +8,7 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from unittest.mock import patch
 
 import agent_bench as ab
 
@@ -145,13 +148,40 @@ assert has == ("--mcp-config" in sys.argv), r
 print(json.dumps({"type": "system", "subtype": "init", "skills": ["codemap"] if has else [], "mcp_servers": [{"name": "codemap", "status": "connected"}] if has else []}))
 n = 50 if has else 100
 print(json.dumps({"type": "assistant", "message": {"id": "a", "model": "m", "usage": {"input_tokens": n}, "content": []}}))
-print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "total_cost_usd": 0.01, "modelUsage": {"m": {"inputTokens": n, "outputTokens": 1}}}))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "total_cost_usd": 0.01, "modelUsage": {"m": {"inputTokens": n, "outputTokens": 1, "cacheCreationInputTokens": 0, "cacheReadInputTokens": 0}}}))
 '''
 
 
 @unittest.skipUnless(os.environ.get("CODEMAP"), "set CODEMAP to a codemap binary")
 class EndToEnd(unittest.TestCase):
     """The whole path with a stand-in for claude: workspace, setup, shim, score, report."""
+
+    def test_cli_resume_uses_prior_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            fake = tmp / "claude"
+            fake.write_text(FAKE)
+            fake.chmod(0o755)
+            shutil.copyfile(ab.HERE / "tasks.json", tmp / "tasks.json")
+            common = ["agent_bench.py", "run", "--task", "orders-status", "--reps", "1",
+                      "--name", "resume", "--claude", str(fake), "--codemap",
+                      os.environ["CODEMAP"], "--model", "m", "--jobs", "2",
+                      "--max-run-usd", ".02", "--cache", str(tmp / "cache")]
+            out = tmp / "runs" / "resume"
+            with patch.object(ab, "HERE", tmp), contextlib.redirect_stdout(io.StringIO()):
+                with patch("sys.argv", common + ["--max-total-usd", ".02"]):
+                    ab.main()
+                before = {p.parent.name: p.read_bytes() for p in out.glob("*/transcript.jsonl")}
+                self.assertEqual(len(before), 1)
+                with patch("sys.argv", common + ["--max-total-usd", ".03"]):
+                    ab.main()
+            after = {p.parent.name: p.read_bytes() for p in out.glob("*/transcript.jsonl")}
+            self.assertEqual(len(after), 2)
+            self.assertTrue(all(after[k] == v for k, v in before.items()))
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(report["schema"], "codemap.agent-bench/v2")
+            self.assertEqual({r["arm"] for r in report["runs"]}, set(ab.ARMS))
+            self.assertAlmostEqual(sum(r["cost_usd"] for r in report["runs"]), .02)
 
     def test_run(self):
         tmp = Path(tempfile.mkdtemp())

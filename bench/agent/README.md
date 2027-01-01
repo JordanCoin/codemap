@@ -10,7 +10,7 @@ python3 bench/agent/agent_bench.py report bench/agent/runs/<name>         # scor
 CODEMAP=/tmp/codemap python3 -m unittest discover -s bench/agent          # tests; calls no model
 ```
 
-It needs `git`, `go`, `ast-grep` and a signed-in `claude` CLI. A run is capped at $1 and the whole benchmark at $15 (`--max-run-usd`, `--max-total-usd`). Rerun with the same `--name` to resume. Transcripts stay in `bench/agent/runs/`, which git ignores: read them for personal data before you share them.
+It needs `git`, `go`, `ast-grep` and a signed-in `claude` CLI. The defaults are $1 estimated per run and $15 total admission budget (`--max-run-usd`, `--max-total-usd`). The runner reserves for in-flight jobs and counts prior terminal receipts before resuming. These are estimates, not a hard provider billing cap. Resume with the same `--name` in one process at a time; reconcile incomplete attempts without deleting their transcripts. Transcripts stay in `bench/agent/runs/`, which git ignores: read them for personal data before you share them.
 
 ## Tasks
 
@@ -33,7 +33,7 @@ Fixed before the first run:
 - **Cost**: what Claude Code reports, at list price. Cache reads are cheap, so it can move differently from context tokens. Runs share a prompt cache, so it is noisier too.
 - **Correct**: the exact answer, or hidden tests pass with no rule broken. A run that hits its budget or time limit is wrong, not dropped.
 
-The headline is codemap over baseline: the median per task and arm, then the geometric mean over tasks, with a 95% bootstrap interval that resamples tasks. A saving counts only if correctness holds.
+The headline is codemap over baseline: the median per task and arm, then the geometric mean over tasks, with a 95% bootstrap interval that resamples tasks. A saving counts only if correctness holds. Missing terminal cost or per-model token receipts are unknown, not zero; the usage/cost headline is withheld until receipts are comparable. A partial run is preserved, not retried automatically. The observed list-price sum is not a provider bill. The v2 JSON report uses null for unknown cost/token totals and includes receipt_complete; regrade saved transcripts instead of reusing a v1 score.
 
 A run is invalid, reported and left out when it did not test its arm: codemap was visible to the baseline, did not load in the other arm, or its session-start hook timed out so the agent never saw the map. The codemap arm starts warm: the hook has run twice in the workspace before the agent does, as it would have for someone who uses codemap.
 
