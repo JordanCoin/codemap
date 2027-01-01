@@ -281,7 +281,10 @@ codemap ask --json --budget 900 "hook session start"
 
 Returns compact deduplicated summary cards from codemap's map, or an explicit
 `NO_MATCH`. A question that names a symbol exactly returns the file defining it;
-source files rank above tests unless the question mentions tests. `--budget` is a
+source files rank above tests and examples unless the question mentions tests. It
+matches words in paths and symbol names, in any form (`parsed` finds `Parser`), so
+`NO_MATCH` means no name carries the words, not that the project lacks the
+feature; `codemap find` also searches file contents. `--budget` is a
 hard cap on the bytes printed (default 1200); with `--json`, a budget too small
 for the JSON framing (about 350 bytes) is an error. Design map and credit: [BARTENDER-ASK.md](design/BARTENDER-ASK.md).
 

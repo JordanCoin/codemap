@@ -58,6 +58,10 @@ const (
 	maxQueryBytes = 4096
 	maxEchoBytes  = 200
 	minEchoBytes  = 40
+
+	// noMatchMessage says what was compared and where to look next. It does
+	// not say the project has no answer: names are all ask judges by.
+	noMatchMessage = StatusNoMatch + " — no file's path and names carry most of these words; codemap find also searches file contents"
 )
 
 // stopwords are question words that say nothing about code. They are dropped
@@ -121,7 +125,7 @@ func Run(ctx context.Context, root string, filters scanner.Filters, query string
 		answer.BudgetBytes = DefaultBudgetBytes
 	}
 	if query == "" {
-		return noMatch(answer, noMatchMessage("empty query"), opts.JSON)
+		return noMatch(answer, StatusNoMatch+" — empty query", opts.JSON)
 	}
 
 	limit := opts.Limit
@@ -146,7 +150,11 @@ func Run(ctx context.Context, root string, filters scanner.Filters, query string
 		return Answer{}, err
 	}
 	defs := mergeDefinitions(append(indexedDefinitions(outcome.Analyses, names), declared...))
-	hits, exact := selectHits(outcome.Analyses, byPath, defs, terms, limit)
+	ranked, err := find.RankWithBody(ctx, root, outcome.Analyses, strings.Join(terms.terms, " "), stem)
+	if err != nil {
+		return Answer{}, err
+	}
+	hits, exact := selectHits(ranked, byPath, defs, terms, limit)
 
 	var graph *scanner.FileGraph
 	if fg, graphErr := scanner.BuildFileGraphFromOutcome(ctx, root, outcome, filters); graphErr == nil {
@@ -164,7 +172,7 @@ func Run(ctx context.Context, root string, filters scanner.Filters, query string
 		}
 	}
 	if len(hits) == 0 {
-		return noMatch(answer, noMatchMessage(""), opts.JSON)
+		return noMatch(answer, noMatchMessage, opts.JSON)
 	}
 
 	cards := make([]Card, 0, len(hits))
@@ -191,8 +199,7 @@ type question struct {
 
 // selectHits returns the files defining the symbols q names (exact), else the
 // reliable shortlist of ranked files. Source files come ahead of tests.
-func selectHits(analyses []scanner.FileAnalysis, byPath map[string]scanner.FileAnalysis, defs map[string][]string, q question, limit int) (hits []find.Hit, exact bool) {
-	ranked := find.Rank(analyses, strings.Join(q.terms, " "), len(analyses))
+func selectHits(ranked []find.Hit, byPath map[string]scanner.FileAnalysis, defs map[string][]string, q question, limit int) (hits []find.Hit, exact bool) {
 	if len(defs) > 0 {
 		scores := make(map[string]float64, len(ranked))
 		for _, hit := range ranked {
@@ -212,6 +219,26 @@ func selectHits(analyses []scanner.FileAnalysis, byPath map[string]scanner.FileA
 		hits = adaptiveShortlist(sourceFirst(filterReliableHits(ranked, byPath, q), q))
 	}
 	return hits[:min(len(hits), limit, maxCards)], len(defs) > 0
+}
+
+// stem cuts the common English endings, so that parse, parsed, parser and
+// parsing compare equal. Its result is for comparing, not for printing.
+func stem(w string) string {
+	strip := func(endings ...string) {
+		for _, end := range endings {
+			if base, ok := strings.CutSuffix(w, end); ok && len(base) >= 3 {
+				w = base
+				return
+			}
+		}
+	}
+	if !strings.HasSuffix(w, "ss") {
+		strip("s")
+	}
+	strip("ing", "ed", "ion")
+	strip("er", "or")
+	strip("e")
+	return w
 }
 
 func contentTerms(query string) question {
@@ -478,9 +505,22 @@ func sourceFirst(hits []find.Hit, q question) []find.Hit {
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
-		return !scanner.IsTestFile(hits[i].Path) && scanner.IsTestFile(hits[j].Path)
+		return !supporting(hits[i].Path) && supporting(hits[j].Path)
 	})
 	return hits
+}
+
+// supporting reports whether p is a test, or sits in a directory of tests,
+// examples or benchmarks.
+func supporting(p string) bool {
+	dirs := strings.Split(path.Dir(filepath.ToSlash(p)), "/")
+	return scanner.IsTestFile(p) || slices.ContainsFunc(dirs, func(d string) bool {
+		switch d {
+		case "test", "tests", "__tests__", "spec", "testdata", "fixtures", "example", "examples", "bench", "benches", "benchmarks":
+			return true
+		}
+		return false
+	})
 }
 
 // filterReliableHits keeps hits that carry most of the question's words. When
@@ -506,8 +546,9 @@ func filterReliableHits(hits []find.Hit, byPath map[string]scanner.FileAnalysis,
 		addTokens(surface, hit.Path)
 		// One word left of a sentence ("what time is it") is too thin to
 		// trust unless a file or directory carries it.
+		// hit.Matched is capped, so it can miss the name that carries a word.
 		if !q.sentence || len(qtokens) > 1 {
-			for _, name := range hit.Matched {
+			for _, name := range symbols(byPath[hit.Path]) {
 				addTokens(surface, name)
 			}
 		}
@@ -537,14 +578,14 @@ func symbols(a scanner.FileAnalysis) []string {
 
 func addTokens(set map[string]bool, s string) {
 	for _, tok := range splitIdentTokens(s) {
-		set[tok] = true
+		set[stem(tok)] = true
 	}
 }
 
 func carried(have map[string]bool, qtokens []string) int {
 	n := 0
 	for _, q := range qtokens {
-		if have[q] {
+		if have[stem(q)] {
 			n++
 		}
 	}
@@ -691,7 +732,8 @@ func buildCard(hit find.Hit, analysis scanner.FileAnalysis, graph *scanner.FileG
 }
 
 // fitBudget returns answer with the longest prefix of cards whose rendering
-// stays within the budget. The last card outlives the echo and coverage notes.
+// stays within the budget. Cards outlive the echo and the coverage notes, which
+// can be longer than all of them together.
 func fitBudget(answer Answer, cards []Card, asJSON bool) (Answer, error) {
 	answer.Status = StatusMatch
 	for n := len(cards); n > 0; n-- {
@@ -712,8 +754,7 @@ func fitBudget(answer Answer, cards []Card, asJSON bool) (Answer, error) {
 
 // trimFraming shortens the echoed query, then drops the coverage sources (the
 // status stays), then the echo, until answer fits its budget. It returns the
-// size it reached, which can still be over. With several cards it trims nothing:
-// dropping a card comes first.
+// size it reached, which can still be over.
 func trimFraming(answer Answer, asJSON bool) (Answer, int, error) {
 	used, err := measure(answer, asJSON)
 	for _, trim := range []func(){
@@ -721,7 +762,7 @@ func trimFraming(answer Answer, asJSON bool) (Answer, int, error) {
 		func() { answer.Coverage.Sources = []analysis.Source{} },
 		func() { answer.Query = "" },
 	} {
-		if err != nil || used <= answer.BudgetBytes || len(answer.Cards) > 1 {
+		if err != nil || used <= answer.BudgetBytes {
 			break
 		}
 		trim()
@@ -769,21 +810,11 @@ func measure(answer Answer, asJSON bool) (int, error) {
 }
 
 func matchMessage(cards []Card) string {
-	if len(cards) == 0 {
-		return "MATCH — compact cards selected"
+	files := "1 file"
+	if len(cards) != 1 {
+		files = fmt.Sprintf("%d files", len(cards))
 	}
-	if len(cards) == 1 {
-		return "MATCH — smallest sufficient card"
-	}
-	return fmt.Sprintf("MATCH — %d compact cards (adaptive shortlist)", len(cards))
-}
-
-func noMatchMessage(detail string) string {
-	base := "NO_MATCH — no sufficiently reliable relevant record found"
-	if detail == "" {
-		return base
-	}
-	return base + " (" + detail + ")"
+	return StatusMatch + " — " + files + " matched by path and names"
 }
 
 // RenderText writes the agent-facing compact answer, never longer than its
@@ -821,7 +852,11 @@ func renderText(a Answer) string {
 	}
 	if a.Coverage.Status != "" {
 		if len(notes) == 0 {
-			fmt.Fprintf(&b, "Coverage: %s\n", a.Coverage.Status)
+			omitted := ""
+			if a.Coverage.Status != analysis.CoverageComplete && len(a.Coverage.Sources) == 0 {
+				omitted = " (notes omitted to fit the budget; raise it to read them)"
+			}
+			fmt.Fprintf(&b, "Coverage: %s%s\n", a.Coverage.Status, omitted)
 		} else {
 			fmt.Fprintf(&b, "Coverage: %s — %s\n", a.Coverage.Status, strings.Join(notes, "; "))
 		}

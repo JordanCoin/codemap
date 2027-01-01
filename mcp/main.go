@@ -295,8 +295,9 @@ func NewServer(options RuntimeOptions) *mcp.Server {
 	// Tool: ask - EXPERIMENTAL bartender-inspired smallest-sufficient retrieval
 	mcp.AddTool(server, &mcp.Tool{
 		Name:         "ask",
-		Description:  "[EXPERIMENTAL bartender prototype] Ask a question about the codebase and receive the smallest sufficient context built from compact deduplicated summary cards of codemap's map, or an explicit NO_MATCH when nothing is reliable enough. Prefer this over dumping get_structure/get_dependencies when you only need a short answer. Does not change other tools. Design credit: https://github.com/everoo/bartender",
+		Description:  "[EXPERIMENTAL bartender prototype] Ask a question about the codebase and receive the smallest sufficient context built from compact deduplicated summary cards of codemap's map, or an explicit NO_MATCH when no path or symbol name carries most of the question's words. NO_MATCH does not mean the project lacks it: try find, which also searches file contents. Prefer this over dumping get_structure/get_dependencies when you only need a short answer. Does not change other tools. Design credit: https://github.com/everoo/bartender",
 		OutputSchema: mustSchemaFor[ask.Answer](),
+		Annotations:  readOnlyTool,
 	}, handleAsk)
 
 	// Tool: status - Verify MCP connection

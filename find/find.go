@@ -60,11 +60,10 @@ func Run(ctx context.Context, root string, filters scanner.Filters, query string
 	if err != nil {
 		return Report{}, err
 	}
-	body, err := bodyHits(ctx, root, outcome.Analyses, query)
+	hits, err := RankWithBody(ctx, root, outcome.Analyses, query, nil)
 	if err != nil {
 		return Report{}, err
 	}
-	hits := mergeBody(rankAll(outcome.Analyses, query), body)
 	report := Report{Schema: Schema, Query: query, Hits: truncate(hits, limit)}
 	sources := outcome.Sources
 	if fg, graphErr := scanner.BuildFileGraphFromOutcome(ctx, root, outcome, filters); graphErr == nil {
@@ -85,21 +84,32 @@ func Run(ctx context.Context, root string, filters scanner.Filters, query string
 // Rank scores every analysis against query and returns the top limit hits
 // with a positive score. Importer fields are left zero; Run fills them.
 func Rank(analyses []scanner.FileAnalysis, query string, limit int) []Hit {
-	return truncate(rankAll(analyses, query), limit)
+	return truncate(rankAll(analyses, query, nil), limit)
 }
 
-func rankAll(analyses []scanner.FileAnalysis, query string) []Hit {
-	queryTokens := tokenize(query)
+// RankWithBody is Rank without a limit, with each file's contents scored too.
+// Words that fold maps to the same value compare equal; a nil fold compares
+// them as they are.
+func RankWithBody(ctx context.Context, root string, analyses []scanner.FileAnalysis, query string, fold func(string) string) ([]Hit, error) {
+	body, err := bodyHits(ctx, root, analyses, query, fold)
+	if err != nil {
+		return nil, err
+	}
+	return mergeBody(rankAll(analyses, query, fold), body), nil
+}
+
+func rankAll(analyses []scanner.FileAnalysis, query string, fold func(string) string) []Hit {
+	queryTokens := tokenize(query, fold)
 	if len(queryTokens) == 0 {
 		return nil
 	}
-	rawQuery := rawTokens(query)
+	rawQuery := rawTokens(query, fold)
 
 	docs := make([][]string, len(analyses))
 	df := make(map[string]int)
 	totalLen := 0
 	for i, a := range analyses {
-		docs[i] = tokenize(strings.Join(append(append([]string{a.Path}, a.Functions...), a.Types...), " "))
+		docs[i] = tokenize(strings.Join(append(append([]string{a.Path}, a.Functions...), a.Types...), " "), fold)
 		totalLen += len(docs[i])
 		for _, tok := range unique(docs[i]) {
 			df[tok]++
@@ -126,8 +136,8 @@ func rankAll(analyses []scanner.FileAnalysis, query string) []Hit {
 			idf := math.Log((n-float64(df[q])+0.5)/(float64(df[q])+0.5) + 1)
 			score += idf * (f * (bm25K1 + 1)) / (f + bm25K1*(1-bm25B+bm25B*float64(len(docs[i]))/avgLen))
 		}
-		matched := matchedNames(a, rawQuery)
-		score += exactBonus * float64(countExact(a, rawQuery))
+		matched := matchedNames(a, rawQuery, fold)
+		score += exactBonus * float64(countExact(a, rawQuery, fold))
 		if score <= 0 {
 			continue
 		}
@@ -161,8 +171,8 @@ func truncate(hits []Hit, limit int) []Hit {
 // A file needs two distinct query tokens (one for a one-word query).
 // ponytail: reads every indexed file under 1 MB on each query; add a
 // content index if find on large repos gets slow.
-func bodyHits(ctx context.Context, root string, analyses []scanner.FileAnalysis, query string) ([]Hit, error) {
-	queryTokens := unique(tokenize(query))
+func bodyHits(ctx context.Context, root string, analyses []scanner.FileAnalysis, query string, fold func(string) string) ([]Hit, error) {
+	queryTokens := unique(tokenize(query, fold))
 	need := min(2, len(queryTokens))
 	if need == 0 {
 		return nil, ctx.Err()
@@ -186,7 +196,7 @@ func bodyHits(ctx context.Context, root string, analyses []scanner.FileAnalysis,
 			continue
 		}
 		words := make(map[string]struct{})
-		for _, w := range tokenize(string(data)) {
+		for _, w := range tokenize(string(data), fold) {
 			words[w] = struct{}{}
 		}
 		for _, q := range queryTokens {
@@ -261,7 +271,7 @@ func Render(w io.Writer, r Report) {
 
 // tokenize splits identifiers and paths into lowercase words: camelCase,
 // snake_case, kebab-case, dots and slashes are all boundaries.
-func tokenize(s string) []string {
+func tokenize(s string, fold func(string) string) []string {
 	var out []string
 	var cur []rune
 	flush := func() {
@@ -285,14 +295,24 @@ func tokenize(s string) []string {
 		}
 	}
 	flush()
-	return out
+	return folded(out, fold)
+}
+
+func folded(words []string, fold func(string) string) []string {
+	if fold == nil {
+		return words
+	}
+	for i, w := range words {
+		words[i] = fold(w)
+	}
+	return words
 }
 
 // rawTokens keeps whole query words (lowercased) for the exact-substring bonus.
-func rawTokens(s string) []string {
-	return unique(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+func rawTokens(s string, fold func(string) string) []string {
+	return unique(folded(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}))
+	}), fold))
 }
 
 func names(a scanner.FileAnalysis) []string {
@@ -305,8 +325,8 @@ func names(a scanner.FileAnalysis) []string {
 
 // hasWord reports whether q is one of name's split words (loadTheme has
 // "theme"; DataModel does not have "mode").
-func hasWord(name, q string) bool {
-	for _, w := range tokenize(name) {
+func hasWord(name, q string, fold func(string) string) bool {
+	for _, w := range tokenize(name, fold) {
 		if w == q {
 			return true
 		}
@@ -314,11 +334,11 @@ func hasWord(name, q string) bool {
 	return false
 }
 
-func matchedNames(a scanner.FileAnalysis, raw []string) []string {
+func matchedNames(a scanner.FileAnalysis, raw []string, fold func(string) string) []string {
 	var out []string
 	for _, name := range names(a) {
 		for _, q := range raw {
-			if hasWord(name, q) {
+			if hasWord(name, q, fold) {
 				out = append(out, name)
 				break
 			}
@@ -330,11 +350,11 @@ func matchedNames(a scanner.FileAnalysis, raw []string) []string {
 	return out
 }
 
-func countExact(a scanner.FileAnalysis, raw []string) int {
+func countExact(a scanner.FileAnalysis, raw []string, fold func(string) string) int {
 	count := 0
 	for _, q := range raw {
 		for _, name := range names(a) {
-			if hasWord(name, q) {
+			if hasWord(name, q, fold) {
 				count++
 				break
 			}

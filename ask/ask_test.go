@@ -233,7 +233,7 @@ func TestExactNameOutranksOtherCase(t *testing.T) {
 	}
 }
 
-func TestFitBudgetTrimsFramingBeforeTheOnlyCard(t *testing.T) {
+func TestFitBudgetTrimsFramingBeforeCards(t *testing.T) {
 	card := Card{ID: "file:web/a.ts", Revision: "0123456789ab", Type: "file", Label: "a.ts", Capsule: strings.Repeat("s", 200), Paths: []string{"web/a.ts"}}
 	answer := Answer{Schema: Schema, Query: strings.Repeat("q", maxEchoBytes), BudgetBytes: DefaultBudgetBytes}
 	answer.Coverage.Status = "partial"
@@ -247,8 +247,11 @@ func TestFitBudgetTrimsFramingBeforeTheOnlyCard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Status != StatusMatch || len(got.Cards) != 1 || got.Coverage.Status != "partial" || got.UsedBytes > budget {
+			if got.Status != StatusMatch || len(got.Cards) == 0 || budget == DefaultBudgetBytes && len(got.Cards) != 2 || got.Coverage.Status != "partial" || got.UsedBytes > budget {
 				t.Fatalf("json=%v budget %d: %+v", asJSON, budget, got)
+			}
+			if text := RenderText(got); len(got.Coverage.Sources) == 0 && !strings.Contains(text, "notes omitted") {
+				t.Fatalf("dropped coverage notes without saying so:\n%s", text)
 			}
 		}
 	}
@@ -274,6 +277,65 @@ func TestRunRanksSourceAboveTests(t *testing.T) {
 	}
 	if got := first("tests for retry backoff"); got != "retry/backoff_test.go" {
 		t.Fatalf("test question answered with %s", got)
+	}
+}
+
+func TestRunMatchesWordForms(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"app/blueprints.py":  "def register():\n    pass\n",
+		"app/templating.py":  "def render():\n    pass\n",
+		"app/skills.py":      "def load():\n    pass\n",
+		"tests/rendering.py": "def rendered_templates():\n    pass\n\ndef render_template():\n    pass\n",
+	})
+	for query, want := range map[string]string{
+		"how are blueprints registered": "app/blueprints.py",
+		"how are templates rendered":    "app/templating.py", // tests/ directory ranks behind
+		"where are skills loaded":       "app/skills.py",
+		"where are invoices registered": "",
+	} {
+		answer, err := Run(context.Background(), root, scanner.Filters{}, query, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if len(answer.Cards) > 0 {
+			got = answer.Cards[0].Paths[0]
+		}
+		if got != want {
+			t.Errorf("%q: first card %q, want %q", query, got, want)
+		}
+	}
+}
+
+// find lists at most five matched names, which must not hide a sixth that
+// carries the question's other word.
+func TestReliabilityReadsEveryName(t *testing.T) {
+	a := scanner.FileAnalysis{Path: "core/app.go", Functions: []string{"OpenA", "OpenB", "OpenC", "OpenD", "OpenE", "CloseTicket"}}
+	hit := find.Hit{Path: a.Path, Score: 9, Matched: a.Functions[:5]}
+	byPath := map[string]scanner.FileAnalysis{a.Path: a}
+	if got := filterReliableHits([]find.Hit{hit}, byPath, contentTerms("open ticket")); len(got) != 1 {
+		t.Fatalf("hit dropped: %+v", got)
+	}
+}
+
+func TestStem(t *testing.T) {
+	for _, forms := range [][]string{
+		{"parse", "parses", "parsed", "parser", "parsing"},
+		{"load", "loads", "loaded", "loader", "loading"},
+		{"detect", "detected", "detection", "detector"},
+		{"register", "registered", "registers"},
+	} {
+		for _, w := range forms[1:] {
+			if stem(w) != stem(forms[0]) {
+				t.Errorf("stem(%q) = %q, stem(%q) = %q", w, stem(w), forms[0], stem(forms[0]))
+			}
+		}
+	}
+	for _, w := range []string{"process", "ring", "user"} {
+		if got := stem(w); got == "" || len(got) < 3 {
+			t.Errorf("stem(%q) = %q", w, got)
+		}
 	}
 }
 

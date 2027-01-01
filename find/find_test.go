@@ -30,7 +30,7 @@ func TestRankPrefersSymbolVocabulary(t *testing.T) {
 	if got := strings.Join(hits[0].Matched, ","); got != "use-theme.ts,useTheme,saveTheme" {
 		t.Fatalf("matched = %q", got)
 	}
-	if got := tokenize("HTTPServer_loadTheme.v2"); strings.Join(got, " ") != "http server load theme v2" {
+	if got := tokenize("HTTPServer_loadTheme.v2", nil); strings.Join(got, " ") != "http server load theme v2" {
 		t.Fatalf("tokenize = %v", got)
 	}
 }
@@ -100,11 +100,32 @@ func TestBodyHitsHonorsCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	hits, err := bodyHits(ctx, root, []scanner.FileAnalysis{{Path: "a.go"}}, "converter values")
+	hits, err := bodyHits(ctx, root, []scanner.FileAnalysis{{Path: "a.go"}}, "converter values", nil)
 	if err == nil || len(hits) != 0 {
 		t.Fatalf("cancelled ctx: hits=%+v err=%v, want no hits and an error", hits, err)
 	}
 	if _, err := Run(ctx, root, scanner.Filters{}, "converter values", 5); err == nil {
 		t.Fatal("Run with cancelled ctx returned no error")
+	}
+}
+
+func TestRankWithBodyFoldsWords(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc Loader() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	analyses := []scanner.FileAnalysis{{Path: "a.go", Functions: []string{"Loader"}}}
+	fold := func(w string) string { return strings.TrimSuffix(strings.TrimSuffix(w, "er"), "ed") }
+	for _, tt := range []struct {
+		fold func(string) string
+		want int
+	}{{nil, 0}, {fold, 1}} {
+		hits, err := RankWithBody(context.Background(), root, analyses, "loaded", tt.fold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != tt.want {
+			t.Fatalf("fold set %v: hits = %+v", tt.fold != nil, hits)
+		}
 	}
 }
