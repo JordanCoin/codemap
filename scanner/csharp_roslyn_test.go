@@ -178,3 +178,34 @@ func TestCSharpRoslynVisualStudio(t *testing.T) {
 		t.Fatalf("%s: %q, %v (%v)", toolchain, out, err, command)
 	}
 }
+
+// A Roslyn older than the code would give fewer links than name matching.
+func TestCSharpRoslynUnreadableSyntax(t *testing.T) {
+	if _, err := findRoslyn(context.Background()); err != nil {
+		t.Skip(err)
+	}
+	if s, err := NewAstGrepScanner(); err != nil {
+		t.Skip("ast-grep not available")
+	} else {
+		s.Close()
+	}
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"A.cs": "class A { B b; }",
+		"B.cs": "public class B {}",
+		// Stands for syntax from a later C#.
+		"C.cs": "class C { void M() { <<< later >>> } }",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CODEMAP_TRY_ROSLYN", "true")
+	graph, err := BuildFileGraph(context.Background(), root, Filters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmt.Sprint(graph.Coverage), "Roslyn") || !slices.Contains(graph.Imports["A.cs"], "B.cs") {
+		t.Fatalf("imports = %v, coverage = %+v", graph.Imports, graph.Coverage)
+	}
+}

@@ -28,7 +28,7 @@ CODEMAP_TRY_ROSLYN=true codemap --deps .
 - Uses the Roslyn already installed and downloads nothing. It needs the .NET SDK 2.1 or later, and uses the newest one, including releases that came out after codemap did. With no SDK on Windows, it uses Visual Studio or Build Tools 2015 or later.
 - The first run compiles a small helper into the user cache directory against that SDK's Roslyn.
 - With no Roslyn (a .NET runtime alone, or .NET Framework without Visual Studio), codemap says so and uses name matching.
-- An older SDK does not read newer C# syntax, so links from such code are missed.
+- An older SDK does not read newer C# syntax, so links from such code are missed. When more than a tenth of the files fail to parse, codemap says so and uses name matching.
 - Tested with SDK 11. Other SDK versions and Visual Studio are untested.
 - Reads the `.cs` files only: no restore or build of your repository. A name that needs a NuGet package or generated code to bind is missed.
 - `#if` is read for a .NET build with no platform symbols such as `UNIX`.

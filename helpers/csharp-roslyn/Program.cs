@@ -51,10 +51,29 @@ class Program
         var trees = new SyntaxTree[paths.Count];
         Parallel.For(0, paths.Count, i =>
             trees[i] = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, paths[i])), options, path: paths[i]));
+        // Code newer than this Roslyn loses so many links that name matching
+        // does better, so give up when more than a tenth of the files fail to parse.
+        // shortcut: a fixed share; measure on old SDKs if it proves too strict.
+        var unread = trees.Count(t => t.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error));
+        if (unread * 10 > trees.Length)
+        {
+            Console.Error.WriteLine(unread + " of " + trees.Length + " C# files use syntax this Roslyn cannot read");
+            Environment.Exit(3);
+        }
+
+        // Before C# 10 there is no `global using`, so each file gets the usings.
+        var generated = CSharpSyntaxTree.ParseText(string.Concat(usings.Select(u => "global using " + u + ";\n")), options);
+        if (generated.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            var directives = usings.Select(u => SyntaxFactory.UsingDirective(SyntaxFactory.ParseName(u))).ToArray();
+            Parallel.For(0, paths.Count, i => trees[i] = CSharpSyntaxTree.Create(
+                ((CompilationUnitSyntax)trees[i].GetRoot()).AddUsings(directives), options, paths[i]));
+            generated = null;
+        }
+
         // In input order, so that the compilation is the same on every run.
         var sources = new Dictionary<SyntaxTree, string>();
         for (var i = 0; i < trees.Length; i++) sources[trees[i]] = paths[i];
-        var generated = CSharpSyntaxTree.ParseText(string.Concat(usings.Select(u => "global using " + u + ";\n")), options);
 
         // The .NET and ASP.NET assemblies of the runtime this is running on.
         // (.NET Framework loads mscorlib from the GAC, so its path would not do.)
@@ -68,7 +87,7 @@ class Program
 
         // shortcut: one compilation for the whole repository; split by project if
         // same-named types across projects turn out to cost precision.
-        var compilation = CSharpCompilation.Create("repo", sources.Keys.Concat(new[] { generated }), references);
+        var compilation = CSharpCompilation.Create("repo", sources.Keys.Concat(generated == null ? new SyntaxTree[0] : new[] { generated }), references);
 
         // Every name a file declares: the identifiers that are not uses, using
         // aliases, and the Program class that top-level statements make. A use
