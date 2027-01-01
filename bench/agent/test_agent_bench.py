@@ -1,4 +1,6 @@
 """python3 -m unittest discover -s bench/agent   (needs go; calls no model)"""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -6,6 +8,7 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from unittest.mock import patch
 
 import agent_bench as ab
 
@@ -145,13 +148,74 @@ assert has == ("--mcp-config" in sys.argv), r
 print(json.dumps({"type": "system", "subtype": "init", "skills": ["codemap"] if has else [], "mcp_servers": [{"name": "codemap", "status": "connected"}] if has else []}))
 n = 50 if has else 100
 print(json.dumps({"type": "assistant", "message": {"id": "a", "model": "m", "usage": {"input_tokens": n}, "content": []}}))
-print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "total_cost_usd": 0.01, "modelUsage": {"m": {"inputTokens": n, "outputTokens": 1}}}))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "total_cost_usd": 0.01, "modelUsage": {"m": {"inputTokens": n, "outputTokens": 1, "cacheCreationInputTokens": 0, "cacheReadInputTokens": 0}}}))
 '''
 
 
 @unittest.skipUnless(os.environ.get("CODEMAP"), "set CODEMAP to a codemap binary")
 class EndToEnd(unittest.TestCase):
     """The whole path with a stand-in for claude: workspace, setup, shim, score, report."""
+
+    def test_cli_resume_uses_prior_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            fake = tmp / "claude"
+            fake.write_text(FAKE)
+            fake.chmod(0o755)
+            shutil.copyfile(ab.HERE / "tasks.json", tmp / "tasks.json")
+            common = ["agent_bench.py", "run", "--task", "orders-status", "--reps", "1",
+                      "--name", "resume", "--claude", str(fake), "--codemap",
+                      os.environ["CODEMAP"], "--model", "m", "--jobs", "2",
+                      "--max-run-usd", ".02", "--cache", str(tmp / "cache")]
+            out = tmp / "runs" / "resume"
+            with patch.object(ab, "HERE", tmp), contextlib.redirect_stdout(io.StringIO()):
+                with patch("sys.argv", common + ["--max-total-usd", ".02"]):
+                    ab.main()
+                before = {p.parent.name: p.read_bytes() for p in out.glob("*/transcript.jsonl")}
+                self.assertEqual(len(before), 1)
+                initial_header = (out / "header.json").read_bytes()
+                initial_report = json.loads((out / "report.json").read_text())
+                self.assertEqual(initial_report["comparison_coverage"]["status"], "partial")
+                self.assertEqual(initial_report["comparison_coverage"]["planned"], 2)
+                with patch("sys.argv", ["agent_bench.py", "report", str(out)]):
+                    ab.main()
+                self.assertEqual(json.loads((out / "report.json").read_text())["comparison_coverage"],
+                                 initial_report["comparison_coverage"])
+                with patch("sys.argv", common + ["--max-total-usd", ".03"]):
+                    ab.main()
+            after = {p.parent.name: p.read_bytes() for p in out.glob("*/transcript.jsonl")}
+            self.assertEqual(len(after), 2)
+            self.assertTrue(all(after[k] == v for k, v in before.items()))
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(report["schema"], "codemap.agent-bench/v2")
+            self.assertEqual((out / "header.json").read_bytes(), initial_header)
+            self.assertEqual(report["comparison_coverage"]["status"], "complete")
+            self.assertEqual({r["arm"] for r in report["runs"]}, set(ab.ARMS))
+            self.assertAlmostEqual(sum(r["cost_usd"] for r in report["runs"]), .02)
+
+    def test_filtered_resume_cannot_shrink_or_expand_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            shutil.copyfile(ab.HERE / "tasks.json", tmp / "tasks.json")
+            common = ["agent_bench.py", "run", "--name", "fixed",
+                      "--model", "m", "--reps", "1"]
+            out = tmp / "runs" / "fixed"
+            with patch.object(ab, "HERE", tmp), patch.object(ab, "preflight"), \
+                    patch.object(ab, "sh", return_value=Namespace(stdout="test-version")), \
+                    patch.object(ab, "run_budgeted", return_value=(0, 4, False)) as scheduler, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with patch("sys.argv", common + ["--task", "orders-status", "--task", "orders-backoff"]):
+                    ab.main()
+                original = (out / "header.json").read_bytes()
+                with patch("sys.argv", common + ["--task", "orders-status"]):
+                    ab.main()
+                self.assertEqual((out / "header.json").read_bytes(), original)
+                self.assertEqual(json.loads((out / "report.json").read_text())["comparison_coverage"]["planned"], 4)
+                self.assertEqual(len(scheduler.call_args.args[0]), 2)
+                with patch("sys.argv", common + ["--task", "orders-status", "--reps", "2"]):
+                    with self.assertRaisesRegex(SystemExit, "expand the original"):
+                        ab.main()
+                self.assertEqual(scheduler.call_count, 2)
 
     def test_run(self):
         tmp = Path(tempfile.mkdtemp())
@@ -163,8 +227,29 @@ class EndToEnd(unittest.TestCase):
         task = BY_ID["orders-status"]
         scores = [ab.run_one((task, a, r), args, {"orders": ab.FIXTURES / "orders"}, REPOS, tmp / "out") for a in ab.ARMS for r in (1, 2)]
         self.assertEqual([s["invalid"] for s in scores], [None] * 4)
-        text = ab.write_report(tmp / "out", {"name": "t", "model": "m", "codemap": "x"}, TASKS)
+        header = {"name": "t", "model": "m", "codemap": "x",
+                  "planned_jobs": [ab.job_name((task, a, r)) for a in ab.ARMS for r in (1, 2)]}
+        text = ab.write_report(tmp / "out", header, TASKS)
         self.assertIn("| context tokens | -50% | -50% to -50% |", text)
+
+    def test_timed_out_run_does_not_end_the_benchmark(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            fake = tmp / "claude"
+            fake.write_text(FAKE.replace('print(json.dumps({"type": "result"',
+                                         'sys.stdout.flush()\nif has: __import__("time").sleep(60)\nprint(json.dumps({"type": "result"'))
+            fake.chmod(0o755)
+            shutil.copyfile(ab.HERE / "tasks.json", tmp / "tasks.json")
+            argv = ["agent_bench.py", "run", "--task", "orders-status", "--reps", "1", "--name", "slow", "--jobs", "1",
+                    "--claude", str(fake), "--codemap", os.environ["CODEMAP"], "--model", "m", "--timeout", "8",
+                    "--max-run-usd", "0.5", "--cache", str(tmp / "cache")]
+            with patch.object(ab, "HERE", tmp), patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()) as printed:
+                ab.main()
+                spent, done, _ = ab.resume_receipts(tmp / "runs" / "slow")
+                ab.main()  # resumes without launching or refusing
+            self.assertEqual((float(spent), len(done)), (0.51, 2))
+            self.assertIn("| context tokens | not comparable |", printed.getvalue())
+            self.assertIn("stopped: timeout", printed.getvalue())
 
 
 if __name__ == "__main__":
