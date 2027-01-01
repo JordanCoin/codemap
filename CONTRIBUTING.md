@@ -76,6 +76,13 @@ go test ./...
 
 Output is reviewed against [docs/OUTPUT-STANDARD.md](docs/OUTPUT-STANDARD.md): sourced, precise, bounded, useful. A PR that adds or changes a printed line quotes it and says which tests it passes.
 
+## Releasing
+
+1. Replace the text of `docs/RELEASE_NOTES.md` with what changed for users, and merge it. Create the file if it is missing. Leave out the version and the changelog link, because the workflow adds the link.
+2. Run the [Release workflow](https://github.com/JordanCoin/codemap/actions/workflows/release.yml) on `main` with a version bump and **Dry run** unticked.
+
+The file is used only if it changed since the previous tag. Otherwise the release page gets the commit list, and the run shows a warning.
+
 ## Questions?
 
 Open an issue or reach out. We're happy to help!

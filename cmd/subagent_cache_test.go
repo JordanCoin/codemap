@@ -19,8 +19,11 @@ func subagentCacheRepo(t *testing.T, delay time.Duration) (root string, renders,
 	t.Helper()
 	root = makeRepoOnBranch(t, "main")
 	renders, launches = new(atomic.Int32), new(atomic.Int32)
-	origRender, origLaunch := renderSubagentBlock, startSubagentRefresh
-	t.Cleanup(func() { renderSubagentBlock, startSubagentRefresh = origRender, origLaunch })
+	origRender, origFallback, origLaunch := renderSubagentBlock, renderSubagentFallback, startSubagentRefresh
+	t.Cleanup(func() {
+		renderSubagentBlock, renderSubagentFallback, startSubagentRefresh = origRender, origFallback, origLaunch
+	})
+	renderSubagentFallback = func(context.Context, string) string { return "fallback\n" }
 	renderSubagentBlock = func(ctx context.Context, root string) (string, error) {
 		renders.Add(1)
 		time.Sleep(delay)
@@ -100,9 +103,9 @@ func TestSubagentStartConcurrentMissesLaunchOneRender(t *testing.T) {
 	waitForSubagentRefresh(t, root)
 }
 
-// A render slower than the budget prints nothing for anyone, yet still fills
-// the cache afterwards and drops its lock.
-func TestSubagentStartSlowRenderPrintsNothingAndFillsTheCacheLater(t *testing.T) {
+// A render slower than the budget gives every caller the block without hubs,
+// yet still fills the cache afterwards and drops its lock.
+func TestSubagentStartSlowRenderPrintsTheFallbackAndFillsTheCacheLater(t *testing.T) {
 	root, renders, launches := subagentCacheRepo(t, 0)
 	// The render waits for every caller to give up, whatever the machine's
 	// speed, so "slow" is a fact of the test, not a race.
@@ -117,7 +120,7 @@ func TestSubagentStartSlowRenderPrintsNothingAndFillsTheCacheLater(t *testing.T)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if out := subagentStartBlock(root, 20*time.Millisecond); out != "" {
+			if out := subagentStartBlock(root, 20*time.Millisecond); out != "fallback\n" {
 				t.Errorf("slow render printed %q", out)
 			}
 		}()
@@ -137,7 +140,7 @@ func TestSubagentStartTakesOverAStaleLock(t *testing.T) {
 	if err := os.WriteFile(lock, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out := subagentStartBlock(root, 50*time.Millisecond); out != "" || launches.Load() != 0 {
+	if out := subagentStartBlock(root, 50*time.Millisecond); out != "fallback\n" || launches.Load() != 0 {
 		t.Fatalf("a fresh lock must hold: out=%q launches=%d", out, launches.Load())
 	}
 	stale := time.Now().Add(-2 * subagentRefreshBound)
@@ -159,7 +162,7 @@ func TestSubagentStartTakesOverTheLockOfADeadRefresher(t *testing.T) {
 	if err := os.WriteFile(lock, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out := subagentStartBlock(root, 50*time.Millisecond); out != "" || launches.Load() != 0 {
+	if out := subagentStartBlock(root, 50*time.Millisecond); out != "fallback\n" || launches.Load() != 0 {
 		t.Fatalf("a live refresher's lock must hold: out=%q launches=%d", out, launches.Load())
 	}
 	dead := exec.Command("git", "--version")

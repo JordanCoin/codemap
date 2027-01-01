@@ -58,7 +58,7 @@ Next: codemap --deps · codemap --importers scanner/astgrep.go
    • cmd/config.go
    • cmd/config_more_test.go
    • cmd/config_test.go
-   ... and 37 more
+   … 37 more lines, one per dependent
    Imports 2 hub(s): internal/projectpath/ (2 files), limits/ (2 files)
 Coverage: complete
 ```
@@ -83,17 +83,40 @@ Ranked by path and symbol match, each hit tagged with its importer count. Lexica
 
 **And the one line every answer carries.** Every dependency answer reports a coverage status: `complete`, `partial`, or `unavailable`, with the source that could not be trusted. A partial graph never reads as a complete one, so "nothing imports this" and "I couldn't tell" are different answers. The full contract is in [docs/RESOLUTION.md](docs/RESOLUTION.md#the-coverage-contract).
 
+## Rules a check enforces
+
+An agent can skip a sentence in AGENTS.md. A rule in `.codemap/boundaries.json` is checked against the resolved imports and the syntax tree, and the failure says what to do instead. `codemap check`:
+
+```
+FAIL ui -> db: src/ui/pane.ts:2 imports src/db/client.ts
+  rule: ui-no-db
+  fix: read through src/data
+FAIL no-timers: src/ui/pane.ts:6 calls setTimeout
+  rule: no-timers
+  fix: derive the state during render
+FAIL: 2 violation(s). Rules: 1 import (0 transitive), 1 symbol. Checked 1 files and 2 imports; no rule covers 2 source files.
+Coverage: complete
+```
+
+- `codemap check --diff` fails only for violations the branch added, so you can run it in CI on a codebase that already has some.
+- `codemap check --baseline write` records today's violations, and `--debt` lists them most imported file first, because those are the ones that get copied.
+- `codemap comments --diff` shows new comments that sit next to a banned function, usually to excuse it.
+- `codemap layers --suggest` drafts the first rules from the imports you already have.
+
+Import rules cover every language codemap resolves. Function rules cover TypeScript, JavaScript and Go, and the output names files it could not check. [docs/BOUNDARIES.md](docs/BOUNDARIES.md)
+
 ## What it's for
 
 An agent reading your repo can see what a file *says*. It can't cheaply see what depends on that file. That answer lives in `go.mod`, Cargo workspace membership, `package.json` `exports` maps, and `tsconfig` path aliases, not in the source text.
 
-codemap computes three things:
+codemap computes four things:
 
 | | |
 |---|---|
 | **Orientation** | A structure map with the most-imported files called out. Cheap cold start, useful when an agent has no memory of the last hour. |
 | **Dependency graph** | Imports resolved through each ecosystem's real rules, not string matching. |
 | **Blast radius** | Who breaks if you change this file. |
+| **Boundaries** | Which imports and functions break the rules you wrote, with file and line. |
 
 ## Install
 
@@ -116,6 +139,9 @@ codemap --diff              # what changed vs main
 codemap --deps .            # dependency flow
 codemap --importers <file>  # who imports a file
 codemap blast-radius        # review bundle: diff + deps + importers
+codemap check               # fail on forbidden imports and functions, with file and line
+codemap layers              # layers the paths encode, and the imports between them
+codemap comments --diff     # comments this branch added, and which excuse a banned function
 codemap find "<query>"      # where is X defined
 codemap ask "<question>"    # EXPERIMENTAL: smallest-sufficient cards or NO_MATCH
 codemap handoff .           # save a handoff for the next agent
@@ -139,6 +165,7 @@ Opt-in prototype of [bartender](https://github.com/everoo/bartender) ideas from 
 | install in CI or from a tarball | [docs/INSTALL.md](docs/INSTALL.md) |
 | wire up my agent | [docs/HOOKS.md](docs/HOOKS.md) |
 | trust the dependency numbers | [docs/RESOLUTION.md](docs/RESOLUTION.md) |
+| forbid imports or functions | [docs/BOUNDARIES.md](docs/BOUNDARIES.md) |
 | see every flag and mode | [docs/COMMANDS.md](docs/COMMANDS.md) |
 | tune what the agent sees | [docs/CONFIG.md](docs/CONFIG.md) |
 | use the MCP tools or Codex | [docs/MCP.md](docs/MCP.md) |
@@ -147,7 +174,7 @@ Opt-in prototype of [bartender](https://github.com/everoo/bartender) ideas from 
 
 ## Roadmap
 
-Shipped: diff/skyline/deps modes, project config, Claude + Codex hooks and MCP, cross-agent handoff, remote repos, intent routing, skills framework, context protocol, HTTP API, build-system-aware resolution for Go/Rust/JS/TS, and the versioned coverage contract.
+Shipped: diff/skyline/deps modes, project config, Claude + Codex hooks and MCP, cross-agent handoff, remote repos, intent routing, skills framework, context protocol, HTTP API, build-system-aware resolution for Go/Rust/JS/TS, the versioned coverage contract, and import and function boundaries.
 
 Next:
 
@@ -162,7 +189,7 @@ Next:
 
 ## Contributing
 
-Fork → branch → commit → PR. See [CONTRIBUTING.md](CONTRIBUTING.md) before adding a new language.
+Fork → branch → commit → PR. See [CONTRIBUTING.md](CONTRIBUTING.md) before adding a new language. Coding agents read [AGENTS.md](AGENTS.md).
 
 ## License
 

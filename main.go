@@ -273,11 +273,36 @@ func main() {
 		return
 	}
 
+	// Handle "session" subcommand before global flag parsing
+	if len(os.Args) >= 2 && os.Args[1] == "session" {
+		root, _ := os.Getwd()
+		if code := runSessionSubcommand(os.Args[2:], root, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
+	// Handle "check", "layers" and "comments" subcommands before global flag parsing
+	if len(os.Args) >= 2 && (os.Args[1] == "check" || os.Args[1] == "layers" || os.Args[1] == "comments") {
+		root, _ := os.Getwd()
+		run := runCheckSubcommand
+		switch os.Args[1] {
+		case "layers":
+			run = runLayersSubcommand
+		case "comments":
+			run = runCommentsSubcommand
+		}
+		if code := run(os.Args[2:], root, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
 	skylineMode := flag.Bool("skyline", false, "Enable skyline visualization mode")
 	animateMode := flag.Bool("animate", false, "Enable animation (use with --skyline)")
 	depsMode := flag.Bool("deps", false, "Enable dependency graph mode (function/import analysis)")
 	diffMode := flag.Bool("diff", false, "Only show files changed vs main (or use --ref to specify branch)")
-	diffRef := flag.String("ref", "main", "Branch/ref to compare against (use with --diff)")
+	diffRef := flag.String("ref", "main", "Branch/ref to compare against (use with --diff; default: main, else the repository's default branch)")
 	includeUntracked := flag.Bool("include-untracked", false, "With --diff --ref: also list untracked files (left out by default when a ref is given)")
 	depthLimit := flag.Int("depth", 0, "Limit tree depth (0 = unlimited)")
 	maxFiles := flag.Int("max-files", 0, "Scan bound: files kept and the largest repo a dependency scan runs on (0 = config max_files or 50000, -1 = unbounded)")
@@ -289,6 +314,7 @@ func main() {
 	stdinMode := flag.Bool("stdin", false, "Read file manifest from stdin (use with --deps)")
 	importersMode := flag.String("importers", "", "Check file impact: who imports it, is it a hub?")
 	hubsMode := flag.Bool("hubs", false, "List hub files (3+ importers)")
+	hotspotsMode := flag.Bool("hotspots", false, "Rank files by lines x fan-out (top 10)")
 	fileMode := flag.String("file", "", "Show imports, importers, and hub status for one file")
 	topologyMode := flag.Bool("topology", false, "Show project/module dependency topology")
 	moduleMode := flag.String("module", "", "Show context for one exact module ID or unique name")
@@ -301,13 +327,27 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Run 'codemap --help' for usage.")
 	}
-	flag.Parse()
-	refExplicit := false
+	// flag.CommandLine exits on a bad flag, so there is no error to handle.
+	positionals, _ := cmd.ParseInterspersed(flag.CommandLine, os.Args[1:])
+	refExplicit, depthExplicit := false, false
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "ref" {
+		switch f.Name {
+		case "ref":
 			refExplicit = true
+		case "depth", "d":
+			depthExplicit = true
+		case "importers", "file":
+			// An unset shell variable must not fall through to the tree.
+			if f.Value.String() == "" {
+				fmt.Fprintf(os.Stderr, "Error: --%s needs a file path\n", f.Name)
+				os.Exit(2)
+			}
 		}
 	})
+	if *depthLimit < 0 {
+		fmt.Fprintln(os.Stderr, "Error: --depth must be 0 (unlimited) or more")
+		os.Exit(2)
+	}
 
 	if *helpMode {
 		fmt.Println("codemap - Generate a brain map of your codebase for LLM context")
@@ -324,14 +364,15 @@ func main() {
 		fmt.Println("  --animate           Animated skyline (use with --skyline)")
 		fmt.Println("  --deps              Dependency flow map (functions & imports)")
 		fmt.Println("  --diff              Only show files changed vs main")
-		fmt.Println("  --ref <branch>      Branch to compare against (default: main)")
+		fmt.Println("  --ref <branch>      Branch to compare against (default: main, else the default branch)")
 		fmt.Println("  --include-untracked With --diff --ref: also list untracked files")
-		fmt.Println("  --depth, -d <n>     Limit tree depth (0 = unlimited)")
+		fmt.Println("  --depth, -d <n>     Tree depth, 0 = everything (default: all, cut to 28KB when not on a terminal)")
 		fmt.Println("  --only <exts>       Only show files with these extensions (e.g., 'swift,go')")
 		fmt.Println("  --exclude <patterns> Exclude paths matching patterns (e.g., '.xcassets,Fonts')")
 		fmt.Println("  --stdin             Read JSON file manifest from stdin (use with --deps)")
 		fmt.Println("  --importers <file>  Check file impact (who imports it, hub status)")
 		fmt.Println("  --hubs              List hub files (3+ importers)")
+		fmt.Println("  --hotspots          Rank files by lines x fan-out (top 10)")
 		fmt.Println("  --file <file>       Imports, importers, and hub status for one file")
 		fmt.Println("  --json              Output machine-readable JSON")
 		fmt.Println("  --debug             Show scanner and path diagnostics")
@@ -361,7 +402,7 @@ func main() {
 		fmt.Println("  codemap https://github.com/user/repo")
 		fmt.Println("  codemap gitlab.com/user/repo    # GitLab repo")
 		fmt.Println()
-		fmt.Println("Note: Flags must come before the path/URL.")
+		fmt.Println("Note: Flags can come before or after the path/URL.")
 		fmt.Println()
 		fmt.Println("Hooks (for Claude Code and Codex integration):")
 		fmt.Println("  codemap hook session-start      # Show project context (starts the watch daemon)")
@@ -373,10 +414,14 @@ func main() {
 		fmt.Println("  session-start starts 'codemap watch daemon <root>' when none is running and writes")
 		fmt.Println("  runtime state under the project's .codemap/ directory. 'codemap watch stop' ends it.")
 		fmt.Println("  codemap handoff [path]          # Build handoff artifact for agent switching")
-		fmt.Println("  codemap blast-radius [path]     # Compact bounded blast-radius bundle")
+		fmt.Println("  codemap blast-radius [path]     # Review bundle that lists every affected file")
 		fmt.Println("  codemap collide                 # Rank open PRs by shared-file merge-order hazard")
 		fmt.Println("  codemap find <query>            # Where is X defined: rank by path, symbol names, then body text")
 		fmt.Println("  codemap ask <question>          # EXPERIMENTAL: smallest-sufficient cards or NO_MATCH (bartender)")
+		fmt.Println("  codemap layers                  # Layers the paths encode, and the imports between them")
+		fmt.Println("  codemap session                 # Prototype: what this agent session edited, and what it may have missed")
+		fmt.Println("  codemap check                   # Enforce .codemap/boundaries.json: exit 1 names each forbidden import or symbol")
+		fmt.Println("  codemap comments --diff         # Comments this branch added, and which excuse a banned symbol")
 		fmt.Println()
 		fmt.Println("Project config:")
 		fmt.Println("  codemap config init             # Create .codemap/config.json (auto-detects extensions)")
@@ -408,7 +453,11 @@ func main() {
 	if *fileTarget == "" {
 		fileTarget = fileMode
 	}
-	root, importer, err := resolveImportersInvocation(flag.Arg(0), *fileTarget, projectRootExplicit)
+	rootArg := ""
+	if len(positionals) > 0 {
+		rootArg = positionals[0]
+	}
+	root, importer, err := resolveImportersInvocation(rootArg, *fileTarget, projectRootExplicit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(2)
@@ -446,7 +495,12 @@ func main() {
 	// ("codemap drift"), so fail with directions instead of a path-resolution error.
 	if _, statErr := os.Stat(root); os.IsNotExist(statErr) {
 		fmt.Fprintf(os.Stderr, "Error: path %q does not exist.\n", root)
-		fmt.Fprintln(os.Stderr, "If you meant a subcommand, run 'codemap --help' for the full list.")
+		// "codemap deps" and "codemap hubs" are flags; name the one meant.
+		if flag.Lookup(root) != nil || root == "help" {
+			fmt.Fprintf(os.Stderr, "Did you mean 'codemap --%s'?\n", root)
+		} else {
+			fmt.Fprintln(os.Stderr, "If you meant a subcommand, run 'codemap --help' for the full list.")
+		}
 		os.Exit(1)
 	}
 	if _, err := cmd.ValidateProjectPath(absRoot); err != nil {
@@ -488,7 +542,7 @@ func main() {
 		only = projCfg.Only
 	}
 	exclude = config.MergeExcludes(projCfg.Exclude, exclude)
-	if *depthLimit == 0 && projCfg.Depth > 0 {
+	if !depthExplicit && projCfg.Depth > 0 {
 		*depthLimit = projCfg.Depth
 	}
 	if *maxFiles == 0 {
@@ -516,6 +570,23 @@ func main() {
 	// Importers mode - check file impact
 	if *importersMode != "" {
 		runImportersMode(absRoot, *importersMode, *jsonMode, filters)
+		return
+	}
+	if *hotspotsMode {
+		runHotspotsMode(absRoot, *jsonMode, filters)
+		return
+	}
+	if *jsonMode && *fileMode != "" {
+		runImportersMode(absRoot, *fileMode, true, filters)
+		return
+	}
+	if *jsonMode && *hubsMode {
+		report, err := codemapmcp.BuildHubsReport(context.Background(), absRoot, filters)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error building file graph: %v\n", err)
+			os.Exit(1)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(report)
 		return
 	}
 	if *hubsMode || *fileMode != "" {
@@ -556,6 +627,9 @@ func main() {
 	// Get changed files if --diff is specified
 	var diffInfo *scanner.DiffInfo
 	if *diffMode {
+		if !refExplicit {
+			*diffRef = scanner.DefaultBaseRef(context.Background(), absRoot)
+		}
 		var err error
 		diffInfo, err = scanner.GitDiffInfo(context.Background(), absRoot, *diffRef)
 		if err != nil {
@@ -569,7 +643,9 @@ func main() {
 		if refExplicit && !*includeUntracked {
 			diffInfo.DropUntracked()
 		}
-		if len(diffInfo.Changed) == 0 {
+		// With --json the empty result falls through to the encoders below, so
+		// a caller always gets an object.
+		if len(diffInfo.Changed) == 0 && !*jsonMode {
 			fmt.Printf("No files changed vs %s\n", *diffRef)
 			os.Exit(0)
 		}
@@ -599,7 +675,7 @@ func main() {
 		os.Exit(1)
 	}
 	autoNote := ""
-	if autoFilter && os.Getenv(cmd.TreeLeanEnv) == "" {
+	if autoFilter {
 		autoNote = cmd.AutoFilterNote(projCfg, gitListed)
 	}
 	var scanBound *scanner.ScanBound
@@ -608,11 +684,21 @@ func main() {
 	}
 
 	// Filter to changed files if --diff specified (with diff info annotations)
-	var impact []scanner.ImpactInfo
+	var impact scanner.DiffImpact
+	var deleted, notScanned []string
 	var activeDiffRef string
 	if diffInfo != nil {
+		scanned := files
 		files = scanner.FilterToChangedWithInfo(files, diffInfo)
-		impact, err = scanner.AnalyzeImpact(context.Background(), absRoot, files)
+		deleted, notScanned = diffInfo.Unlisted(files)
+		var ready *scanner.FileGraph
+		if os.Getenv(cmd.DiffDaemonGraphEnv) != "" {
+			ready, _ = watch.ValidateCachedGraph(watch.ReadState(absRoot), absRoot, config.Load(absRoot))
+		}
+		var reused bool
+		if impact, reused = scanner.ImpactFromCachedGraph(files, scanned, ready); !reused {
+			impact, err = scanner.AnalyzeImpact(context.Background(), absRoot, files)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error analyzing impact: %v\n", err)
 			os.Exit(1)
@@ -628,11 +714,16 @@ func main() {
 		Animate:   *animateMode,
 		Files:     files,
 		DiffRef:   activeDiffRef,
-		Impact:    impact,
+		Impact:    impact.Impact,
 		Depth:     *depthLimit,
 		Only:      only,
 		Exclude:   exclude,
 		ScanBound: scanBound,
+
+		Deleted:           deleted,
+		ChangedNotScanned: notScanned,
+		CoverageStatus:    impact.CoverageStatus,
+		CoverageNotes:     impact.CoverageNotes,
 	}
 
 	// Render or output JSON
@@ -642,24 +733,31 @@ func main() {
 		render.Skyline(os.Stdout, project, *animateMode)
 	} else {
 		if diffInfo == nil {
-			project.Hubs, project.HubNote = treeHubs(absRoot, len(files), filters)
-			project.UntrackedDirs = untrackedDirs(root)
-			lean := os.Getenv(cmd.TreeLeanEnv)
-			project.DirsOnly = lean == cmd.TreeLeanDirsOnly
-			if lean != "2" && !project.DirsOnly {
-				project.LineCounts = countLines(absRoot, files)
-			}
-			if lean == "1" || lean == "2" {
-				project.HubListMax = 3
+			project.Hubs, project.HubNote = cmd.TreeHubs(context.Background(), absRoot, len(files), filters)
+			project.UntrackedDirs = cmd.UntrackedDirs(root)
+			project.LineCounts = cmd.CountLines(absRoot, files)
+		}
+		// The cap is for agents and other captured output. A person can scroll,
+		// and naming a depth asks for that tree, whatever its size.
+		if diffInfo == nil && !depthExplicit && !render.StdoutIsTerminal() {
+			render.TreeWithin(os.Stdout, project, limits.MaxTreeOutputBytes)
+		} else {
+			render.Tree(os.Stdout, project)
+		}
+		if diffInfo == nil && *onlyExts == "" {
+			if note := cmd.StartHereNote(absRoot, filters, gitCache); note != "" {
+				fmt.Println(note)
 			}
 		}
-		render.Tree(os.Stdout, project)
 		if autoNote != "" {
 			fmt.Println(autoNote)
 		}
 	}
 	if !*jsonMode && scanBound != nil {
 		fmt.Printf("  Coverage: partial — %s\n", scanBound.Note())
+	}
+	if !*jsonMode && !*skylineMode {
+		printHiddenSource(absRoot, filters)
 	}
 }
 
@@ -830,6 +928,15 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 		json.NewEncoder(os.Stdout).Encode(depsProject)
 	} else {
 		render.Depgraph(context.Background(), os.Stdout, depsProject)
+		if !stdinMode {
+			printHiddenSource(absRoot, filters)
+		}
+	}
+}
+
+func printHiddenSource(root string, filters scanner.Filters) {
+	if note := scanner.HiddenSourceNote(context.Background(), root, filters); note != "" {
+		fmt.Println(note)
 	}
 }
 
@@ -902,6 +1009,7 @@ func runWatchMode(root string, verbose bool) {
 	fmt.Println("codemap watch - Live code graph daemon")
 	fmt.Println()
 
+	cmd.RefreshAutoConfig(root)
 	daemon, err := newWatchProcess(root, verbose)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -1201,14 +1309,15 @@ func runWatchAll(subCmd string) error {
 func runHandoffSubcommand(args []string) {
 	fs := flag.NewFlagSet("handoff", flag.ExitOnError)
 	since := fs.String("since", "6h", "Look back window for recent events (Go duration, e.g. 2h, 30m)")
-	baseRef := fs.String("ref", handoff.DefaultBaseRef, "Git base ref for diff (default: main)")
+	baseRef := fs.String("ref", "", "Git base ref for diff (default: main, else the repository's default branch)")
 	jsonMode := fs.Bool("json", false, "Output raw handoff JSON")
 	latest := fs.Bool("latest", false, "Read the latest saved handoff instead of generating a new one")
 	prefixOnly := fs.Bool("prefix", false, "Render only the stable prefix layer")
 	deltaOnly := fs.Bool("delta", false, "Render only the recent delta layer")
 	detailPath := fs.String("detail", "", "Load full detail for a changed file path from handoff delta")
 	noSave := fs.Bool("no-save", false, "Do not persist generated handoff artifact")
-	if err := fs.Parse(args); err != nil {
+	positionals, err := cmd.ParseInterspersed(fs, args)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
@@ -1218,8 +1327,8 @@ func runHandoffSubcommand(args []string) {
 	}
 
 	root := "."
-	if fs.NArg() > 0 {
-		root = fs.Arg(0)
+	if len(positionals) > 0 {
+		root = positionals[0]
 	}
 
 	absRoot, err := filepath.Abs(root)
@@ -1354,6 +1463,9 @@ func runDaemon(root string) (runErr error) {
 		publish(errDaemonAlreadyRunning)
 		return nil
 	}
+	// The tree and the hooks read this config; a daemon that built its graph
+	// without it would have the graph rejected by both for its whole life.
+	cmd.RefreshAutoConfig(root)
 	daemon, err := newWatchProcess(root, false)
 	if err != nil {
 		_ = watch.RemoveProcessPID(root, os.Getpid())

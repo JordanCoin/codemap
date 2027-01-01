@@ -25,6 +25,7 @@ Hub files are imported by 3+ other files. Changes here ripple across the codebas
 ## After editing
 
 - Run the full test suite, not just the hub's tests
+- If `.codemap/boundaries.json` exists, run `codemap check --diff`
 - Run `codemap --deps .` to verify the dependency graph is intact
 - If the hub has 8+ importers, consider a staged rollout (change hub, test, update callers separately)
 

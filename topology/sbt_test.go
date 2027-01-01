@@ -50,15 +50,15 @@ Test / unmanagedSourceDirectories += baseDirectory.value / "src/integration/scal
 	assertTopologyEdge(t, graph.Dependencies[rootID], coreID, EdgeBuildBoundary, EdgeScope(""))
 	assertTopologyEdge(t, graph.Dependencies[appID], coreID, EdgeDependency, EdgeScope("test"))
 	if got := graph.Members[coreID]; !reflect.DeepEqual(got, []string{
-		filepath.FromSlash("core/src/main/java/Core.java"),
-		filepath.FromSlash("core/src/main/kotlin/Core.kt"),
+		"core/src/main/java/Core.java",
+		"core/src/main/kotlin/Core.kt",
 	}) {
 		t.Fatalf("core members = %#v", got)
 	}
 	if got := graph.Members[appID]; !reflect.DeepEqual(got, []string{
-		filepath.FromSlash("app/src/integration/scala/AppTest.scala"),
-		filepath.FromSlash("app/src/main/extra/Extra.scala"),
-		filepath.FromSlash("app/src/main/generated/Generated.scala"),
+		"app/src/integration/scala/AppTest.scala",
+		"app/src/main/extra/Extra.scala",
+		"app/src/main/generated/Generated.scala",
 	}) {
 		t.Fatalf("app members = %#v", got)
 	}

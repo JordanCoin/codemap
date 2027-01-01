@@ -3,7 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os/exec"
-	"path/filepath"
+	"path"
 	"strings"
 
 	"codemap/config"
@@ -67,8 +67,8 @@ func resolveDocPaths(subsystemID string, subsystemDocs map[string][]string) []st
 
 	// Fallback to convention: docs/<id>.md or docs/<ID>.md
 	return []string{
-		filepath.Join("docs", subsystemID+".md"),
-		filepath.Join("docs", strings.ToUpper(subsystemID)+".md"),
+		path.Join("docs", subsystemID+".md"),
+		path.Join("docs", strings.ToUpper(subsystemID)+".md"),
 	}
 }
 

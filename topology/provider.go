@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -111,7 +112,7 @@ func BuildGraphWithProviders(ctx context.Context, root string, providers []Provi
 		return MergeFragments(root, nil), CacheIdentity{}, nil
 	}
 
-	inventoryFiles, manifests, err := discoverInventory(ctx, root, selected, cfg, true)
+	inventoryFiles, manifests, skipped, err := discoverInventory(ctx, root, selected, cfg, true)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, CacheIdentity{}, err
@@ -134,6 +135,7 @@ func BuildGraphWithProviders(ctx context.Context, root string, providers []Provi
 		return unavailableGraph("cache-path-failed", err.Error()), CacheIdentity{}, nil
 	}
 	if cached, ok := ReadCacheAt(runtimeDir, root, identity); ok {
+		cached.SkippedWorktrees = skipped
 		return cached, identity, nil
 	}
 
@@ -174,21 +176,30 @@ func BuildGraphWithProviders(ctx context.Context, root string, providers []Provi
 		}
 		fragments = append(fragments, fragment)
 	}
-	return MergeFragments(root, fragments), identity, nil
+	graph := MergeFragments(root, fragments)
+	graph.SkippedWorktrees = skipped
+	return graph, identity, nil
 }
 
 func discoverManifests(ctx context.Context, root string, providers []Provider, cfg config.ProjectConfig) ([]string, error) {
-	_, manifests, err := discoverInventory(ctx, root, providers, cfg, false)
+	_, manifests, _, err := discoverInventory(ctx, root, providers, cfg, false)
 	return manifests, err
 }
 
-func discoverInventory(ctx context.Context, root string, providers []Provider, cfg config.ProjectConfig, includeFiles bool) ([]scanner.FileInfo, []string, error) {
+func discoverInventory(ctx context.Context, root string, providers []Provider, cfg config.ProjectConfig, includeFiles bool) ([]scanner.FileInfo, []string, []string, error) {
 	return discoverInventoryWithLimit(ctx, root, providers, cfg, includeFiles, maxManifestWalkEntries)
 }
 
-func discoverInventoryWithLimit(ctx context.Context, root string, providers []Provider, cfg config.ProjectConfig, includeFiles bool, maxEntries int) ([]scanner.FileInfo, []string, error) {
+// inventoryWalkDuringTest, when set, runs at the start of each inventory
+// WalkDir callback. Tests use it to delete a later sibling or the current
+// directory and prove ENOENT is skipped rather than fatal (#302).
+var inventoryWalkDuringTest func(path string, entry fs.DirEntry, walkErr error)
+
+// discoverInventoryWithLimit returns the configured files, the manifests, and
+// the linked git worktrees it did not enter.
+func discoverInventoryWithLimit(ctx context.Context, root string, providers []Provider, cfg config.ProjectConfig, includeFiles bool, maxEntries int) ([]scanner.FileInfo, []string, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	names := make(map[string]bool)
 	languages := make(map[string]bool)
@@ -209,20 +220,28 @@ func discoverInventoryWithLimit(ctx context.Context, root string, providers []Pr
 		}
 	}
 	if len(names) == 0 && !includeFiles {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	absRoot := projectpath.CanonicalPath(root)
 	ignoreCache := scanner.NewGitIgnoreCache(absRoot)
 	entries := 0
 	var files []scanner.FileInfo
-	var manifests []string
+	var manifests, skipped []string
 	var sourceIgnoredRoot string
 	err := filepath.WalkDir(absRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if inventoryWalkDuringTest != nil {
+			inventoryWalkDuringTest(path, entry, walkErr)
+		}
+		// A directory listing can include an entry removed before its
+		// Info/Lstat: skip it rather than aborting the whole inventory (#302).
 		if walkErr != nil {
+			if os.IsNotExist(walkErr) && path != absRoot {
+				return nil
+			}
 			return walkErr
 		}
 		if len(names) > 0 {
@@ -244,6 +263,11 @@ func discoverInventoryWithLimit(ctx context.Context, root string, providers []Pr
 		if entry.IsDir() {
 			if entry.Name() == ".git" || entry.Name() == ".codemap" || ignoreCache.ShouldIgnore(path) ||
 				!scanner.MatchesFilters(filepath.ToSlash(rel), "", nil, cfg.Exclude) {
+				return filepath.SkipDir
+			}
+			// Not IsNestedGitRepo: a build can declare modules in a submodule.
+			if scanner.IsLinkedWorktree(path) {
+				skipped = append(skipped, filepath.ToSlash(rel))
 				return filepath.SkipDir
 			}
 			ignoreCache.EnsureDir(path)
@@ -268,21 +292,27 @@ func discoverInventoryWithLimit(ctx context.Context, root string, providers []Pr
 		if !languages[language] && !languages[strings.TrimPrefix(strings.ToLower(ext), ".")] {
 			return nil
 		}
-		info, err := entry.Info()
+		// Lstat rather than entry.Info: on Windows, DirEntry.Info can return
+		// FindFirstFile-cached metadata after the file was deleted, so a
+		// mid-walk remove would still look present (#302).
+		info, err := os.Lstat(path)
 		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
 			return err
 		}
 		files = append(files, scanner.FileInfo{Path: filepath.Clean(rel), Size: info.Size(), Ext: ext})
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sort.Strings(manifests)
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return files, manifests, nil
+	return files, manifests, skipped, nil
 }
 
 func enabledProviders(providers []Provider, only []string) []Provider {

@@ -76,12 +76,12 @@ sourceSets {
 			t.Fatalf("missing Gradle node %q: %#v", id, graph.Nodes)
 		}
 	}
-	if got := graph.Nodes[coreID].Root; got != filepath.FromSlash("modules/core") {
+	if got := graph.Nodes[coreID].Root; got != "modules/core" {
 		t.Fatalf("core root = %q", got)
 	}
 	if got := graph.Members[coreID]; !reflect.DeepEqual(got, []string{
-		filepath.FromSlash("modules/core/src/generated/java/Generated.java"),
-		filepath.FromSlash("modules/core/src/main/java/Core.java"),
+		"modules/core/src/generated/java/Generated.java",
+		"modules/core/src/main/java/Core.java",
 	}) {
 		t.Fatalf("core members = %#v", got)
 	}
@@ -160,8 +160,8 @@ sourceSets.test.java.srcDir 'src/integration/java'
 	assertTopologyEdge(t, graph.Dependencies[appID], coreID, EdgeDependency, EdgeScope("implementation"))
 	assertTopologyEdge(t, graph.Dependencies[gradleID("settings.gradle", ":")], gradleID(filepath.FromSlash("build-logic/settings.gradle"), ":"), EdgeBuildBoundary, EdgeScope(""))
 	if got := graph.Members[appID]; !reflect.DeepEqual(got, []string{
-		filepath.FromSlash("app/src/generated/java/Generated.java"),
-		filepath.FromSlash("app/src/integration/java/AppTest.java"),
+		"app/src/generated/java/Generated.java",
+		"app/src/integration/java/AppTest.java",
 	}) {
 		t.Fatalf("app members = %#v", got)
 	}

@@ -226,7 +226,7 @@ func WriteCacheAt(cacheDir string, envelope CacheEnvelope) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tempName, CachePathAt(cacheDir)); err != nil {
+	if err := runtimefile.Replace(tempName, CachePathAt(cacheDir)); err != nil {
 		return err
 	}
 	if directory, err := os.Open(cacheDir); err == nil {

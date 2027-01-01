@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -300,15 +299,26 @@ func TestMainWatchHelperProcess(t *testing.T) {
 	if os.Getenv("CODEMAP_MAIN_WATCH_HELPER") != "1" {
 		return
 	}
-	// Stands in for a daemon whose initial build outlasts `watch start`.
-	if delay, err := time.ParseDuration(os.Getenv("CODEMAP_MAIN_WATCH_HELPER_PUBLISH_AFTER")); err == nil {
-		time.Sleep(delay)
+	if os.Getenv("CODEMAP_MAIN_WATCH_HELPER_PUBLISH") == "1" {
+		// Stands in for a daemon whose initial build outlasts `watch start`: the
+		// test ends the build by creating the release file.
+		release := os.Getenv("CODEMAP_MAIN_WATCH_HELPER_RELEASE")
+		if release != "" {
+			for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(release); err == nil {
+					break
+				}
+			}
+		}
 		if ready := openWatchReadiness(); ready != nil {
 			var readinessErr error
 			if text := os.Getenv("CODEMAP_MAIN_WATCH_HELPER_ERROR"); text != "" {
 				readinessErr = errors.New(text)
 			}
 			_ = publishWatchReadiness(ready, readinessErr)
+		}
+		if release != "" {
+			_ = os.WriteFile(release+".published", nil, 0o600)
 		}
 	}
 	if os.Getenv("CODEMAP_MAIN_WATCH_HELPER_EXIT") == "1" {
@@ -321,7 +331,7 @@ func TestMainWatchHelperProcess(t *testing.T) {
 // the real inherited pipe, which sh cannot reach on Windows, then exits.
 func readinessStandIn(errText string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], "-test.run=TestMainWatchHelperProcess", "--")
-	cmd.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH_AFTER=0s",
+	cmd.Env = append(os.Environ(), "CODEMAP_MAIN_WATCH_HELPER=1", "CODEMAP_MAIN_WATCH_HELPER_PUBLISH=1",
 		"CODEMAP_MAIN_WATCH_HELPER_EXIT=1", "CODEMAP_MAIN_WATCH_HELPER_ERROR="+errText)
 	return cmd
 }
@@ -1554,9 +1564,6 @@ func TestRunDepsModeEmptyStdinManifestDoesNotPanic(t *testing.T) {
 }
 
 func TestSafeStdinManifestPath(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: /abs is not an absolute path on Windows, tracked in #214")
-	}
 	for _, accepted := range []string{"go.mod", "src/main.go", "a/b/c.ts", "./go.mod", "a/../b/x.go"} {
 		got, ok := safeStdinManifestPath(accepted)
 		if !ok {
@@ -1566,7 +1573,7 @@ func TestSafeStdinManifestPath(t *testing.T) {
 			t.Fatalf("safeStdinManifestPath(%q) = empty path", accepted)
 		}
 	}
-	for _, rejected := range []string{"", "../x", "a/../../x", "/abs/path", ".."} {
+	for _, rejected := range []string{"", "../x", "a/../../x", filepath.Join(t.TempDir(), "path"), ".."} {
 		if _, ok := safeStdinManifestPath(rejected); ok {
 			t.Fatalf("safeStdinManifestPath(%q) accepted, want reject", rejected)
 		}
@@ -1577,10 +1584,7 @@ func TestSafeStdinManifestPath(t *testing.T) {
 // parent traversal and absolute paths are rejected before any file is written,
 // so a hostile manifest cannot touch arbitrary paths on disk.
 func TestRunDepsFromStdinRejectsEscapingPaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: /abs is not an absolute path on Windows, tracked in #214")
-	}
-	for _, path := range []string{"../outside.go", "a/../../outside.go", "/etc/outside.go", ".."} {
+	for _, path := range []string{"../outside.go", "a/../../outside.go", filepath.Join(t.TempDir(), "outside.go"), ".."} {
 		t.Run(path, func(t *testing.T) {
 			reader, writer, err := os.Pipe()
 			if err != nil {

@@ -11,7 +11,7 @@ codemap config init   # auto-detect top extensions, write config
 codemap config show   # display current config
 ```
 
-Only `codemap setup`, `codemap config init` and `codemap skill init` create `.codemap/`. Commit `.codemap/config.json` and `.codemap/skills/` if you want to share them; the folder's own `.gitignore` ignores anything else (only leftovers from older versions). Machine state lives in `~/.codemap/state/<project key>/`, never in the repo ([INSTALL.md](INSTALL.md#setup)). Without `config.json`, codemap auto-detects `only` and `exclude` and keeps them as `auto-config.json` in that state dir. `codemap .` re-derives them from `git ls-files` (unbounded, so a repo over the scan bound keeps its code-first filter), picking up a changing file mix, and prints `auto filter: only ...; codemap config show` when the filter hides at least one file. Agent-facing output (hooks, `--json`, MCP) never carries that line, and hooks never scan to compute the filters. Run `codemap config init` for filters you can tune and commit. An in-repo `config.json` always wins.
+Only `codemap setup`, `codemap config init` and `codemap skill init` create `.codemap/`. Commit `.codemap/config.json`, [`.codemap/boundaries.json`](BOUNDARIES.md), `.codemap/boundaries-baseline.json` and `.codemap/skills/` if you want to share them; the folder's own `.gitignore` ignores anything else (only leftovers from older versions). Machine state lives in `~/.codemap/state/<project key>/`, never in the repo ([INSTALL.md](INSTALL.md#setup)). Without `config.json`, codemap auto-detects `only` and `exclude` and keeps them as `auto-config.json` in that state dir. `codemap .` re-derives them from `git ls-files` (unbounded, so a repo over the scan bound keeps its code-first filter), picking up a changing file mix, and prints `auto filter: only ... hides N files (...); codemap config show` when the filter hides at least one file. Root files such as `README.md`, `AGENTS.md` and `go.mod` that any `only` list hides are named on a `Start here` line. Hooks, `--json` and MCP never carry those two lines, and hooks never scan to compute the filters. Run `codemap config init` for filters you can tune and commit. An in-repo `config.json` always wins.
 
 ```json
 {
@@ -49,6 +49,8 @@ Only `codemap setup`, `codemap config init` and `codemap skill init` create `.co
 }
 ```
 
+When `only` leaves out files of a language codemap can parse, the tree, `--deps`, `--hubs` and their MCP tools end with a `Not scanned:` line that counts them by extension. Codemap never changes the list itself.
+
 All fields are optional. `--only` and `--depth` override the config's values for one run; `--exclude` adds to the config's `exclude` list, so a config exclude keeps applying when you pass more patterns on the command line. Exclude patterns follow `.gitignore` anchors: a bare name (`tool`) matches at any depth, `/tool` only the root entry, `tool/` only directories, and `/tool/` only the root directory, so a built binary at the root can be excluded without losing `cmd/tool/`. When an MCP file search finds real matches hidden by `only`, codemap reports the paths and suggests which extensions to add; set `guidance.missing_extension_hints: false` to disable.
 
 ## Skills
@@ -64,6 +66,7 @@ codemap skill init            # custom skill template
 | Builtin | Activates when |
 |---------|---------------|
 | `hub-safety` | Editing hub files (3+ importers) |
+| `boundaries` | Keeping one layer from importing another |
 | `refactor` | Restructuring, renaming, moving code |
 | `test-first` | Writing tests, TDD workflows |
 | `explore` | Understanding how code works |

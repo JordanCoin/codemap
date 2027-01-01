@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -15,9 +14,6 @@ import (
 )
 
 func TestHandleGetTopologyAndModuleContext(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: native-separator expectation, tracked in #214")
-	}
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -39,12 +35,13 @@ func TestHandleGetTopologyAndModuleContext(t *testing.T) {
 			Provider: "jvm",
 		}
 		return &topology.Graph{
-			Nodes:        map[topology.ID]topology.Node{node.ID: node},
-			Dependencies: map[topology.ID][]topology.Edge{},
-			Dependents:   map[topology.ID][]topology.Edge{},
-			Members:      map[topology.ID][]string{node.ID: {"app/src/Main.kt"}},
-			Owners:       map[string][]topology.ID{"app/src/Main.kt": {node.ID}},
-			Coverage:     topology.Coverage{Status: topology.CoverageComplete},
+			Nodes:            map[topology.ID]topology.Node{node.ID: node},
+			Dependencies:     map[topology.ID][]topology.Edge{},
+			Dependents:       map[topology.ID][]topology.Edge{},
+			Members:          map[topology.ID][]string{node.ID: {"app/src/Main.kt"}},
+			Owners:           map[string][]topology.ID{"app/src/Main.kt": {node.ID}},
+			Coverage:         topology.Coverage{Status: topology.CoverageComplete},
+			SkippedWorktrees: []string{"wt/agent-x"},
 		}, topology.CacheIdentity{}, nil
 	}
 	t.Cleanup(func() { buildTopologyGraphOnly = original })
@@ -66,6 +63,9 @@ func TestHandleGetTopologyAndModuleContext(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), "jvm:settings.gradle.kts:app") {
 		t.Fatalf("missing structured topology: %s", encoded)
+	}
+	if !strings.Contains(string(encoded), `"skipped_worktrees":["wt/agent-x"]`) {
+		t.Fatalf("structured topology lacks the skipped worktrees: %s", encoded)
 	}
 	if got := resultText(t, graphResult); !strings.Contains(got, "PROJECT TOPOLOGY") ||
 		!strings.Contains(got, "jvm:settings.gradle.kts:app") {

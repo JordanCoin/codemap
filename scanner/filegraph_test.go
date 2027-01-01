@@ -772,7 +772,8 @@ func TestBuildFileGraphImportResolutionBoundaries(t *testing.T) {
 	assertImports("native/main.c", []string{"native/header.hpp"})
 	assertImports("jvm/App.java", []string{"jvm/shared/Model.kt"})
 	assertImports("python/main.py", []string{"python/services/__init__.py"})
-	assertImports("MyApp/Program.cs", []string{"MyApp/Models/User.cs"})
+	// A C# using names a namespace: only a type named in the source is an edge.
+	assertImports("MyApp/Program.cs", nil)
 	assertImports("cmd/main.go", []string{"pkg/single/util.go"})
 	assertImports("cmd/multi.go", []string{"pkg/multi/a.go", "pkg/multi/b.go"})
 	assertImports("README.md", nil)
@@ -882,9 +883,9 @@ func TestDetectModule(t *testing.T) {
 				}
 			}
 
-			got := detectModule(root)
+			got := newGoModuleSet(detectGoModules(root, nil)).byDir[""].path
 			if got != tt.expected {
-				t.Errorf("detectModule() = %q, want %q", got, tt.expected)
+				t.Errorf("root module = %q, want %q", got, tt.expected)
 			}
 		})
 	}
@@ -1093,7 +1094,7 @@ func TestGitignoreOnlyRecoverable(t *testing.T) {
 		}
 	}
 
-	idx, err := buildFileIndexContext(context.Background(), scanned, "", root, Filters{Exclude: []string{"blocked/target.js"}})
+	idx, err := buildFileIndexContext(context.Background(), scanned, nil, root, Filters{Exclude: []string{"blocked/target.js"}})
 	if err != nil {
 		t.Fatalf("buildFileIndexContext() error: %v", err)
 	}

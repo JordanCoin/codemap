@@ -43,6 +43,7 @@ type TopologyOutput struct {
 	Members             map[topology.ID][]string        `json:"members"`
 	Owners              map[string][]topology.ID        `json:"owners"`
 	Coverage            topology.Coverage               `json:"coverage"`
+	SkippedWorktrees    []string                        `json:"skipped_worktrees,omitempty"`
 	Truncated           bool                            `json:"truncated,omitempty"`
 	TotalNodes          int                             `json:"total_nodes,omitempty"`
 	TotalDependencies   int                             `json:"total_dependencies,omitempty"`
@@ -70,6 +71,7 @@ func boundedTopologyOutput(graph *topology.Graph) TopologyOutput {
 	output := TopologyOutput{
 		Nodes: graph.Nodes, Dependencies: graph.Dependencies, Dependents: graph.Dependents,
 		Members: graph.Members, Owners: graph.Owners, Coverage: graph.Coverage,
+		SkippedWorktrees: graph.SkippedWorktrees,
 	}
 	if encoded, err := json.Marshal(output); err == nil && len(encoded) <= limits.MaxContextOutputBytes {
 		return output
@@ -160,7 +162,7 @@ func structuredModuleContext(graph *topology.Graph, input ModuleContextInput) Mo
 	var candidates []topology.ID
 	var ok bool
 	if input.File != "" {
-		result.File = filepath.Clean(input.File)
+		result.File = filepath.ToSlash(filepath.Clean(input.File))
 		candidates = graph.OwnersForFile(result.File)
 		if len(candidates) == 1 {
 			node, ok = graph.Nodes[candidates[0]]

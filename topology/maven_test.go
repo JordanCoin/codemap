@@ -120,12 +120,12 @@ func TestMaven4BuildsSubprojectsAndSources(t *testing.T) {
 	rootID := mavenID("pom.xml", "com.example", "root")
 	appID := mavenID(filepath.FromSlash("app/pom.xml"), "com.example", "app")
 	assertTopologyEdge(t, graph.Dependencies[rootID], appID, EdgeBuildBoundary, EdgeScope(""))
-	if !slices.Contains(graph.Nodes[appID].SourceRoots, filepath.FromSlash("app/src/main/generated")) ||
-		!slices.Contains(graph.Nodes[appID].TestSourceRoots, filepath.FromSlash("app/src/integration/kotlin")) {
+	if !slices.Contains(graph.Nodes[appID].SourceRoots, "app/src/main/generated") ||
+		!slices.Contains(graph.Nodes[appID].TestSourceRoots, "app/src/integration/kotlin") {
 		t.Fatalf("app roots = %#v", graph.Nodes[appID])
 	}
-	if !slices.Contains(graph.Members[appID], filepath.FromSlash("app/src/main/generated/Generated.java")) ||
-		!slices.Contains(graph.Members[appID], filepath.FromSlash("app/src/integration/kotlin/AppTest.kt")) {
+	if !slices.Contains(graph.Members[appID], "app/src/main/generated/Generated.java") ||
+		!slices.Contains(graph.Members[appID], "app/src/integration/kotlin/AppTest.kt") {
 		t.Fatalf("app members = %#v", graph.Members[appID])
 	}
 }
@@ -289,10 +289,10 @@ func TestMavenResolvesPropertiesScopesAndSourceRoots(t *testing.T) {
 			EdgeDependency, expectation.scope)
 	}
 	node := graph.Nodes[appID]
-	if !slices.Contains(node.SourceRoots, filepath.FromSlash("src/generated/java")) {
+	if !slices.Contains(node.SourceRoots, "src/generated/java") {
 		t.Fatalf("source roots = %#v", node.SourceRoots)
 	}
-	if !slices.Contains(node.TestSourceRoots, filepath.FromSlash("src/integration/kotlin")) {
+	if !slices.Contains(node.TestSourceRoots, "src/integration/kotlin") {
 		t.Fatalf("test roots = %#v", node.TestSourceRoots)
 	}
 }

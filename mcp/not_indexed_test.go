@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,9 +16,6 @@ import (
 // in the graph, never with "leaf file" / "entry point or unused" / "No files
 // import". A scanned source file with zero importers keeps its answer.
 func TestFileContextAndImportersNeverReportConfidentZerosForUnindexedFiles(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows: native-separator expectation, tracked in #214")
-	}
 	if !scanner.NewAstGrepAnalyzer().Available() {
 		t.Skip("ast-grep not available")
 	}
@@ -38,7 +34,7 @@ func TestFileContextAndImportersNeverReportConfidentZerosForUnindexedFiles(t *te
 		{"NOTES.md", "unsupported file type: .md has no import analysis"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
-			wantLine := "not indexed: " + filepath.FromSlash(tc.file) + " is not in the scanned file set (" + tc.reason + ")"
+			wantLine := "not indexed: " + tc.file + " is not in the scanned file set (" + tc.reason + ")"
 
 			ctxRes, _, err := handleGetFileContext(context.Background(), nil, ImportersInput{Path: root, File: tc.file})
 			if err != nil {

@@ -25,7 +25,11 @@ import (
 //go:embed sg-rules/*.yml
 var sgRules embed.FS
 
-var astGrepScanTimeout = 30 * time.Second
+var (
+	astGrepScanTimeout  = 30 * time.Second
+	astGrepProbeTimeout = 2 * time.Second
+)
+
 var ErrAstGrepNotFound = errors.New("ast-grep not found (checked bundled tools and PATH)")
 
 // ScanMatch represents a match from sg scan JSON output
@@ -37,6 +41,10 @@ type ScanMatch struct {
 			Line   int `json:"line"`
 			Column int `json:"column"`
 		} `json:"start"`
+		ByteOffset struct {
+			Start int `json:"start"`
+			End   int `json:"end"`
+		} `json:"byteOffset"`
 	} `json:"range"`
 	Text          string `json:"text"`
 	MetaVariables struct {
@@ -112,10 +120,18 @@ var (
 )
 
 func isAstGrepBinary(path string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), astGrepProbeTimeout)
 	defer cancel()
 
 	out, err := astGrepCommand(ctx, path, "--version").CombinedOutput()
+	if err != nil && len(out) == 0 && ctx.Err() != nil {
+		// A probe cut off by a loaded machine says nothing about identity, and
+		// only "sg" is ambiguous. Trust the ast-grep name; the scan has its own
+		// timeout and reports a hung binary as that, not as "not found".
+		info, statErr := os.Stat(path)
+		base := strings.ToLower(filepath.Base(path))
+		return statErr == nil && !info.IsDir() && strings.TrimSuffix(base, filepath.Ext(base)) == "ast-grep"
+	}
 	if err != nil && len(out) == 0 {
 		return false
 	}
@@ -332,6 +348,12 @@ func findNestedGitRepos(root string) []string {
 // rules only, which keeps its edges at a few MB of output.
 const astGrepMaxLineBytes = 16 << 10
 
+// ImportsOnlyScan reports whether file is a long-line file, whose functions
+// and types the scan does not list.
+func ImportsOnlyScan(root string, file FileInfo) bool {
+	return file.Size > astGrepMaxLineBytes && hasLineLongerThan(filepath.Join(root, file.Path), astGrepMaxLineBytes)
+}
+
 // astGrepBatchArgBytes bounds the file paths one ast-grep invocation takes:
 // well under ARG_MAX (1 MiB on macOS, more on Linux), and on Windows under
 // the 32 KiB command line the inline rules share.
@@ -436,7 +458,7 @@ func (s *AstGrepScanner) scanDirectory(parent context.Context, root string) (ast
 	var scan astGrepScan
 	var paths, longLine []string
 	for _, file := range files {
-		if file.Size > astGrepMaxLineBytes && IsSourceExt(file.Ext) && hasLineLongerThan(filepath.Join(root, file.Path), astGrepMaxLineBytes) {
+		if IsSourceExt(file.Ext) && ImportsOnlyScan(root, file) {
 			longLine = append(longLine, file.Path)
 			continue
 		}
@@ -620,16 +642,33 @@ func hiddenScanExcludes() []string {
 	return names
 }
 
-// runAstGrepBatch scans one batch of root-relative paths under its own
-// astGrepScanTimeout.
+// runAstGrepBatch scans one batch of root-relative paths. A failed run is
+// tried once more, so a transient failure does not make two identical requests
+// answer differently. A timeout is not retried: it already spent its budget.
 func runAstGrepBatch(parent context.Context, root, binary string, args, paths []string) ([]ScanMatch, error) {
+	matches, err := runAstGrepOnce(parent, root, binary, args, paths)
+	var incomplete *IncompleteScanError
+	if errors.As(err, &incomplete) && incomplete.Outcome.Status == ScanSourceFailed {
+		return runAstGrepOnce(parent, root, binary, args, paths)
+	}
+	return matches, err
+}
+
+// runAstGrepOnce runs ast-grep under its own astGrepScanTimeout.
+func runAstGrepOnce(parent context.Context, root, binary string, args, paths []string) ([]ScanMatch, error) {
 	ctx, cancel := context.WithTimeout(parent, astGrepScanTimeout)
 	defer cancel()
 
 	// "--" keeps a path that starts with a dash from reading as a flag.
 	cmd := astGrepCommand(ctx, binary, append(append(slices.Clone(args), "--"), paths...)...)
 	cmd.Dir = root
-	cmd.WaitDelay = 100 * time.Millisecond
+	// WaitDelay also runs after a normal exit, where a short one fails a good
+	// scan whose output is still being copied. Only a killed run gets 100 ms.
+	cmd.WaitDelay = astGrepScanTimeout
+	cmd.Cancel = func() error {
+		cmd.WaitDelay = 100 * time.Millisecond
+		return cmd.Process.Kill()
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		if parentErr := parent.Err(); parentErr != nil {
@@ -664,6 +703,10 @@ func runAstGrepBatch(parent context.Context, root, binary string, args, paths []
 	}
 	return matches, nil
 }
+
+// typeOnlyImport matches "import type X from", "import type {", "import type *"
+// and the export forms, but not a default import named type.
+var typeOnlyImport = regexp.MustCompile(`^(?:import|export)\s+type\s*(?:[{*]|\s[\w$]+\s+from\b)`)
 
 // analysesFromMatches groups ast-grep matches into one analysis per file.
 func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
@@ -773,6 +816,7 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 			if members := pythonFromImportMembers(fileMap[relPath].Language, mod, m.Text); len(members) > 0 {
 				fileMap[relPath].Imports = append(fileMap[relPath].Imports, members...)
 				for _, member := range members {
+					fileMap[relPath].ImportSites = append(fileMap[relPath].ImportSites, ImportSite{Specifier: member, Line: m.Range.Start.Line + 1})
 					fileMap[relPath].References = append(fileMap[relPath].References, ImportReference{Path: member, Kind: pythonFromMember})
 				}
 				continue
@@ -782,6 +826,12 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 			// every aliased Python import was a missing edge.
 			if fileMap[relPath].Language == "python" {
 				mod, _, _ = strings.Cut(mod, " as ")
+			}
+			if mod != "" {
+				fileMap[relPath].ImportSites = append(fileMap[relPath].ImportSites, ImportSite{
+					Specifier: mod, Line: m.Range.Start.Line + 1,
+					TypeOnly: fileMap[relPath].Language == "typescript" && typeOnlyImport.MatchString(m.Text),
+				})
 			}
 			if mod != "" && fileMap[relPath].Language == "bash" {
 				if kind := bashDeferredKind(relPath, m.Text, mod); kind != "" {
@@ -799,9 +849,20 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 			if name := extractTypeName(m.Text); name != "" {
 				fileMap[relPath].Types = append(fileMap[relPath].Types, name)
 			}
+			if decl, ok := parseSwiftDecl(m.Text); ok {
+				decl.start, decl.end = m.Range.ByteOffset.Start, m.Range.ByteOffset.End
+				fileMap[relPath].swiftDecls = append(fileMap[relPath].swiftDecls, decl)
+			}
 		} else if strings.HasSuffix(m.RuleID, "-functions") {
 			// Extract function name from text
 			name := extractFunctionName(m.Text, fileMap[relPath].Language)
+			if fileMap[relPath].Language == "swift" {
+				// Its range hides the local types inside it, as a private extension does.
+				fileMap[relPath].swiftDecls = append(fileMap[relPath].swiftDecls, swiftDecl{
+					extension: true, private: true,
+					start: m.Range.ByteOffset.Start, end: m.Range.ByteOffset.End,
+				})
+			}
 			if name != "" {
 				fileMap[relPath].Functions = append(fileMap[relPath].Functions, name)
 			}
@@ -1002,19 +1063,6 @@ const (
 	pythonFromMember = "python-from-member"
 )
 
-// impactImports is every import a diff impact should match by name: the visible
-// list plus the shell words held back from it. A load counts wherever it is,
-// because a warning that names too much beats one that misses a bats helper.
-func (a FileAnalysis) impactImports() []string {
-	imports := a.Imports
-	for _, ref := range a.References {
-		if ref.Kind == bashDynamicImport || ref.Kind == bashHelperLoad {
-			imports = append(slices.Clip(imports), ref.Path)
-		}
-	}
-	return imports
-}
-
 // bashDeferredKind names the reference kind for a shell import the import list
 // must not carry, or "" for a literal one that belongs there.
 func bashDeferredKind(file, text, target string) string {
@@ -1190,18 +1238,50 @@ func bashWordSegments(s string) []string {
 // node kind; an extension declares nothing new, so it yields no name. The
 // keyword must be the first token after modifiers so that a nested "class
 // func" or "class var" inside the body is never read as a declaration.
-var typeDeclarationName = regexp.MustCompile(`^(?:(?:public|package|private|internal|fileprivate|open|final|indirect|nonisolated|@[A-Za-z_]+(?:\([^)]*\))?)\s+)*(class|struct|enum|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+var typeDeclarationName = regexp.MustCompile(`^(?:(?:public|package|private|internal|fileprivate|open|final|indirect|nonisolated|@[A-Za-z_]+(?:\([^)]*\))?)\s+)*(class|struct|enum|actor|protocol|extension)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:<[^{]*?>)?\s*:\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)*([A-Za-z_][A-Za-z0-9_]*))?`)
+
+var swiftAttribute = regexp.MustCompile(`@[A-Za-z_]+(?:\([^)]*\))?`)
 
 func extractTypeName(text string) string {
-	m := typeDeclarationName.FindStringSubmatch(strings.TrimSpace(text))
+	decl, ok := parseSwiftDecl(text)
+	if !ok || decl.extension {
+		return ""
+	}
+	return decl.name
+}
+
+// swiftDecl is one type or extension declaration. start and end are its byte
+// range in the file, which is what tells a nested type from a top-level one.
+type swiftDecl struct {
+	name       string
+	superclass string // first inherited name of a class, which may be a protocol
+	extension  bool
+	private    bool // private or fileprivate
+	start, end int
+}
+
+func parseSwiftDecl(text string) (swiftDecl, bool) {
+	// Blanked first: an attribute message may hold ")" or "private".
+	text = strings.TrimSpace(string(blankSwiftLiterals([]byte(text))))
+	m := typeDeclarationName.FindStringSubmatchIndex(text)
 	if m == nil {
-		return ""
+		return swiftDecl{}, false
 	}
-	switch m[2] {
+	keyword, name := text[m[2]:m[3]], text[m[4]:m[5]]
+	switch name {
 	case "func", "var", "let", "init":
-		return ""
+		return swiftDecl{}, false
 	}
-	return m[2]
+	modifiers := strings.Fields(swiftAttribute.ReplaceAllString(text[:m[2]], " "))
+	decl := swiftDecl{
+		name:      name,
+		extension: keyword == "extension",
+		private:   slices.Contains(modifiers, "private") || slices.Contains(modifiers, "fileprivate"),
+	}
+	if keyword == "class" && m[6] >= 0 {
+		decl.superclass = text[m[6]:m[7]]
+	}
+	return decl, true
 }
 
 func extractFunctionName(text string, lang string) string {

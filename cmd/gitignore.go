@@ -31,7 +31,7 @@ func reportEnsureIgnored(w io.Writer, root string) {
 		return
 	}
 	if wrote {
-		fmt.Fprintln(w, "Wrote .codemap/.gitignore (config.json and skills/ can be committed; anything else there is ignored)")
+		fmt.Fprintln(w, "Wrote .codemap/.gitignore (config.json, boundaries.json, boundaries-baseline.json and skills/ can be committed; anything else there is ignored)")
 	}
 	reportLegacyState(w, root)
 }
@@ -91,7 +91,7 @@ func leftoverMachineState(root string) (left, unknown []string) {
 }
 
 func userAuthored(rel string) bool {
-	return rel == ".codemap/config.json" || rel == ".codemap/.gitignore" || strings.HasPrefix(rel, ".codemap/skills/")
+	return rel == ".codemap/config.json" || rel == ".codemap/boundaries.json" || rel == ".codemap/boundaries-baseline.json" || rel == ".codemap/.gitignore" || strings.HasPrefix(rel, ".codemap/skills/")
 }
 
 // nameList prints file names one per line, each byte outside [A-Za-z0-9._/-]

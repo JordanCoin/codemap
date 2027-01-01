@@ -1,0 +1,491 @@
+{
+ "codemap": "dev",
+ "languages": [
+  "csharp"
+ ],
+ "groups": {
+  "held_out": {
+   "repos": [
+    {
+     "sources": 399,
+     "n_truth": 1789,
+     "n_codemap": 1335,
+     "tp": 1320,
+     "fn": 469,
+     "fp": 15,
+     "codemap_out_of_universe": 1,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.737842370039128,
+      0.71696813752528,
+      0.7576973694465469
+     ],
+     "precision": [
+      0.9887640449438202,
+      0.9815441802672296,
+      0.9931791458915127
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 1470,
+       "seconds": 9.1,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "ast-grep read only imports from 10 files with a line over 16 KiB; their functions and types are not listed (src/NSwag.AspNet.Owin/SwaggerUi/swagger-ui-bundle.js, src/NSwag.AspNet.Owin/SwaggerUi/swagger-ui-es-bundle-core.js, src/NSwag.AspNet.Owin/SwaggerUi/swagger-ui-es-bundle.js)",
+         "C# (438 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 544,
+       "file_count": 925,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "RicoSuter/NSwag",
+     "sha": "9fa77c87ad2653e8f29903b1c0bdecc96d3df165",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "9fa77c87ad2653e8f29903b1c0bdecc96d3df165"
+     }
+    },
+    {
+     "sources": 830,
+     "n_truth": 3795,
+     "n_codemap": 3198,
+     "tp": 3183,
+     "fn": 612,
+     "fp": 15,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.8387351778656127,
+      0.8266925053462978,
+      0.8500927798066981
+     ],
+     "precision": [
+      0.9953095684803002,
+      0.9922751979442147,
+      0.9971554283638348
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 3312,
+       "seconds": 12.1,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (868 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 1142,
+       "file_count": 1678,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "testcontainers/testcontainers-dotnet",
+     "sha": "13a7827b3d122e85525b586d7ca918e540f1069e",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "13a7827b3d122e85525b586d7ca918e540f1069e"
+     }
+    },
+    {
+     "sources": 529,
+     "n_truth": 1522,
+     "n_codemap": 1495,
+     "tp": 1372,
+     "fn": 150,
+     "fp": 123,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.9014454664914586,
+      0.8854451591313428,
+      0.9154244154153706
+     ],
+     "precision": [
+      0.9177257525083612,
+      0.9027029943046311,
+      0.930607288513558
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 1690,
+       "seconds": 12.1,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "ast-grep read only imports from 1 files with a line over 16 KiB; their functions and types are not listed (src/app/dev/DevToys.Blazor/wwwroot/js/require.js)",
+         "C# (587 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 1708,
+       "file_count": 1991,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "DevToys-app/DevToys",
+     "sha": "2dbbc8aa594978d11165a0e8112243c96a277dbc",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "2dbbc8aa594978d11165a0e8112243c96a277dbc"
+     }
+    },
+    {
+     "sources": 2318,
+     "n_truth": 13825,
+     "n_codemap": 12680,
+     "tp": 12542,
+     "fn": 1283,
+     "fp": 138,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.9071971066907776,
+      0.9022466648934492,
+      0.9119213211578431
+     ],
+     "precision": [
+      0.9891167192429022,
+      0.9871568976823979,
+      0.9907802706598201
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 12683,
+       "seconds": 12.1,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (2320 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 2409,
+       "file_count": 2726,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "jellyfin/jellyfin",
+     "sha": "035e2cdfbd61feb6505a238b8f33558d233ae576",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "035e2cdfbd61feb6505a238b8f33558d233ae576"
+     }
+    },
+    {
+     "sources": 981,
+     "n_truth": 11493,
+     "n_codemap": 10318,
+     "tp": 9799,
+     "fn": 1694,
+     "fp": 519,
+     "codemap_out_of_universe": 408,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.8526059340468111,
+      0.8460070762239138,
+      0.8589691582477632
+     ],
+     "precision": [
+      0.9496995541771661,
+      0.945312404774029,
+      0.9537519760313112
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 12398,
+       "seconds": 12.2,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "Bash: source, . or load with a dynamic argument resolves only when its literal remainder names one shell file (first at tools/install-powershell.sh:153, 1 in total): search the file name before treating 0 importers as unused",
+         "C# (1277 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 4042,
+       "file_count": 4559,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "PowerShell/PowerShell",
+     "sha": "c9f042ffde6e177d8cb855a48e985e53c603a4f3",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "c9f042ffde6e177d8cb855a48e985e53c603a4f3"
+     }
+    },
+    {
+     "lang": "csharp",
+     "repo": "files-community/Files",
+     "sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9",
+     "status": {
+      "status": "skipped",
+      "reason": "Windows only: the build runs cswinrt.exe and the XAML compiler",
+      "repo_sha": "1138a05a1e82868433d64e605ccd54acc2cb97e9"
+     }
+    },
+    {
+     "lang": "csharp",
+     "repo": "ShareX/ShareX",
+     "sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4",
+     "status": {
+      "status": "skipped",
+      "reason": "needs the 12.2.1-sharex.1 Avalonia packages, which are published on no feed; ShareX builds them from its own fork, and that was not done",
+      "repo_sha": "f37106affc5753ffee424b78fdd45c4a698e9bd4"
+     }
+    },
+    {
+     "sources": 1768,
+     "n_truth": 11197,
+     "n_codemap": 10610,
+     "tp": 10359,
+     "fn": 838,
+     "fp": 251,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.9251585246048049,
+      0.9201374676039452,
+      0.9298879554816276
+     ],
+     "precision": [
+      0.9763430725730443,
+      0.9732742410941492,
+      0.9790670991415272
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 10610,
+       "seconds": 12.1,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (1768 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 1909,
+       "file_count": 2069,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "KnifeLemon/Filee",
+     "sha": "992450ee54d3f5cc59d399ebf2650e664587ffab",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "992450ee54d3f5cc59d399ebf2650e664587ffab"
+     }
+    }
+   ],
+   "pooled": {
+    "csharp": {
+     "n_truth": 43621,
+     "n_codemap": 39636,
+     "tp": 38575,
+     "recall": [
+      0.8843217716237592,
+      0.8812864198762476,
+      0.8872894391696322
+     ],
+     "precision": [
+      0.9732314057927137,
+      0.9715959602378024,
+      0.974775130547552
+     ]
+    }
+   }
+  },
+  "tuned": {
+   "repos": [
+    {
+     "sources": 781,
+     "n_truth": 8599,
+     "n_codemap": 8295,
+     "tp": 7980,
+     "fn": 619,
+     "fp": 315,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.9280148854517967,
+      0.9223587430733912,
+      0.9332887816640013
+     ],
+     "precision": [
+      0.9620253164556962,
+      0.9576936397832345,
+      0.9659292584222774
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 8411,
+       "seconds": 9.1,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (802 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 874,
+       "file_count": 1022,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "App-vNext/Polly",
+     "sha": "289f29808f70f49d3d46de57f42fcd1139bc2bd0",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "289f29808f70f49d3d46de57f42fcd1139bc2bd0"
+     }
+    },
+    {
+     "sources": 157,
+     "n_truth": 581,
+     "n_codemap": 598,
+     "tp": 520,
+     "fn": 61,
+     "fp": 78,
+     "codemap_out_of_universe": 0,
+     "fp_workspace_package": 0,
+     "recall": [
+      0.8950086058519794,
+      0.8674350436039369,
+      0.9173930376302328
+     ],
+     "precision": [
+      0.8695652173913043,
+      0.8401967849493567,
+      0.8942158971240758
+     ],
+     "meta": {
+      "codemap": {
+       "codemap": "codemap dev",
+       "method": "daemon",
+       "edges": 623,
+       "seconds": 9.1,
+       "jobs": 12,
+       "graph_status": "available",
+       "coverage": {
+        "status": "partial",
+        "notes": [
+         "C# (159 files): intra-project edges matched by type name; a member reached without naming its type or through using static gets no edge, a call to an extension method named like a standard .NET one (Count, ToString) gets no edge, and same-named types in separate projects are not told apart"
+        ],
+        "issues": 0
+       },
+       "configured_file_count": 183,
+       "file_count": 198,
+       "generation": 1
+      }
+     },
+     "lang": "csharp",
+     "repo": "jbogard/MediatR",
+     "sha": "62010baf12851770553f275ce4047e93f4471e79",
+     "status": {
+      "status": "ok",
+      "reason": "",
+      "repo_sha": "62010baf12851770553f275ce4047e93f4471e79"
+     }
+    }
+   ],
+   "pooled": {
+    "csharp": {
+     "n_truth": 9180,
+     "n_codemap": 8893,
+     "tp": 8500,
+     "recall": [
+      0.9259259259259259,
+      0.9203886011440203,
+      0.9311069342495719
+     ],
+     "precision": [
+      0.955807938828292,
+      0.9513360111806052,
+      0.9598862509523415
+     ]
+    }
+   }
+  }
+ },
+ "spot_check_samples": {
+  "csharp": [
+   {
+    "kind": "FN",
+    "repo": "testcontainers/testcontainers-dotnet",
+    "source": "tests/Testcontainers.ClickHouse.Tests/ClickHouseContainerTest.cs",
+    "target": "src/Testcontainers/Builders/ContainerBuilder`3.cs"
+   },
+   {
+    "kind": "FP",
+    "repo": "PowerShell/PowerShell",
+    "source": "src/System.Management.Automation/security/wldpNativeMethods.cs",
+    "target": "src/System.Management.Automation/utils/tracing/PSEtwLog.cs"
+   },
+   {
+    "kind": "FN",
+    "repo": "DevToys-app/DevToys",
+    "source": "src/app/dev/DevToys.Blazor/Components/Text/MonacoEditor/MonacoEditorDiff.razor.cs",
+    "target": "src/app/dev/DevToys.Blazor/Components/Text/MonacoEditor/RicherMonacoEditorBase.cs"
+   },
+   {
+    "kind": "FP",
+    "repo": "PowerShell/PowerShell",
+    "source": "src/Microsoft.PowerShell.Commands.Management/commands/management/Computer.cs",
+    "target": "src/System.Management.Automation/engine/Modules/RemoteDiscoveryHelper.cs"
+   },
+   {
+    "kind": "FN",
+    "repo": "jellyfin/jellyfin",
+    "source": "Emby.Server.Implementations/Library/Resolvers/TV/SeriesResolver.cs",
+    "target": "MediaBrowser.Controller/Entities/Folder.cs"
+   }
+  ]
+ }
+}

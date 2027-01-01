@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -184,23 +184,26 @@ func TestHandleBurstPaysEachSharedCostOnce(t *testing.T) {
 	}
 }
 
-// End to end through the real event loop on the wall clock. CI load can
-// split one storm into several bursts, so this asserts only that batching
-// happened: per-file costs stay far below one per file. Exact counts live in
-// the synthetic-clock tests above.
+// End to end through the real event loop. The arrival clock stands still until
+// the last event, which lands at the ceiling, so the whole storm is one burst
+// and the loop's own timer flushes it, however slowly the runner goes.
 func TestCheckoutStormIsBatchedThroughTheEventLoop(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		// The loop canonicalizes each event path (EvalSymlinks) before the
-		// next arrival is observed; on the Windows runner that alone outlasts
-		// burstDetectWindow, so the storm never reads as a burst (311 dirty
-		// checks for 300 files on run 41191488518).
-		t.Skip("windows: per-event path canonicalization outpaces burstDetectWindow, tracked in #214")
-	}
 	root := t.TempDir()
 	events := stormEvents(t, root)
 	d := newBurstTestDaemon(t, root)
 	c := stubBurstSeams(t)
-	t.Cleanup(func() { d.Stop() })
+	prevSettle, prevCeiling, prevClock := burstSettle, burstCeiling, arrivalClock
+	t.Cleanup(func() { burstSettle, burstCeiling, arrivalClock = prevSettle, prevCeiling, prevClock })
+	burstSettle, burstCeiling = time.Hour, time.Hour
+	base, arrived := time.Now(), 0
+	arrivalClock = func() time.Time {
+		if arrived++; arrived == len(events) {
+			return base.Add(burstCeiling)
+		}
+		return base
+	}
+	stop := sync.OnceFunc(d.Stop)
+	t.Cleanup(stop)
 
 	d.eventLoopWG.Add(1)
 	go func() {
@@ -210,15 +213,14 @@ func TestCheckoutStormIsBatchedThroughTheEventLoop(t *testing.T) {
 	for _, event := range events {
 		d.watcher.Events <- event
 	}
-	waitForWatchCondition(t, 10*time.Second, func() bool {
+	waitForWatchCondition(t, time.Minute, func() bool {
 		return len(d.GetEvents(1000)) >= 300
 	})
-	time.Sleep(burstSettle + 50*time.Millisecond)
+	stop()
 
-	// Each burst costs at most burstThreshold per-file calls before it is
-	// recognised plus one batched call; allow a slow runner to split the
-	// storm four ways. Unbatched, the count would be 500.
-	const bound = 4 * (burstThreshold + 1)
+	// The burst costs at most burstThreshold per-file calls before it is
+	// recognised plus one batched call. Unbatched, the count would be 500.
+	const bound = burstThreshold + 1
 	if got := c.git.Load(); got > bound {
 		t.Fatalf("git subprocesses = %d, want at most %d", got, bound)
 	}

@@ -84,15 +84,16 @@ func RunContext(args []string, root string) {
 	fs := flag.NewFlagSet("context", flag.ContinueOnError)
 	forPrompt := fs.String("for", "", "Pre-classify intent for this prompt")
 	compact := fs.Bool("compact", false, "Minimal output for token-constrained agents")
-	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+	positionals, err := ParseInterspersed(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
 		return
 	} else if err != nil {
 		os.Exit(1)
 	}
 
-	explicitRoot := fs.NArg() > 0
+	explicitRoot := len(positionals) > 0
 	if explicitRoot {
-		root = fs.Arg(0)
+		root = positionals[0]
 	}
 
 	absRoot, err := filepath.Abs(root)
@@ -230,7 +231,7 @@ func buildProjectContext(root string, inputs contextRequestInputs) ProjectContex
 	}
 
 	// Get branch
-	if branch, ok := gitCurrentBranch(root); ok {
+	if branch, ok := gitCurrentBranch(context.Background(), root); ok {
 		ctx.Branch = branch
 	}
 

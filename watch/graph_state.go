@@ -29,7 +29,9 @@ const (
 	graphLifecycleSkippedSize = GraphLifecycleSkippedSize
 	graphLifecycleFailed      = GraphLifecycleFailed
 
-	graphBuilderRevision        = "filegraph-v2"
+	// v4: daemons before it could leave their graph "stale" for good, so the
+	// first start after an update replaces them.
+	graphBuilderRevision        = "filegraph-v4"
 	graphCacheLegacy            = "legacy"
 	graphCacheRootMismatch      = "root_mismatch"
 	graphCacheFilterMismatch    = "filter_mismatch"
@@ -148,7 +150,7 @@ func ValidateCachedGraph(state *State, root string, cfg config.ProjectConfig) (*
 		return nil, graphCacheIncomplete
 	}
 	configuredCount, known := state.ConfiguredCount()
-	if !known || (configuredCount > 0 && coverageStatus != analysis.CoverageComplete && len(state.Imports) == 0 && len(state.Importers) == 0) {
+	if !known || (configuredCount > 0 && coverageStatus != analysis.CoverageComplete && len(state.Imports) == 0 && len(state.Importers) == 0 && !noEdgesExpected(state.Coverage)) {
 		return nil, graphCacheIncomplete
 	}
 	return &scanner.FileGraph{
@@ -156,6 +158,22 @@ func ValidateCachedGraph(state *State, root string, cfg config.ProjectConfig) (*
 		Importers: state.Importers,
 		Coverage:  state.Coverage,
 	}, ""
+}
+
+// noEdgesExpected reports a graph with no edges that a new build would repeat:
+// the project is in a language whose imports name no files (Java, C#), and no
+// source stopped early.
+func noEdgesExpected(coverage scanner.GraphCoverage) bool {
+	expected := false
+	for _, source := range coverage.Sources {
+		switch {
+		case strings.HasPrefix(source.Name, scanner.SymbolImportsSource):
+			expected = true
+		case source.Status != analysis.SourceAuthoritative && source.Status != analysis.SourceMixed:
+			return false
+		}
+	}
+	return expected
 }
 
 // ValidateCachedGraphForInventory also checks that current configured paths

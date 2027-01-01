@@ -444,6 +444,31 @@ func TestConfiguredEventInvalidatesGraph(t *testing.T) {
 	}
 }
 
+// Java and C# imports name no files, so their graph has no edges however often
+// it is built. Rejecting it made every start build it again.
+func TestValidateCachedGraphKeepsAGraphThatCannotHaveEdges(t *testing.T) {
+	root, cfg := t.TempDir(), config.ProjectConfig{}
+	files := []string{"A.java"}
+	count := len(files)
+	java := analysis.Source{Name: scanner.SymbolImportsSource + "java", Status: analysis.SourceUnavailable, Languages: []string{"java"}}
+	for _, tt := range []struct {
+		name    string
+		sources []analysis.Source
+		usable  bool
+	}{
+		{"java", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceAuthoritative}, java}, true},
+		{"java, some files unparsed", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceMixed}, java}, true},
+		{"java, scan timed out", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceTimeout}, java}, false},
+		{"no language explains it", []analysis.Source{{Name: "ast-grep", Status: analysis.SourceMixed}}, false},
+	} {
+		graph := NewGraphState(root, cfg, GraphLifecycleAvailable, time.Now(), files)
+		state := &State{Graph: &graph, ConfiguredFileCount: &count, Coverage: scanner.GraphCoverage{Status: analysis.CoveragePartial, Sources: tt.sources}}
+		if got, reason := ValidateCachedGraph(state, root, cfg); (got != nil) != tt.usable {
+			t.Errorf("%s: usable = %v (%s), want %v", tt.name, got != nil, reason, tt.usable)
+		}
+	}
+}
+
 func graphStatusMutation(root string, cfg config.ProjectConfig, status GraphLifecycle) func(*State) (string, config.ProjectConfig) {
 	return func(state *State) (string, config.ProjectConfig) {
 		state.Graph.Status = status
@@ -467,5 +492,43 @@ func testGraphStateDaemon(root string) *Daemon {
 			HasDeps:         true,
 			GraphState:      state,
 		},
+	}
+}
+
+// Nothing watches the config until the first build is done, so a change during
+// that build must not leave the daemon with a stale graph for good.
+func TestStartRebuildsWhenTheConfigChangesDuringTheFirstBuild(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewDaemon(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := buildFileGraph
+	t.Cleanup(func() { buildFileGraph = original })
+	builds := 0
+	buildFileGraph = func(context.Context, string, scanner.Filters) (*scanner.FileGraph, error) {
+		builds++
+		if builds == 1 {
+			if err := os.MkdirAll(filepath.Dir(d.configPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(d.configPath, []byte(`{"only":["go"]}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return &scanner.FileGraph{Coverage: scanner.GraphCoverage{Status: analysis.CoverageComplete}}, nil
+	}
+	if err := d.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+	if graph, reason := ValidateCachedGraph(ReadState(root), root, d.loadConfig()); graph == nil && ReadState(root) != nil {
+		t.Fatalf("published graph rejected: %s", reason)
+	}
+	if d.graphIsStale() || builds != 2 {
+		t.Fatalf("stale = %v after %d builds, want a second build", d.graphIsStale(), builds)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -671,7 +672,13 @@ func renderAnimated(w io.Writer, arranged []building, width, leftMargin, sceneLe
 		visibleRows:       1,
 	}
 
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	options := []tea.ProgramOption{tea.WithAltScreen()}
+	// With stdin redirected, bubbletea reads CONIN$ instead, and on Windows
+	// closing it blocks until a key is pressed, so Run would never return.
+	if runtime.GOOS == "windows" && !term.IsTerminal(int(os.Stdin.Fd())) {
+		options = append(options, tea.WithInput(nil))
+	}
+	p := tea.NewProgram(m, options...)
 	p.Run()
 
 	// After animation, print static final frame to main screen

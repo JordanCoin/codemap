@@ -1,0 +1,735 @@
+{
+ "q": "language:C# stars:>5000 archived:false fork:false pushed:>2025-12-30",
+ "sort": "stars desc",
+ "per_page": 40,
+ "items": [
+  {
+   "full_name": "2dust/v2rayN",
+   "stargazers_count": 124157,
+   "default_branch": "master",
+   "topics": [
+    "proxy",
+    "shadowsocks",
+    "socks5",
+    "trojan",
+    "v2fly",
+    "v2ray",
+    "vless",
+    "vmess",
+    "windows",
+    "xray",
+    "xtls"
+   ],
+   "pushed_at": "2026-12-29T18:44:58Z"
+  },
+  {
+   "full_name": "jellyfin/jellyfin",
+   "stargazers_count": 61140,
+   "default_branch": "master",
+   "topics": [
+    "csharp",
+    "dotnet",
+    "hacktoberfest",
+    "jellyfin"
+   ],
+   "pushed_at": "2026-12-30T19:12:40Z"
+  },
+  {
+   "full_name": "PowerShell/PowerShell",
+   "stargazers_count": 56733,
+   "default_branch": "master",
+   "topics": [
+    "command-line",
+    "hacktoberfest",
+    "linux",
+    "macos",
+    "netcore",
+    "powershell",
+    "shell",
+    "windows"
+   ],
+   "pushed_at": "2026-12-30T07:32:07Z"
+  },
+  {
+   "full_name": "files-community/Files",
+   "stargazers_count": 47626,
+   "default_branch": "main",
+   "topics": [
+    "alternatives",
+    "csharp",
+    "customization",
+    "developer-tools",
+    "dotnet",
+    "file-manager",
+    "files",
+    "fluent",
+    "fluent-design",
+    "git",
+    "good-first-issue",
+    "power-user",
+    "productivity",
+    "utilities",
+    "winappsdk",
+    "windows",
+    "windows-10",
+    "windows-11",
+    "winui",
+    "xaml"
+   ],
+   "pushed_at": "2026-12-30T19:50:22Z"
+  },
+  {
+   "full_name": "ShareX/ShareX",
+   "stargazers_count": 42856,
+   "default_branch": "develop",
+   "topics": [
+    "avalonia",
+    "capture",
+    "color-picker",
+    "csharp",
+    "dropbox",
+    "file-sharing",
+    "file-upload",
+    "ftp",
+    "gif",
+    "gif-recorder",
+    "image-annotation",
+    "ocr",
+    "productivity",
+    "region-capture",
+    "screen-capture",
+    "screen-recorder",
+    "screenshot",
+    "share",
+    "sharex",
+    "url-shortener"
+   ],
+   "pushed_at": "2026-12-28T23:25:24Z"
+  },
+  {
+   "full_name": "KnifeLemon/Filee",
+   "stargazers_count": 41163,
+   "default_branch": "main",
+   "topics": [
+    "audio-converter",
+    "avalonia",
+    "batch-conversion",
+    "converter",
+    "csharp",
+    "document-converter",
+    "docx-to-pdf",
+    "dotnet",
+    "drag-and-drop",
+    "file-conversion",
+    "file-converter",
+    "heic-converter",
+    "hwp",
+    "hwpx",
+    "image-converter",
+    "linux",
+    "macos",
+    "pdf-converter",
+    "video-converter",
+    "windows"
+   ],
+   "pushed_at": "2026-12-30T15:09:43Z"
+  },
+  {
+   "full_name": "huiyadanli/RevokeMsgPatcher",
+   "stargazers_count": 39835,
+   "default_branch": "master",
+   "topics": [
+    "hex-editor",
+    "patch",
+    "pc",
+    "qq",
+    "revoke",
+    "revokemsg",
+    "tim",
+    "tool",
+    "wechat",
+    "windows"
+   ],
+   "pushed_at": "2026-11-17T06:18:04Z"
+  },
+  {
+   "full_name": "dotnet/aspnetcore",
+   "stargazers_count": 38608,
+   "default_branch": "main",
+   "topics": [
+    "aspnetcore",
+    "dotnet",
+    "hacktoberfest",
+    "help-wanted"
+   ],
+   "pushed_at": "2026-12-30T18:09:33Z"
+  },
+  {
+   "full_name": "iOfficeAI/OfficeCLI",
+   "stargazers_count": 34397,
+   "default_branch": "main",
+   "topics": [
+    "agent",
+    "ai",
+    "claude-code",
+    "cli",
+    "codex",
+    "docx",
+    "excel",
+    "office",
+    "openclaw",
+    "pptx",
+    "presentation",
+    "skills",
+    "word",
+    "xlsx"
+   ],
+   "pushed_at": "2026-12-29T09:09:53Z"
+  },
+  {
+   "full_name": "k1tbyte/Wand-Enhancer",
+   "stargazers_count": 33827,
+   "default_branch": "master",
+   "topics": [
+    "csharp",
+    "wand",
+    "wand-enhancer",
+    "wand-pro",
+    "wemod",
+    "wpf"
+   ],
+   "pushed_at": "2026-12-04T10:39:03Z"
+  },
+  {
+   "full_name": "DevToys-app/DevToys",
+   "stargazers_count": 32451,
+   "default_branch": "main",
+   "topics": [
+    "blazor",
+    "cross-platform",
+    "csharp",
+    "desktop",
+    "desktop-app",
+    "desktop-application",
+    "developer-tools",
+    "extensible",
+    "fluent",
+    "fluent-design",
+    "linux",
+    "macos",
+    "mica",
+    "syntax-highlighting",
+    "typescript",
+    "windows",
+    "windows-10",
+    "windows-11",
+    "winui"
+   ],
+   "pushed_at": "2026-09-29T00:45:51Z"
+  },
+  {
+   "full_name": "AvaloniaUI/Avalonia",
+   "stargazers_count": 32011,
+   "default_branch": "main",
+   "topics": [
+    "android",
+    "app-framework",
+    "avalonia",
+    "avaloniaui",
+    "browser",
+    "c-sharp",
+    "cross-platform",
+    "csharp",
+    "desktop",
+    "dotnet",
+    "gui",
+    "ios",
+    "linux",
+    "macos",
+    "mobile",
+    "mvvm",
+    "wasm",
+    "windows",
+    "xamarin",
+    "xaml"
+   ],
+   "pushed_at": "2026-12-30T13:36:57Z"
+  },
+  {
+   "full_name": "microsoft/calculator",
+   "stargazers_count": 31099,
+   "default_branch": "main",
+   "topics": [
+    "cpp",
+    "csharp",
+    "uwp",
+    "windows",
+    "windows-10",
+    "windows-11",
+    "xaml"
+   ],
+   "pushed_at": "2026-12-04T21:14:10Z"
+  },
+  {
+   "full_name": "microsoft/semantic-kernel",
+   "stargazers_count": 28926,
+   "default_branch": "main",
+   "topics": [
+    "ai",
+    "artificial-intelligence",
+    "llm",
+    "openai",
+    "sdk"
+   ],
+   "pushed_at": "2026-12-25T14:45:01Z"
+  },
+  {
+   "full_name": "BeyondDimension/SteamTools",
+   "stargazers_count": 28889,
+   "default_branch": "develop",
+   "topics": [
+    "android-app",
+    "avalonia",
+    "avaloniaui",
+    "cross-platform",
+    "crossplatform",
+    "csharp",
+    "dotnet",
+    "dotnetcore",
+    "ios-app",
+    "linux-app",
+    "macos-app",
+    "mvvm",
+    "steam",
+    "steamtools",
+    "windows-app",
+    "wpf",
+    "xaml"
+   ],
+   "pushed_at": "2026-12-20T14:14:59Z"
+  },
+  {
+   "full_name": "Devolutions/UniGetUI",
+   "stargazers_count": 28258,
+   "default_branch": "main",
+   "topics": [
+    "chocolatey",
+    "cli",
+    "npm",
+    "package",
+    "package-manager",
+    "pip",
+    "scoop",
+    "unigetui",
+    "windows",
+    "windows-10",
+    "windows-11",
+    "winget"
+   ],
+   "pushed_at": "2026-12-22T11:46:26Z"
+  },
+  {
+   "full_name": "NickeManarin/ScreenToGif",
+   "stargazers_count": 28146,
+   "default_branch": "master",
+   "topics": [
+    "editor",
+    "gif",
+    "recorder",
+    "sketchboard",
+    "video",
+    "webcam",
+    "wpf"
+   ],
+   "pushed_at": "2026-12-29T16:48:46Z"
+  },
+  {
+   "full_name": "icsharpcode/ILSpy",
+   "stargazers_count": 27444,
+   "default_branch": "master",
+   "topics": [
+    "c-sharp",
+    "decompile",
+    "decompiler",
+    "decompiler-engine",
+    "dotnet",
+    "dotnetcore",
+    "ilspy",
+    "mono",
+    "pdb",
+    "unity"
+   ],
+   "pushed_at": "2026-12-30T16:49:01Z"
+  },
+  {
+   "full_name": "QL-Win/QuickLook",
+   "stargazers_count": 26566,
+   "default_branch": "master",
+   "topics": [
+    "quicklook"
+   ],
+   "pushed_at": "2026-12-30T18:26:27Z"
+  },
+  {
+   "full_name": "mxgmn/WaveFunctionCollapse",
+   "stargazers_count": 25702,
+   "default_branch": "master",
+   "topics": [
+    "algorithm",
+    "csharp",
+    "gamedev",
+    "machine-learning",
+    "procedural-generation",
+    "wfc"
+   ],
+   "pushed_at": "2026-10-15T12:21:27Z"
+  },
+  {
+   "full_name": "BCUninstaller/Bulk-Crap-Uninstaller",
+   "stargazers_count": 23821,
+   "default_branch": "master",
+   "topics": [
+    "application-manager",
+    "application-uninstaller",
+    "bloatware",
+    "bulk-actions",
+    "bulk-uninstall",
+    "cleaner",
+    "debloat",
+    "disk-space",
+    "inno-setup",
+    "msi",
+    "nsis",
+    "portableapps",
+    "software-management",
+    "unattended-uninstall",
+    "uninstall",
+    "uninstaller",
+    "windows",
+    "windows-10",
+    "windows-forms"
+   ],
+   "pushed_at": "2026-09-07T23:26:21Z"
+  },
+  {
+   "full_name": "ntdevlabs/tiny11builder",
+   "stargazers_count": 23338,
+   "default_branch": "winui-preview",
+   "topics": [],
+   "pushed_at": "2026-10-30T14:44:29Z"
+  },
+  {
+   "full_name": "dotnet/maui",
+   "stargazers_count": 23323,
+   "default_branch": "main",
+   "topics": [
+    "android",
+    "desktop",
+    "dotnet",
+    "hacktoberfest",
+    "ios",
+    "maccatalyst",
+    "maui",
+    "microsoft",
+    "mobile",
+    "multi-platform",
+    "user-interface",
+    "winui",
+    "winui3"
+   ],
+   "pushed_at": "2026-12-30T20:18:04Z"
+  },
+  {
+   "full_name": "QuantConnect/Lean",
+   "stargazers_count": 23231,
+   "default_branch": "master",
+   "topics": [
+    "algorithm",
+    "algorithmic-trading-engine",
+    "c-sharp",
+    "finance",
+    "forex",
+    "lean-engine",
+    "options",
+    "python",
+    "quantconnect",
+    "stock-indicators",
+    "trading",
+    "trading-algorithms",
+    "trading-bot",
+    "trading-platform",
+    "trading-strategies"
+   ],
+   "pushed_at": "2026-12-30T20:05:56Z"
+  },
+  {
+   "full_name": "thangchung/awesome-dotnet-core",
+   "stargazers_count": 21496,
+   "default_branch": "master",
+   "topics": [
+    "awesome",
+    "awesome-list",
+    "csharp",
+    "dotnet-core",
+    "list",
+    "microsoft"
+   ],
+   "pushed_at": "2026-02-27T03:26:22Z"
+  },
+  {
+   "full_name": "peass-ng/PEASS-ng",
+   "stargazers_count": 21035,
+   "default_branch": "master",
+   "topics": [
+    "bash",
+    "batch",
+    "batch-script",
+    "color",
+    "csharp",
+    "enumeration",
+    "exe",
+    "linpe",
+    "linpeas",
+    "linux",
+    "one-liner",
+    "oneliner",
+    "peas",
+    "privesc",
+    "script",
+    "shell",
+    "unix",
+    "windows",
+    "winpeas"
+   ],
+   "pushed_at": "2026-12-30T03:11:17Z"
+  },
+  {
+   "full_name": "bitwarden/server",
+   "stargazers_count": 20935,
+   "default_branch": "main",
+   "topics": [
+    "api",
+    "aspnet",
+    "aspnetcore",
+    "bitwarden",
+    "csharp",
+    "docker",
+    "dotnet",
+    "dotnet-core",
+    "signalr",
+    "sql",
+    "sql-server"
+   ],
+   "pushed_at": "2026-12-30T19:58:42Z"
+  },
+  {
+   "full_name": "dotnet/roslyn",
+   "stargazers_count": 20825,
+   "default_branch": "main",
+   "topics": [
+    "csharp",
+    "hacktoberfest",
+    "roslyn",
+    "visual-basic",
+    "visual-studio"
+   ],
+   "pushed_at": "2026-12-30T16:47:21Z"
+  },
+  {
+   "full_name": "jasontaylordev/CleanArchitecture",
+   "stargazers_count": 20789,
+   "default_branch": "main",
+   "topics": [
+    "angular",
+    "asp-net",
+    "aspire",
+    "clean-architecture",
+    "dotnet",
+    "entity-framework",
+    "react",
+    "template",
+    "web-api"
+   ],
+   "pushed_at": "2026-12-30T08:00:04Z"
+  },
+  {
+   "full_name": "lively-community/lively",
+   "stargazers_count": 20654,
+   "default_branch": "core-separation",
+   "topics": [
+    "csharp",
+    "desktop",
+    "desktop-wallpaper",
+    "dynamic-desktop",
+    "dynamic-wallpaper",
+    "fluent-design",
+    "live-wallpaper",
+    "screensavers",
+    "wallpaper",
+    "wallpaper-app",
+    "wallpaper-changer",
+    "wallpaper-engine",
+    "wallpaperengine",
+    "wallpapers",
+    "widgets",
+    "windows-10",
+    "windows-11",
+    "windows-app",
+    "winui",
+    "winui3"
+   ],
+   "pushed_at": "2026-12-02T10:32:33Z"
+  },
+  {
+   "full_name": "Unity-Technologies/ml-agents",
+   "stargazers_count": 19988,
+   "default_branch": "develop",
+   "topics": [
+    "deep-learning",
+    "deep-reinforcement-learning",
+    "machine-learning",
+    "neural-networks",
+    "reinforcement-learning",
+    "unity",
+    "unity3d"
+   ],
+   "pushed_at": "2026-12-14T08:55:39Z"
+  },
+  {
+   "full_name": "TGSAN/CMWTAT_Digital_Edition",
+   "stargazers_count": 19908,
+   "default_branch": "master",
+   "topics": [
+    "activation-toolkit",
+    "activator",
+    "digital-license",
+    "win-10",
+    "win-11",
+    "win10",
+    "win11",
+    "windows-10",
+    "windows-11"
+   ],
+   "pushed_at": "2026-09-20T09:33:36Z"
+  },
+  {
+   "full_name": "ppy/osu",
+   "stargazers_count": 19772,
+   "default_branch": "master",
+   "topics": [
+    "beatmap",
+    "catch",
+    "game",
+    "mania",
+    "osu",
+    "rhythm",
+    "taiko"
+   ],
+   "pushed_at": "2026-12-27T15:10:38Z"
+  },
+  {
+   "full_name": "babalae/better-genshin-impact",
+   "stargazers_count": 19355,
+   "default_branch": "refactor/20260930",
+   "topics": [
+    "auto-play-game",
+    "automatic",
+    "genius-invokation-tcg",
+    "genshin",
+    "genshin-impact",
+    "yuanshen"
+   ],
+   "pushed_at": "2026-12-30T18:35:49Z"
+  },
+  {
+   "full_name": "hellzerg/optimizer",
+   "stargazers_count": 19160,
+   "default_branch": "master",
+   "topics": [
+    "cleanup",
+    "hosts-file",
+    "optimize",
+    "privacy",
+    "registry-hacks",
+    "registry-tweaks",
+    "startup-items",
+    "toolbox",
+    "tweaks",
+    "windows",
+    "windows-10",
+    "windows-7",
+    "windows-8",
+    "windows-8-1",
+    "windows-tweaks"
+   ],
+   "pushed_at": "2026-12-30T09:22:00Z"
+  },
+  {
+   "full_name": "ardalis/CleanArchitecture",
+   "stargazers_count": 18576,
+   "default_branch": "main",
+   "topics": [
+    "architecture",
+    "clean-architecture",
+    "csharp",
+    "ddd",
+    "domain-driven-design",
+    "dotnet",
+    "hacktoberfest"
+   ],
+   "pushed_at": "2026-12-28T20:25:17Z"
+  },
+  {
+   "full_name": "dotnet/runtime",
+   "stargazers_count": 18566,
+   "default_branch": "main",
+   "topics": [
+    "dotnet",
+    "hacktoberfest",
+    "help-wanted"
+   ],
+   "pushed_at": "2026-12-30T20:08:28Z"
+  },
+  {
+   "full_name": "DapperLib/Dapper",
+   "stargazers_count": 18422,
+   "default_branch": "main",
+   "topics": [
+    "ado-net",
+    "dapper",
+    "sql"
+   ],
+   "pushed_at": "2026-12-30T17:14:04Z"
+  },
+  {
+   "full_name": "Sonarr/Sonarr",
+   "stargazers_count": 18274,
+   "default_branch": "develop",
+   "topics": [],
+   "pushed_at": "2026-12-29T16:47:26Z"
+  },
+  {
+   "full_name": "OpenRA/OpenRA",
+   "stargazers_count": 18053,
+   "default_branch": "bleed",
+   "topics": [
+    "command-and-conquer",
+    "cross-platform",
+    "csharp",
+    "dotnet",
+    "dune-2000",
+    "engine",
+    "game",
+    "game-engine",
+    "hacktoberfest",
+    "openra",
+    "real-time-strategy",
+    "red-alert",
+    "rts",
+    "strategy-game-engine",
+    "tiberian-dawn"
+   ],
+   "pushed_at": "2026-12-29T11:23:00Z"
+  }
+ ]
+}

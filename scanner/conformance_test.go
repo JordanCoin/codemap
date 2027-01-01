@@ -36,7 +36,7 @@ var conformanceCases = map[string]conformanceCase{
 	"dart":       {map[string]string{"lib/a.dart": "import 'b.dart';\n", "lib/b.dart": "int x = 1;\n"}, "lib/a.dart", "lib/b.dart", true, analysis.CoverageComplete},
 	"bash":       {map[string]string{"a.sh": "#!/bin/bash\nsource ./b.sh\n", "b.sh": "x=1\n"}, "a.sh", "b.sh", true, analysis.CoverageComplete},
 	"kotlin":     {map[string]string{"app/A.kt": "package app\nclass Alpha(val b: Widget)\n", "app/B.kt": "package app\nclass Widget\n"}, "app/A.kt", "app/B.kt", false, analysis.CoveragePartial},
-	"csharp":     {map[string]string{"A.cs": "namespace App { class Alpha { Widget b; } }\n", "B.cs": "namespace App { class Widget {} }\n"}, "A.cs", "B.cs", false, analysis.CoveragePartial},
+	"csharp":     {map[string]string{"A.cs": "namespace App { class Alpha { Widget b; } }\n", "B.cs": "namespace App { class Widget {} }\n"}, "A.cs", "B.cs", true, analysis.CoveragePartial},
 	"php":        {map[string]string{"a.php": "<?php\nrequire_once 'b.php';\n", "b.php": "<?php\n$x = 1;\n"}, "a.php", "b.php", true, analysis.CoverageComplete},
 	"lua":        {map[string]string{"a.lua": "local b = require('b')\n", "b.lua": "return {}\n"}, "a.lua", "b.lua", true, analysis.CoverageComplete},
 	"scala":      {map[string]string{"app/A.scala": "package app\nclass Alpha(b: Widget)\n", "app/B.scala": "package app\nclass Widget\n"}, "app/A.scala", "app/B.scala", false, analysis.CoveragePartial},

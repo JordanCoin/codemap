@@ -10,6 +10,8 @@ import (
 
 const noModulesHint = "No modules found: topology reads multi-module manifests (Gradle, Maven, sbt, SwiftPM, Python). For a single-module project use 'codemap --deps'.\n"
 
+const maxSkippedShown = 3
+
 func FormatGraph(graph *Graph, ecosystem string) string {
 	graph = FilterGraph(graph, ecosystem)
 	if graph == nil {
@@ -23,6 +25,13 @@ func FormatGraph(graph *Graph, ecosystem string) string {
 	_, _ = fmt.Fprintf(&builder, "Hubs: %d\n", len(graph.HubNodes()))
 	if len(graph.Coverage.Issues) > 0 {
 		_, _ = fmt.Fprintf(&builder, "Coverage notes: %d\n", len(graph.Coverage.Issues))
+	}
+	if n := len(graph.SkippedWorktrees); n > 0 {
+		shown := strings.Join(graph.SkippedWorktrees[:min(n, maxSkippedShown)], ", ")
+		if n > maxSkippedShown {
+			shown += fmt.Sprintf(", ... and %d more", n-maxSkippedShown)
+		}
+		_, _ = fmt.Fprintf(&builder, "Skipped git worktrees: %d (%s)\n", n, shown)
 	}
 	if len(graph.Nodes) == 0 {
 		builder.WriteString(noModulesHint)
@@ -71,7 +80,7 @@ func FormatModuleContext(graph *Graph, module, file string) (string, error) {
 	selectedFile := ""
 	var node Node
 	if file != "" {
-		selectedFile = filepath.Clean(file)
+		selectedFile = filepath.ToSlash(filepath.Clean(file))
 		owners := graph.OwnersForFile(selectedFile)
 		switch len(owners) {
 		case 0:
@@ -166,13 +175,15 @@ func FilterGraph(graph *Graph, ecosystem string) *Graph {
 			issues = append(issues, issue)
 		}
 	}
-	return MergeFragments(".", []Fragment{{
+	filtered := MergeFragments(".", []Fragment{{
 		Provider: ecosystem,
 		Nodes:    nodes,
 		Edges:    edges,
 		Members:  members,
 		Coverage: Coverage{Status: graph.Coverage.Status, Issues: issues},
 	}})
+	filtered.SkippedWorktrees = graph.SkippedWorktrees
+	return filtered
 }
 
 func formatContextEdge(graph *Graph, edge Edge, arrow string) string {

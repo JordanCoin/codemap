@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"codemap/internal/projectpath"
+	"codemap/internal/runtimefile"
 )
 
 // startDaemonLookalike starts an inert process whose command line reads
@@ -39,6 +41,11 @@ func TestClaimDaemonPIDAdmitsExactlyOneConcurrentClaimant(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".codemap"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Each loser runs a process lookup (a PowerShell start on Windows) while it
+	// holds the lock, so the last in line waits for all the others.
+	prevWait := transitionLockWait
+	transitionLockWait = 5 * time.Minute
+	t.Cleanup(func() { transitionLockWait = prevWait })
 	const claimants = 6
 	pids := make([]int, claimants)
 	stops := make([]func(), claimants)
@@ -88,5 +95,56 @@ func TestClaimDaemonPIDAdmitsExactlyOneConcurrentClaimant(t *testing.T) {
 	}
 	if stale, _ := filepath.Glob(filepath.Join(projectpath.ProjectRuntimeDir(root), "watch.pid.stale*")); len(stale) == 0 {
 		t.Fatal("dead owner's pid file was not preserved as evidence")
+	}
+}
+
+// Windows refuses to delete the lock file while a waiting claimant reads it.
+func TestReleaseOutlastsAReaderOfTheLockFile(t *testing.T) {
+	root := t.TempDir()
+	transition, err := AcquireTransition(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusals := 3
+	t.Cleanup(func() { removeTransitionFile = os.Remove })
+	removeTransitionFile = func(path string) error {
+		if refusals > 0 {
+			refusals--
+			return &os.PathError{Op: "remove", Path: path, Err: runtimefile.ErrSharingViolation}
+		}
+		return os.Remove(path)
+	}
+	if err := transition.Release(); err != nil {
+		t.Fatalf("Release() = %v, want the lock removed once the reader closes", err)
+	}
+	next, err := AcquireTransition(root)
+	if err != nil {
+		t.Fatalf("AcquireTransition() after release: %v", err)
+	}
+	if err := next.Release(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Windows refuses to create the lock file while the previous holder's delete is
+// still pending. A claimant must wait that out, not fail.
+func TestAcquireOutlastsAPendingDeleteOfTheLockFile(t *testing.T) {
+	root := t.TempDir()
+	create := createTransitionFile
+	t.Cleanup(func() { createTransitionFile = create })
+	refusals := 3
+	createTransitionFile = func(path string) (*os.File, error) {
+		if refusals > 0 {
+			refusals--
+			return nil, &os.PathError{Op: "open", Path: path, Err: runtimefile.ErrSharingViolation}
+		}
+		return create(path)
+	}
+	transition, err := AcquireTransition(root)
+	if err != nil {
+		t.Fatalf("AcquireTransition() = %v, want the lock once the delete ends", err)
+	}
+	if err := transition.Release(); err != nil {
+		t.Fatal(err)
 	}
 }

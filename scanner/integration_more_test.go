@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"codemap/analysis"
 )
@@ -71,10 +72,11 @@ func TestScanForDepsBuildFileGraphAndAnalyzeImpact(t *testing.T) {
 		t.Fatal("expected pkg/types/types.go to be detected as a hub")
 	}
 
-	impacts, err := AnalyzeImpact(context.Background(), root, []FileInfo{{Path: "pkg/types/types.go"}})
+	result, err := AnalyzeImpact(context.Background(), root, []FileInfo{{Path: "pkg/types/types.go"}})
 	if err != nil {
 		t.Fatalf("AnalyzeImpact() error: %v", err)
 	}
+	impacts := result.Impact
 	if len(impacts) == 0 {
 		t.Fatal("expected AnalyzeImpact to report at least one impacted file")
 	}
@@ -306,6 +308,9 @@ func TestScanForDepsFailsClosedOnFailedScanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir)
+	prevProbe, prevScan := astGrepProbeTimeout, astGrepScanTimeout
+	astGrepProbeTimeout, astGrepScanTimeout = time.Hour, time.Hour
+	t.Cleanup(func() { astGrepProbeTimeout, astGrepScanTimeout = prevProbe, prevScan })
 
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644); err != nil {

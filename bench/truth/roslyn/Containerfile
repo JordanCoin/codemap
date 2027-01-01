@@ -1,0 +1,10 @@
+# Loading a project runs its MSBuild logic, so truth is built in a container.
+# 8.0 and 10.0.403 are what pinned repos' global.json files ask for.
+FROM mcr.microsoft.com/dotnet/sdk:11.0
+RUN curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/i.sh \
+ && bash /tmp/i.sh --install-dir /usr/share/dotnet --channel 8.0 \
+ && bash /tmp/i.sh --install-dir /usr/share/dotnet --version 10.0.403
+# NuGet audit warnings reach MSBuildWorkspace as load failures.
+ENV EnableWindowsTargeting=true NuGetAudit=false
+COPY roslyn.csproj Program.cs /src/
+RUN dotnet build /src -c Release -o /truth

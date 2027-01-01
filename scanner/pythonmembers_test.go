@@ -45,11 +45,17 @@ func TestPythonFromImportMemberRegressions(t *testing.T) {
 	})
 
 	t.Run("diff impact counts an importer once", func(t *testing.T) {
-		changed := []FileInfo{{Path: "pkg/a1.py"}}
-		analyses := []FileAnalysis{{Path: "user.py", Imports: []string{"pkg.a1", "pkg.a2", "pkg.a3", "pkg.a4", "pkg.a5", "pkg.a6"}}}
-		got := AnalyzeImpactFromAnalyses(changed, analyses)
-		if want := []ImpactInfo{{File: "pkg", UsedBy: 1}}; !reflect.DeepEqual(got, want) {
-			t.Fatalf("impact = %+v, want %+v", got, want)
+		root := writeRepo(t, map[string]string{
+			"pkg/__init__.py": "",
+			"pkg/a1.py":       "x = 1\ny = 2\n",
+			"user.py":         "from pkg.a1 import x\nfrom pkg.a1 import y\nimport pkg.a1\n",
+		})
+		got, err := AnalyzeImpact(context.Background(), root, []FileInfo{{Path: "pkg/a1.py"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []ImpactInfo{{File: "pkg/a1.py", UsedBy: 1}}; !reflect.DeepEqual(got.Impact, want) {
+			t.Fatalf("impact = %+v, want %+v", got.Impact, want)
 		}
 	})
 

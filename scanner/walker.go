@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,6 +52,44 @@ func NewGitIgnoreCache(root string) *GitIgnoreCache {
 	return c
 }
 
+// compileIgnoreLines compiles gitignore patterns after escaping the regular
+// expression characters that git reads literally. go-gitignore pastes them
+// into its expression as they are, so "*+" and "*$", which hide editor and
+// Jython leftovers, matched every path in the repo.
+func compileIgnoreLines(lines ...string) *ignore.GitIgnore {
+	escaped := make([]string, len(lines))
+	for i, line := range lines {
+		escaped[i] = escapeIgnoreLine(line)
+	}
+	return ignore.CompileIgnoreLines(escaped...)
+}
+
+// escapeIgnoreLine leaves bracket expressions and already escaped characters
+// alone: both mean the same to git and to a regular expression here.
+func escapeIgnoreLine(line string) string {
+	if !strings.ContainsAny(line, "+$^(){}|") {
+		return line
+	}
+	var out strings.Builder
+	inClass, escaped := false, false
+	for i, r := range line {
+		switch {
+		case escaped:
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case inClass:
+			inClass = r != ']'
+		case r == '[':
+			inClass = strings.Contains(line[i:], "]")
+		case strings.ContainsRune("+$^(){}|", r):
+			out.WriteByte('\\')
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
 // loadRepoExcludes compiles the repository-wide ignore sources git applies
 // beneath every .gitignore: the user's core.excludesFile, then the repo's
 // .git/info/exclude (a linked worktree reads its common dir's). It returns
@@ -68,7 +107,7 @@ func loadRepoExcludes(root string) (string, *ignore.GitIgnore) {
 	if len(lines) == 0 {
 		return "", nil
 	}
-	return top, ignore.CompileIgnoreLines(lines...)
+	return top, compileIgnoreLines(lines...)
 }
 
 // findGitDirs walks up from dir to the nearest .git and returns the worktree
@@ -79,14 +118,8 @@ func findGitDirs(dir string) (string, string) {
 		if info, err := os.Stat(dotGit); err == nil {
 			gitDir := dotGit
 			if !info.IsDir() {
-				data, err := os.ReadFile(dotGit)
-				pointer, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
-				if err != nil || !ok {
+				if gitDir = gitFileTarget(dir); gitDir == "" {
 					return "", ""
-				}
-				gitDir = strings.TrimSpace(pointer)
-				if !filepath.IsAbs(gitDir) {
-					gitDir = filepath.Join(dir, gitDir)
 				}
 			}
 			commonDir := gitDir
@@ -104,6 +137,20 @@ func findGitDirs(dir string) (string, string) {
 		}
 		dir = parent
 	}
+}
+
+// gitFileTarget returns the git dir that dir's `.git` file points to, or "".
+func gitFileTarget(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	pointer, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if err != nil || !ok {
+		return ""
+	}
+	gitDir := strings.TrimSpace(pointer)
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	return gitDir
 }
 
 var globalExcludes sync.Map // repo top -> excludes file path
@@ -164,7 +211,7 @@ func (c *GitIgnoreCache) tryLoadGitignore(dir string) {
 	lines := append(readIgnoreLines(filepath.Join(dir, ".gitignore")), readIgnoreLines(filepath.Join(dir, ".ignore"))...)
 	if len(lines) > 0 {
 		c.patterns[dir] = rootRelativePatterns(c.root, dir, lines)
-		c.cache[dir] = ignore.CompileIgnoreLines(lines...)
+		c.cache[dir] = compileIgnoreLines(lines...)
 		clear(c.combined)
 	}
 }
@@ -220,35 +267,36 @@ func (c *GitIgnoreCache) ShouldIgnore(absPath string) bool {
 	relPath, _ := filepath.Rel(c.root, absPath)
 	// go-gitignore matches against forward-slash paths on every OS.
 	relPath = filepath.ToSlash(relPath)
-	parent := filepath.Dir(absPath)
-	if combined, ok := c.combined[parent]; ok {
-		return combined != nil && combined.MatchesPath(relPath)
-	}
+	matcher := c.matcherFor(filepath.Dir(absPath))
+	return matcher != nil && matcher.MatchesPath(relPath)
+}
 
-	// Collect directories from leaf to root
-	var dirs []string
-	for dir := filepath.Dir(absPath); ; dir = filepath.Dir(dir) {
-		dirs = append(dirs, dir)
-		if dir == c.root || dir == filepath.Dir(dir) {
-			break
+// matcherFor returns the matcher for files directly in dir: every ignore file
+// from root to dir combined, so a child's negation can override a parent rule.
+// A directory without its own ignore file shares its parent's matcher, because
+// compiling one per directory was most of a large repository's walk time.
+func (c *GitIgnoreCache) matcherFor(dir string) *ignore.GitIgnore {
+	if matcher, ok := c.combined[dir]; ok {
+		return matcher
+	}
+	parent := filepath.Dir(dir)
+	top := dir == c.root || dir == parent
+
+	var matcher *ignore.GitIgnore
+	if _, own := c.patterns[dir]; own {
+		var patterns []string
+		for d := dir; ; d = filepath.Dir(d) {
+			patterns = append(slices.Clone(c.patterns[d]), patterns...)
+			if d == c.root || d == filepath.Dir(d) {
+				break
+			}
 		}
+		matcher = compileIgnoreLines(patterns...)
+	} else if !top {
+		matcher = c.matcherFor(parent)
 	}
-
-	// Combine all patterns from root to leaf into one gitignore.
-	// This allows negation patterns in child .gitignore to override parent rules.
-	var allPatterns []string
-	for i := len(dirs) - 1; i >= 0; i-- {
-		if patterns, ok := c.patterns[dirs[i]]; ok {
-			allPatterns = append(allPatterns, patterns...)
-		}
-	}
-
-	var combined *ignore.GitIgnore
-	if len(allPatterns) > 0 {
-		combined = ignore.CompileIgnoreLines(allPatterns...)
-	}
-	c.combined[parent] = combined
-	return combined != nil && combined.MatchesPath(relPath)
+	c.combined[dir] = matcher
+	return matcher
 }
 
 // IgnoredDirs are directories to skip during scanning
@@ -257,8 +305,9 @@ var IgnoredDirs = map[string]bool{
 	"node_modules": true,
 	"vendor":       true,
 	// codemap's and docmap's own state and caches are never project source
-	// (#196, #184). Hiding them only through a gitignore rule left them in
-	// the tree of any repo whose rule was never written.
+	// (#196, #184, #302). Hiding them only through a gitignore rule left them
+	// in the tree of any repo whose rule was never written; skipping the dir
+	// also avoids races on short-lived files like watch.transition.
 	".codemap": true,
 	".docmap":  true,
 	// Go's own toolchain ignores testdata, and fixture repositories inside it
@@ -305,6 +354,14 @@ func IsNestedGitRepo(dir string) bool {
 		return false
 	}
 	return info.IsDir() || info.Mode().IsRegular()
+}
+
+// IsLinkedWorktree reports whether dir is a `git worktree add` checkout: its
+// git dir is exactly .git/worktrees/<name>. A submodule inside a worktree has
+// .git/worktrees/<name>/modules/<sub>, so a substring match would be wrong.
+func IsLinkedWorktree(dir string) bool {
+	parent := filepath.Dir(filepath.Clean(gitFileTarget(dir)))
+	return filepath.Base(parent) == "worktrees" && filepath.Base(filepath.Dir(parent)) == ".git"
 }
 
 // IgnoredDirPaths are root-relative directories skipped by path, not name:
@@ -493,6 +550,11 @@ func ScanFiles(ctx context.Context, root string, cache *GitIgnoreCache, only []s
 	return files, err
 }
 
+// walkDuringTest, when set, runs at the start of each ScanFilesBounded walk
+// callback. Tests use it to delete a later sibling and prove a vanished entry
+// is skipped rather than fatal (#302).
+var walkDuringTest func(path string)
+
 // ScanFilesBounded walks like ScanFiles but keeps at most the configured
 // number of files (limits.ScanFileBound) and reports how many matched in
 // total, so a caller can say "scanned N of M" instead of presenting the
@@ -513,7 +575,16 @@ func ScanFilesBounded(ctx context.Context, root string, cache *GitIgnoreCache, f
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
+		if walkDuringTest != nil {
+			walkDuringTest(path)
+		}
+		// A directory listing can include an entry that another process
+		// removes before Lstat: treat that race as "skip", not fatal (#302).
+		// Missing walk root still fails so callers learn the path is gone.
 		if err != nil {
+			if os.IsNotExist(err) && path != absRoot {
+				return nil
+			}
 			return err
 		}
 
