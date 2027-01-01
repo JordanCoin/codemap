@@ -36,6 +36,7 @@ Expect gaps and changes. It was tested with real transcripts and with real compa
 
 ## Fixed
 
+- **Repos that showed 0 files.** A `.gitignore` line such as `*+` or `*$` hid everything, for example in git's own repository and pandas. (#342)
 - **Go modules below the repo root.** With `go.mod` in a subdirectory, codemap said "No files import" for files that had importers. (#336)
 - **Flags after the path were ignored.** `codemap . --deps` printed the plain tree. (#338)
 - **Repos without a `main` branch.** `--diff`, `blast-radius` and `handoff` failed there. They now use the repo's default branch. (#338)
