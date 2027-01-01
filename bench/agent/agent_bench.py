@@ -149,7 +149,12 @@ def run_one(job, args, sources, repos, out):
     run_dir.mkdir(parents=True)
     work = run_dir / "work" / task["repo"]
     env = arm_env(arm, run_dir, args.codemap)
-    make_workspace(repos[task["repo"]], sources[task["repo"]], arm, work, args.codemap, env)
+    try:
+        make_workspace(repos[task["repo"]], sources[task["repo"]], arm, work, args.codemap, env)
+    except BaseException:
+        # The agent never started, so there is no usage to preserve.
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise
     started = time.time()
     timed_out = False
     try:
@@ -162,10 +167,11 @@ def run_one(job, args, sources, repos, out):
         if arm == "codemap":
             sh([args.codemap, "watch", "stop"], cwd=work, env=env, timeout=60, check=False)
     meta = {"task": task["id"], "kind": task["kind"], "arm": arm, "rep": rep, "model": args.model,
-            "seconds": round(time.time() - started, 1), "timed_out": timed_out}
+            "seconds": round(time.time() - started, 1), "timed_out": timed_out,
+            "max_run_usd": args.max_run_usd}
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=1))
     score = score_run(run_dir, task, work)
-    if not args.keep_work and score["receipt_complete"]:
+    if not args.keep_work and charge(score) is not None:
         shutil.rmtree(run_dir / "work")
     return score
 
@@ -189,6 +195,16 @@ def context_of(usage):
 def nonnegative_cost(value):
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and value >= 0 and value < math.inf)
+
+
+def charge(s):
+    """What a run counts against the total budget. A run killed at its time
+    limit has no receipt, so it counts as its whole cap. None: unknown."""
+    if s["receipt_complete"]:
+        return Decimal(str(s["cost_usd"]))
+    if s["timed_out"] and nonnegative_cost(s.get("max_run_usd")):
+        return Decimal(str(max(s["max_run_usd"], s["cost_usd"] or 0)))
+    return None
 
 
 def usage_totals(result):
@@ -229,12 +245,15 @@ def measure(events):
          "first_context": contexts[0] if contexts else 0, "peak_context": max(contexts, default=0),
          "map_chars": sum(len(str(e.get("output") or e.get("stdout") or "")) for e in hooks),
          "map_timed_out": any(re.search(r"session-start\W+timed out after", json.dumps(e)) for e in hooks),
-         "agent_seconds": ((result or {}).get("duration_ms") or 0) / 1000,
+         "agent_seconds": result["duration_ms"] / 1000 if (result or {}).get("duration_ms") else None,
          "denials": len((result or {}).get("permission_denials") or []),
          "cost_usd": (result or {}).get("total_cost_usd")}
     if not nonnegative_cost(m["cost_usd"]):
         m["cost_usd"] = None
     totals = usage_totals(result)
+    if totals is None and not requests and m["cost_usd"] == 0 and result.get("modelUsage") == {}:
+        # Claude Code says it made no request, as when it is not signed in.
+        totals = dict.fromkeys(("input", "cache_write", "cache_read", "output"), 0)
     m.update(totals if totals is not None else dict.fromkeys(("input", "cache_write", "cache_read", "output")))
     m["context_tokens"] = (totals["input"] + totals["cache_write"] + totals["cache_read"]
                            if totals is not None else None)
@@ -348,6 +367,7 @@ def invalid_reason(s):
 
 METRICS = (("context_tokens", "context tokens"), ("cost_usd", "cost"), ("tool_calls", "tool calls"),
            ("output", "output tokens"), ("agent_seconds", "agent time"))
+RECEIPT_METRICS = ("context_tokens", "cost_usd", "output")
 
 
 def geomean(xs):
@@ -389,12 +409,11 @@ def money(n):
 
 
 def comparable(groups, metric):
-    # Missing measurements are not zero. A zero baseline also has no defined
-    # percent change. Keep the original denominator instead of dropping rows.
-    if metric not in ("context_tokens", "cost_usd", "output"):
-        return True
-    return all(all(s[metric] is not None for s in g[a]) for g in groups for a in ARMS) and all(
-        all(s[metric] > 0 for s in g["baseline"]) for g in groups)
+    # Missing measurements are not zero, and a zero has no percent change.
+    # Withhold the metric instead of dropping the rows that lack it.
+    if metric in RECEIPT_METRICS and not all(s["receipt_complete"] for g in groups for a in ARMS for s in g[a]):
+        return False
+    return all(s[metric] is not None and s[metric] > 0 for g in groups for a in ARMS for s in g[a])
 
 
 def comparison(groups, metric):
@@ -468,13 +487,12 @@ def build_report(scores, header):
             if coverage[key]:
                 L += [f"{label} slots: " + ", ".join(coverage[key]) + ".", ""]
     if missing:
-        L += ["Usage/cost headline withheld: incomplete receipts. Observed cost is not a complete bill.", ""]
+        L += ["Observed cost is not a complete bill. Token and cost ratios are withheld wherever a compared run lacks a receipt.", ""]
     if paired:
         groups = list(paired.values())
         L += ["## Overall", "", "| Metric | With codemap | 95% interval |", "|---|---|---|"]
         for metric, label in METRICS:
-            if (not complete or (missing and metric in ("context_tokens", "cost_usd", "output"))
-                    or not comparable(groups, metric)):
+            if not complete or not comparable(groups, metric):
                 L.append(f"| {label} | not comparable | — |")
                 continue
             lo, hi = interval(groups, metric)
@@ -490,8 +508,7 @@ def build_report(scores, header):
             kinds.setdefault(g["baseline"][0]["kind"], []).append(g)
         for kind, gs in kinds.items():
             c = [f"{sum(s['correct'] for g in gs for s in g[a])}/{sum(len(g[a]) for g in gs)}" for a in ARMS]
-            context = "not comparable" if missing or not complete else comparison(gs, "context_tokens")
-            cost = "not comparable" if missing or not complete else comparison(gs, "cost_usd")
+            context, cost = (comparison(gs, m) if complete else "not comparable" for m in ("context_tokens", "cost_usd"))
             L.append(f"| {kind} | {len(gs)} | {context} | {cost} | {', '.join(c)} |")
     if by:
         L += ["", "## By task (observed valid runs)", "", "Medians. Start is the context of the first request: what the arm costs before any work.", "",
@@ -573,12 +590,13 @@ def resume_receipts(out):
             score = json.loads((path / "score.json").read_text())
             meta = json.loads((path / "meta.json").read_text())
             measured = measure(read_transcript(path / "transcript.jsonl"))
-            if not measured["receipt_complete"]:
+            cost = charge({**meta, **measured})
+            if cost is None:
                 raise ValueError("missing terminal usage/cost receipt")
             if any(meta[k] != score[k] for k in ("task", "arm", "rep")) or (
                     path.name != f"{meta['task']}.{meta['arm']}.{meta['rep']}"):
                 raise ValueError("receipt identity mismatch")
-            spent += Decimal(str(measured["cost_usd"]))
+            spent += cost
             completed.add(path.name)
             failures += invalid_reason({**meta, **measured}) is not None
         except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -609,14 +627,15 @@ def run_budgeted(jobs, args, sources, repos, out, spent, completed, failures):
                     unknown = True
                     print(f"Attempt failed; artifacts preserved, no further admission: {exc}", file=sys.stderr)
                     continue
-                if not s["receipt_complete"] or not nonnegative_cost(s["cost_usd"]):
+                cost = charge(s)
+                if cost is None:
                     unknown = True
-                if nonnegative_cost(s["cost_usd"]):
-                    spent += Decimal(str(s["cost_usd"]))
+                    cost = Decimal(str(s["cost_usd"] or 0))
+                spent += cost
                 failures += s["invalid"] is not None
                 print(f"{s['task']} {s['arm']} {s['rep']}: {'correct' if s['correct'] else 'WRONG'}, "
                       f"{k(s['context_tokens'])} context, {s['tool_calls']} calls, {money(s['cost_usd'])}, {s['seconds']:.0f}s"
-                      + (f", INVALID: {s['invalid']}" if s['invalid'] else "") + f"  [${spent:.2f} observed]", flush=True)
+                      + (f", INVALID: {s['invalid']}" if s['invalid'] else "") + f"  [${spent:.2f} counted]", flush=True)
     if queue:
         reason = ("incomplete receipt; reconcile before resuming" if unknown else
                   "two runs were invalid" if failures >= 2 else "insufficient unreserved estimated budget")
