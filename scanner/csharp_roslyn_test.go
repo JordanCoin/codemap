@@ -112,3 +112,37 @@ func TestCSharpRoslynHelper(t *testing.T) {
 		t.Fatal("the helper outlived its time limit")
 	}
 }
+
+// Names that no declaration spells the usual way must still bind.
+func TestCSharpRoslynIndirectNames(t *testing.T) {
+	if s, err := NewAstGrepScanner(); err != nil {
+		t.Skip("ast-grep not available")
+	} else {
+		s.Close()
+	}
+	if _, err := findRoslyn(context.Background()); err != nil {
+		t.Skip(err)
+	}
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"B.cs":       "namespace Shop { public class B {} }",
+		"Global.cs":  "global using Renamed = Shop.B;",
+		"UsesIt.cs":  "class UsesIt { object o = new Renamed(); }",
+		"Main.cs":    "System.Console.WriteLine();",
+		"UsesTop.cs": "class UsesTop { Program p; }",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CODEMAP_TRY_ROSLYN", "true")
+	graph, err := BuildFileGraph(context.Background(), root, Filters{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for from, to := range map[string]string{"UsesIt.cs": "B.cs", "UsesTop.cs": "Main.cs"} {
+		if !slices.Contains(graph.Imports[from], to) {
+			t.Errorf("%s -> %s missing: %v", from, to, graph.Imports)
+		}
+	}
+}

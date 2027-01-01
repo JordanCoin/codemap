@@ -47,12 +47,12 @@ class Program
         var options = CSharpParseOptions.Default.WithLanguageVersion(version).WithPreprocessorSymbols(
             new[] { "NET", "NETCOREAPP" }.Concat(Enumerable.Range(5, newest - 4).Select(v => "NET" + v + "_0_OR_GREATER")));
 
+        var trees = new SyntaxTree[paths.Count];
+        Parallel.For(0, paths.Count, i =>
+            trees[i] = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, paths[i])), options, path: paths[i]));
+        // In input order, so that the compilation is the same on every run.
         var sources = new Dictionary<SyntaxTree, string>();
-        foreach (var path in paths)
-        {
-            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(root, path)), options, path: path);
-            sources[tree] = path;
-        }
+        for (var i = 0; i < trees.Length; i++) sources[trees[i]] = paths[i];
         var generated = CSharpSyntaxTree.ParseText(string.Concat(usings.Select(u => "global using " + u + ";\n")), options);
 
         // The .NET and ASP.NET assemblies of the runtime this is running on.
@@ -68,6 +68,14 @@ class Program
         // same-named types across projects turn out to cost precision.
         var compilation = CSharpCompilation.Create("repo", sources.Keys.Concat(new[] { generated }), references);
 
+        // Every name a file declares: the identifiers that are not uses, using
+        // aliases, and the Program class that top-level statements make. A use
+        // of any other name cannot lead to a file here, so it is not bound.
+        var declared = new HashSet<string>(sources.Keys.AsParallel().SelectMany(t => t.GetRoot().DescendantTokens()
+            .Where(k => k.IsKind(SyntaxKind.IdentifierToken) && (!(k.Parent is SimpleNameSyntax) || k.Parent.Parent is NameEqualsSyntax))
+            .Select(k => k.ValueText)));
+        declared.Add("Program");
+
         var edges = new ConcurrentDictionary<string, bool>();
         Parallel.ForEach(sources, pair =>
         {
@@ -77,6 +85,8 @@ class Program
             foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
             {
                 if (name.Identifier.Text == "var") continue;
+                var text = name.Identifier.ValueText;
+                if (!declared.Contains(text) && !declared.Contains(text + "Attribute")) continue;
                 var info = model.GetSymbolInfo(name);
                 var symbols = info.Symbol != null ? new[] { info.Symbol } : info.CandidateSymbols.AsEnumerable();
                 foreach (var found in symbols)
