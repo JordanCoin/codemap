@@ -28,6 +28,7 @@ var doctorLookPath = exec.LookPath
 var (
 	doctorVersionTimeout         = 5 * time.Second
 	doctorMCPTimeout             = 5 * time.Second
+	doctorPluginTimeout          = 5 * time.Second
 	doctorWaitDelay              = 100 * time.Millisecond
 	doctorVersionProbe           = probeDoctorVersion
 	doctorMCPProbe               = probeDoctorMCP
@@ -125,8 +126,11 @@ func RunDoctor(args []string, defaultRoot string) int {
 	// An active Codex plugin manifest supersedes the project config, but never
 	// the user config, which remains the fallback scope below.
 	codexMCPScopes := doctorScopesFor(root, *global, codexConfigPath)
-	if !*global && codexMCPScopes[0].err == nil && !codexProjectMCPOverridesPlugin(codexMCPScopes[0].path) {
-		if pluginMCP, ok := activeCodexPluginMCPPath(); ok {
+	if selected != "claude" && !*global && codexMCPScopes[0].err == nil && !codexProjectMCPOverridesPlugin(codexMCPScopes[0].path) {
+		if pluginMCP, err := activeCodexPluginMCPPath(); err != nil {
+			fmt.Printf("MISS Codex plugin discovery: codex plugin list --json %v\n", err)
+			failures++
+		} else if pluginMCP != "" {
 			codexMCP = pluginMCP
 			codexMCPScopes[0] = doctorScope{name: "plugin", path: pluginMCP, validate: validateCodexPluginMCP}
 		}
@@ -307,21 +311,37 @@ func discoverWindowsBundledCodexCLICandidates() []string {
 	return candidates
 }
 
-func activeCodexPluginMCPPath() (string, bool) {
-	out, err := runCodexPluginCommand("", "plugin", "list", "--json")
+func activeCodexPluginMCPPath() (string, error) {
+	path, err := doctorLookPath("codex")
 	if err != nil {
-		return "", false
+		return "", nil
+	}
+	// Only doctor bounds discovery. Installing or updating a plugin may take longer.
+	ctx, cancel := context.WithTimeout(context.Background(), doctorPluginTimeout)
+	defer cancel()
+	cmd := newDoctorCommand(ctx, path, "plugin", "list", "--json")
+	out, err := cmd.Output()
+	_ = killDoctorProcess(cmd)
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", fmt.Errorf("timed out after %s", doctorPluginTimeout)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return "", fmt.Errorf("timed out waiting for process output after %s", doctorWaitDelay)
+	}
+	// Older Codex versions without plugin support still use the config files.
+	if err != nil {
+		return "", nil
 	}
 	var list codexPluginList
 	if err := json.Unmarshal(out, &list); err != nil {
-		return "", false
+		return "", nil
 	}
 	for _, plugin := range list.Installed {
 		if strings.HasPrefix(plugin.PluginID, "codemap@") && plugin.Installed && plugin.Enabled && filepath.IsAbs(plugin.Source.Path) {
-			return filepath.Join(plugin.Source.Path, ".mcp.json"), true
+			return filepath.Join(plugin.Source.Path, ".mcp.json"), nil
 		}
 	}
-	return "", false
+	return "", nil
 }
 
 func codexProjectMCPOverridesPlugin(path string) bool {
