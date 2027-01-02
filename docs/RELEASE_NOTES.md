@@ -15,7 +15,8 @@ On six repositories that were not used to tune it:
 |---|---|---|
 | Real links found | 88.4% | 97.6% |
 | Reported links that are real | 97.3% | 99.1% |
-| Time for all six | 19 s | 39 s |
+
+**It is slower.** On jellyfin, with 2,318 C# files, commands took 6 to 8 seconds instead of 1.3 to 1.5. How to use it: [COMMANDS.md](https://github.com/JordanCoin/codemap/blob/main/docs/COMMANDS.md).
 
 ## Upgrade
 
