@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 BINARY, SCRATCH, REPOS = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), [os.path.abspath(r) for r in sys.argv[3:]]
-BARE = os.path.join(SCRATCH, 'barebin')
+BARE = tempfile.mkdtemp(dir=SCRATCH, prefix='barebin.')
 
 
 def run(args, cwd, home, path=None):
@@ -75,10 +75,9 @@ def check(repo):
     return changes
 
 
-os.makedirs(BARE, exist_ok=True)
 for tool in ('git', 'ast-grep', 'sg', 'sh'):
     link = os.path.join(BARE, tool)
-    if shutil.which(tool) and not os.path.lexists(link):
+    if shutil.which(tool):
         os.symlink(shutil.which(tool), link)
 unstable = False
 for repo in REPOS:
