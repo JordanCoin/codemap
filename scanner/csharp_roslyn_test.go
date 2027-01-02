@@ -5,14 +5,140 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"codemap/internal/projectpath"
 )
+
+// After each edit, kept links must be those of a run from scratch, and an edit
+// that can move another file's links must not keep them.
+func TestCSharpRoslynCache(t *testing.T) {
+	toolchain, err := findRoslyn(context.Background())
+	if err != nil {
+		t.Skip(err)
+	}
+	command, err := buildCSharpRoslyn(context.Background(), toolchain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	root := t.TempDir()
+	files := map[string]string{
+		"Order.cs":  "namespace Shop { public class Order { public Money Total() { return null; } } }",
+		"Money.cs":  "namespace Shop { public class Money { public int Cents; } }",
+		"Price.cs":  "namespace Shop { public class Price { public int Cents; } }",
+		"Report.cs": "namespace Shop { public class Report { int Sum(Order o) { return o.Total().Cents; } } }",
+		"Other.cs":  "namespace Shop { public class Other { int Get() => 1; public int P { get { return 1; } } } }",
+	}
+	usings := []string{"System"}
+	links := func(ctx context.Context, root string) (map[string][]string, error) {
+		return csharpRoslynEdges(ctx, command, root, slices.Sorted(maps.Keys(files)), usings)
+	}
+	write := func(root, name string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(files[name]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name := range files {
+		write(root, name)
+	}
+	cached := func() (cache roslynCache) {
+		if !readCache(root, roslynCacheFile, &cache) {
+			t.Fatal("nothing was cached")
+		}
+		return cache
+	}
+	if _, err := links(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codemap")); err == nil {
+		t.Error("a project without state got some")
+	}
+	if _, err := projectpath.CheckedRuntimeCodemapDir(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := links(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, step := range []struct {
+		name, file, text string // an empty text deletes the file
+		reuses           bool   // the links of the other files
+		from, to         string // a link that must be there afterwards
+	}{
+		{"method body", "Other.cs", "namespace Shop { public class Other { int Get() => new Price().Cents; public int P { get { return 1; } } } }", true, "Other.cs", "Price.cs"},
+		{"accessor body", "Other.cs", "namespace Shop { public class Other { int Get() => 1; public int P { get { return new Money().Cents; } } } }", true, "Other.cs", "Money.cs"},
+		{"comment", "Order.cs", "namespace Shop { /* new */ public class Order { public Money Total() { return null; } } }", true, "Report.cs", "Money.cs"},
+		{"return type", "Order.cs", "namespace Shop { public class Order { public Price Total() { return null; } } }", false, "Report.cs", "Price.cs"},
+		{"directive in a body", "Order.cs", "namespace Shop { public class Order { public Price Total() {\n#nullable enable\nreturn null; } } }", false, "Report.cs", "Price.cs"},
+		{"new file", "Extra.cs", "namespace Shop { public class Extra { Order o; } }", false, "Extra.cs", "Order.cs"},
+		{"top-level statement", "Extra.cs", "var o = new Shop.Order();", false, "Extra.cs", "Order.cs"},
+		{"another top-level statement", "Extra.cs", "var o = new Shop.Other();", false, "Extra.cs", "Other.cs"},
+		{"deleted file", "Extra.cs", "", false, "Report.cs", "Order.cs"},
+	} {
+		before := cached().Surface
+		files[step.file] = step.text
+		write(root, step.file)
+		if step.text == "" {
+			delete(files, step.file)
+			if err := os.Remove(filepath.Join(root, step.file)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := links(context.Background(), root)
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if reused := cached().Surface == before; reused != step.reuses {
+			t.Errorf("%s: reused the other files' links: %v, want %v", step.name, reused, step.reuses)
+		}
+		if !slices.Contains(got[step.from], step.to) {
+			t.Errorf("%s: %s -> %s missing: %v", step.name, step.from, step.to, got)
+		}
+		if !step.reuses {
+			continue // that run was one from scratch
+		}
+		scratch := t.TempDir()
+		for name := range files {
+			write(scratch, name)
+		}
+		if want, err := links(context.Background(), scratch); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: from the cache %v, from scratch %v, %v", step.name, got, want, err)
+		}
+	}
+
+	// With a cancelled context the helper cannot start, so only an answer that
+	// needs no helper comes back.
+	time.Sleep(racyWindow + 100*time.Millisecond)
+	want, err := links(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := links(cancelled, root); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("nothing changed: %v, %v, want %v", got, err, want)
+	}
+	usings = append(usings, "Shop")
+	if _, err := links(cancelled, root); err == nil {
+		t.Error("another global using was answered from the cache")
+	}
+	usings = usings[:1]
+	delete(files, "Other.cs")
+	if _, err := links(cancelled, root); err == nil {
+		t.Error("a missing file was answered from the cache")
+	}
+}
 
 func TestCSharpRoslynFailureFallsBackToNames(t *testing.T) {
 	if scanner, err := NewAstGrepScanner(); err != nil {
@@ -213,7 +339,7 @@ func TestCSharpRoslynVisualStudio(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, err := runCSharpRoslyn(context.Background(), toolchain, root, "A.cs\nB.cs\n\n")
+	out, err := runCSharpRoslyn(context.Background(), command, root, "A.cs\nB.cs\n\n")
 	if err != nil || !strings.Contains(string(out), "A.cs\tB.cs") {
 		t.Fatalf("%s: %q, %v (%v)", toolchain, out, err, command)
 	}

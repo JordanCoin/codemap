@@ -2,7 +2,10 @@
 // No MSBuild, restore or generators, so nothing from the repository runs.
 //
 // stdin: repo-relative .cs paths and `using<TAB>namespace` lines, then an empty
-// line; it must stay open while the answer is wanted. stdout: `source<TAB>target`. argv[0]: repo root.
+// line; it must stay open while the answer is wanted. argv[0]: repo root.
+// stdout: the surface hash (see Surface), then `source<TAB>target` lines.
+// With a `known<TAB>hash` line that still holds, only the sources sent as
+// `changed<TAB>path` are answered: the links of the others cannot have moved.
 // C# 6, so that every Roslyn compiler since the first can build it, and only
 // APIs that Roslyn 1.0 has.
 using System;
@@ -11,6 +14,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -30,10 +35,14 @@ class Program
             "System.Net.Http", "System.Threading", "System.Threading.Tasks",
         };
         var paths = new List<string>();
+        var changed = new HashSet<string>();
+        var known = "";
         string line;
         while ((line = Console.ReadLine()) != null && line.Length > 0)
         {
             if (line.StartsWith("using\t")) usings.Add(line.Substring(6));
+            else if (line.StartsWith("known\t")) known = line.Substring(6);
+            else if (line.StartsWith("changed\t")) { paths.Add(line.Substring(8)); changed.Add(line.Substring(8)); }
             else paths.Add(line);
         }
         // Codemap holds stdin open, so its end means codemap is gone.
@@ -54,12 +63,28 @@ class Program
         // Code newer than this Roslyn loses so many links that name matching
         // does better, so give up when more than a tenth of the files fail to parse.
         // shortcut: a fixed share; measure on old SDKs if it proves too strict.
-        var unread = trees.Count(t => t.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error));
+        var broken = trees.Select(t => t.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)).ToArray();
+        var unread = broken.Count(b => b);
         if (unread * 10 > trees.Length)
         {
             Console.Error.WriteLine(unread + " of " + trees.Length + " C# files use syntax this Roslyn cannot read");
             Environment.Exit(3);
         }
+
+        // Every name a file declares: the identifiers that are not uses, using
+        // aliases, and the names no file spells (below). A use
+        // of any other name cannot lead to a file here, so it is not bound.
+        var names = new HashSet<string>[trees.Length];
+        var surfaces = new string[trees.Length];
+        Parallel.For(0, trees.Length, i =>
+        {
+            names[i] = new HashSet<string>();
+            surfaces[i] = Surface(trees[i].GetRoot(), broken[i], names[i]);
+        });
+        var declared = new HashSet<string>(names.SelectMany(n => n));
+        declared.Add("Program");
+        // A delegate's members lead to the file that declares the delegate.
+        declared.UnionWith(new[] { "Invoke", "BeginInvoke", "EndInvoke" });
 
         // Before C# 10 there is no `global using`, so each file gets the usings.
         var generated = CSharpSyntaxTree.ParseText(string.Concat(usings.Select(u => "global using " + u + ";\n")), options);
@@ -83,24 +108,16 @@ class Program
             .SelectMany(d => Directory.GetFiles(d, "*.dll"))
             .Where(IsFramework)
             .Where(IsManaged)
-            .Select(f => MetadataReference.CreateFromFile(f));
+            .ToArray();
+        var surface = Hash(string.Join("\n", paths.Zip(surfaces, (p, s) => p + "\t" + s).Concat(usings).Concat(references)));
 
         // shortcut: one compilation for the whole repository; split by project if
         // same-named types across projects turn out to cost precision.
-        var compilation = CSharpCompilation.Create("repo", sources.Keys.Concat(generated == null ? new SyntaxTree[0] : new[] { generated }), references);
-
-        // Every name a file declares: the identifiers that are not uses, using
-        // aliases, and the names no file spells (below). A use
-        // of any other name cannot lead to a file here, so it is not bound.
-        var declared = new HashSet<string>(sources.Keys.AsParallel().SelectMany(t => t.GetRoot().DescendantTokens()
-            .Where(k => k.IsKind(SyntaxKind.IdentifierToken) && (!(k.Parent is SimpleNameSyntax) || k.Parent.Parent is NameEqualsSyntax))
-            .Select(k => k.ValueText)));
-        declared.Add("Program");
-        // A delegate's members lead to the file that declares the delegate.
-        declared.UnionWith(new[] { "Invoke", "BeginInvoke", "EndInvoke" });
+        var compilation = CSharpCompilation.Create("repo", sources.Keys.Concat(generated == null ? new SyntaxTree[0] : new[] { generated }),
+            references.Select(f => MetadataReference.CreateFromFile(f)));
 
         var edges = new ConcurrentDictionary<string, bool>();
-        Parallel.ForEach(sources, pair =>
+        Parallel.ForEach(surface == known ? sources.Where(s => changed.Contains(s.Value)) : sources, pair =>
         {
             var tree = pair.Key;
             var source = pair.Value;
@@ -128,7 +145,50 @@ class Program
                 }
             }
         });
+        Console.WriteLine(surface);
         foreach (var edge in edges.Keys.OrderBy(k => k, StringComparer.Ordinal)) Console.WriteLine(edge);
+    }
+
+    // Everything in a file that can change what another file's names bind to:
+    // all of it except the bodies of members, whose types C# always spells out.
+    // Collects the names declared there too.
+    static string Surface(SyntaxNode root, bool broken, HashSet<string> names)
+    {
+        // Top-level statements declare locals and functions outside any member,
+        // and after a syntax error the parser may split the file anywhere.
+        var whole = broken || root.ChildNodes().Any(n => n is GlobalStatementSyntax);
+        var text = new StringBuilder();
+        foreach (var item in root.DescendantNodesAndTokens(n => whole || !IsBody(n)))
+        {
+            if (item.IsNode)
+            {
+                if (!whole && IsBody(item.AsNode())) text.Append("{}\0");
+                continue;
+            }
+            var token = item.AsToken();
+            // #nullable and the like hold until the next one.
+            if (root.ContainsDirectives)
+                foreach (var trivia in token.LeadingTrivia)
+                    if (trivia.IsDirective) text.Append(trivia.ToString()).Append('\0');
+            text.Append(token.Text).Append('\0');
+            if (token.IsKind(SyntaxKind.IdentifierToken) && (!(token.Parent is SimpleNameSyntax) || token.Parent.Parent is NameEqualsSyntax))
+                names.Add(token.ValueText);
+        }
+        if (broken) text.Append(root.ToFullString());
+        return Hash(text.ToString());
+    }
+
+    static bool IsBody(SyntaxNode node)
+    {
+        return (node is BlockSyntax || node is ArrowExpressionClauseSyntax)
+            && (node.Parent is MemberDeclarationSyntax || node.Parent is AccessorDeclarationSyntax)
+            && !node.ContainsDirectives;
+    }
+
+    static string Hash(string text)
+    {
+        using (var sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text)));
     }
 
     static bool IsFramework(string path)
