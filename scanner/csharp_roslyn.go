@@ -23,6 +23,7 @@ import (
 	"time"
 
 	csharproslyn "codemap/helpers/csharp-roslyn"
+	"codemap/internal/projectpath"
 )
 
 func csharpRoslynNote(t roslynToolchain) string {
@@ -43,8 +44,7 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 	if os.Getenv("CODEMAP_TRY_ROSLYN") != "true" {
 		return "", false
 	}
-	// The helper reads "using<TAB>namespace" and source paths, up to an empty line.
-	var input strings.Builder
+	var names, usings []string
 	projects := csharpProjects{root: absRoot, byDir: map[string]string{}, usings: map[string][]string{}}
 	seen := map[string]bool{}
 	for _, file := range files {
@@ -52,15 +52,15 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 			continue
 		}
 		name := keyPath(file.Path)
-		input.WriteString(name + "\n")
+		names = append(names, name)
 		for _, using := range projects.items(projects.of(path.Dir(name))) {
 			if !seen[using] && csharpNamespace.MatchString(using) {
 				seen[using] = true
-				input.WriteString("using\t" + using + "\n")
+				usings = append(usings, using)
 			}
 		}
 	}
-	if input.Len() == 0 {
+	if len(names) == 0 {
 		return "", false
 	}
 	limited, cancel := context.WithTimeout(ctx, csharpRoslynTimeout)
@@ -70,9 +70,13 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 		fmt.Fprintln(os.Stderr, "csharp: no Roslyn found (needs the .NET SDK 2.1 or Visual Studio 2015, or later); used name matching. Unset CODEMAP_TRY_ROSLYN to skip it")
 		return "", false
 	}
-	var out []byte
+	var command []string
 	if err == nil {
-		out, err = runCSharpRoslyn(limited, toolchain, absRoot, input.String()+"\n")
+		command, err = buildCSharpRoslyn(limited, toolchain)
+	}
+	var edges map[string][]string
+	if err == nil {
+		edges, err = csharpRoslynEdges(limited, command, absRoot, names, usings)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -84,22 +88,88 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 		fmt.Fprintf(os.Stderr, "csharp: Roslyn failed (%v); used name matching. Unset CODEMAP_TRY_ROSLYN to skip it\n", err)
 		return "", false
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		from, to, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t")
-		if !ok {
-			continue
+	for from, targets := range edges {
+		for _, to := range targets {
+			fg.Imports[from] = append(fg.Imports[from], to)
+			fg.Importers[to] = append(fg.Importers[to], from)
 		}
-		fg.Imports[from] = append(fg.Imports[from], to)
-		fg.Importers[to] = append(fg.Importers[to], from)
 	}
 	return csharpRoslynNote(toolchain), true
 }
 
-func runCSharpRoslyn(ctx context.Context, toolchain roslynToolchain, absRoot, input string) ([]byte, error) {
-	command, err := buildCSharpRoslyn(ctx, toolchain)
+const roslynCacheFile = "csharp-roslyn.gob"
+
+// roslynCache is the last Roslyn answer for a repository. A file's links
+// depend on its own content and on the surface of all files, which is
+// everything but the bodies of their members.
+type roslynCache struct {
+	Key     string
+	Surface string
+	Stamps  map[string]fileStamp // every C# file; zero when changed too recently to tell
+	Edges   map[string][]string
+}
+
+// csharpRoslynEdges asks the helper only for what changed since the last run,
+// and does not start it when nothing did.
+// shortcut: a .NET runtime updated without its SDK goes unseen until a C# file
+// changes; add the runtime to the key if that ever moves a link.
+func csharpRoslynEdges(ctx context.Context, command []string, absRoot string, names, usings []string) (map[string][]string, error) {
+	key := analysisCacheKey(command[len(command)-1], strings.Join(usings, "\n"))
+	var old roslynCache
+	if !readCache(absRoot, roslynCacheFile, &old) || old.Key != key {
+		old = roslynCache{}
+	}
+	// What the helper reads is described at the top of Program.cs.
+	var input strings.Builder
+	input.WriteString("known\t" + old.Surface + "\n")
+	for _, using := range usings {
+		input.WriteString("using\t" + using + "\n")
+	}
+	started := time.Now().UnixNano()
+	stamps := make(map[string]fileStamp, len(names))
+	kept := maps.Clone(old.Edges)
+	changed := false
+	for _, name := range names {
+		stamp, ok := stampOf(filepath.Join(absRoot, name))
+		if !ok || stamp != old.Stamps[name] {
+			changed = true
+			delete(kept, name)
+			input.WriteString("changed\t")
+		}
+		input.WriteString(name + "\n")
+		if started-max(stamp.Modified, stamp.Changed) < int64(racyWindow) {
+			stamp = fileStamp{}
+		}
+		stamps[name] = stamp
+	}
+	if !changed && len(old.Stamps) == len(names) {
+		return old.Edges, nil
+	}
+	out, err := runCSharpRoslyn(ctx, command, absRoot, input.String()+"\n")
 	if err != nil {
 		return nil, err
 	}
+	surface, links, _ := strings.Cut(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n")
+	edges := map[string][]string{}
+	if surface == old.Surface && kept != nil {
+		edges = kept
+	}
+	for _, line := range strings.Split(links, "\n") {
+		if from, to, ok := strings.Cut(line, "\t"); ok {
+			edges[from] = append(edges[from], to)
+		}
+	}
+	// A project without a state directory, such as the temporary copies that
+	// check and --stdin make, must not get one here.
+	if dir, err := projectpath.StateDir(absRoot); err == nil {
+		if _, err := os.Stat(dir); err == nil {
+			writeCache(absRoot, roslynCacheFile, roslynCache{Key: key, Surface: surface, Stamps: stamps, Edges: edges})
+		}
+	}
+	return edges, nil
+}
+
+func runCSharpRoslyn(ctx context.Context, command []string, absRoot, input string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, command[0], append(command[1:], absRoot)...)
 	cmd.Dir = filepath.Dir(command[len(command)-1])
 	// The server collector halves the pauses of this allocation-heavy work.

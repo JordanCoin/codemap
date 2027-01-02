@@ -77,32 +77,42 @@ func stampOf(path string) (fileStamp, bool) {
 // loadAnalysisCache returns the recorded analyses made under key. Anything
 // missing, unreadable or made otherwise is an empty cache.
 func loadAnalysisCache(root, key string) map[string]cachedAnalysis {
-	dir, err := projectpath.StateDir(root)
-	if err != nil {
-		return nil
-	}
-	file, err := runtimefile.OpenRead(filepath.Join(dir, analysisCacheFile))
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
 	var cache analysisCache
-	if gob.NewDecoder(bufio.NewReaderSize(file, 1<<20)).Decode(&cache) != nil || cache.Key != key {
+	if !readCache(root, analysisCacheFile, &cache) || cache.Key != key {
 		return nil
 	}
 	return cache.Files
 }
 
+// readCache fills cache from a file in the state directory, and reports
+// whether it could.
+func readCache(root, name string, cache any) bool {
+	dir, err := projectpath.StateDir(root)
+	if err != nil {
+		return false
+	}
+	file, err := runtimefile.OpenRead(filepath.Join(dir, name))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	return gob.NewDecoder(bufio.NewReaderSize(file, 1<<20)).Decode(cache) == nil
+}
+
 // saveAnalysisCache is best effort: without a state directory every command
 // parses every file, as before.
 func saveAnalysisCache(root, key string, files map[string]cachedAnalysis) {
+	writeCache(root, analysisCacheFile, analysisCache{Key: key, Files: files})
+}
+
+func writeCache(root, name string, cache any) {
 	dir, err := projectpath.CheckedRuntimeCodemapDir(root)
 	if err != nil {
 		return
 	}
-	_ = runtimefile.WriteAtomicWith(filepath.Join(dir, analysisCacheFile), 0o600, func(w io.Writer) error {
+	_ = runtimefile.WriteAtomicWith(filepath.Join(dir, name), 0o600, func(w io.Writer) error {
 		buffered := bufio.NewWriterSize(w, 1<<20)
-		if err := gob.NewEncoder(buffered).Encode(analysisCache{Key: key, Files: files}); err != nil {
+		if err := gob.NewEncoder(buffered).Encode(cache); err != nil {
 			return err
 		}
 		return buffered.Flush()

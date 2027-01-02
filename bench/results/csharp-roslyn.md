@@ -76,3 +76,16 @@ Measured with the helper built against the .NET SDK 11.0.101 Roslyn. The links a
 With `UNIX` and `CORECLR` defined, PowerShell scores recall 0.951 and precision 1.000 (from 0.941 and 0.966). The helper does not define them; the tables above and the scores are without them.
 
 Tuning repo MediatR (precision 0.883) is not classified here.
+
+## Time of later runs
+
+codemap keeps the links between runs and asks Roslyn only for what changed ([how](../../docs/COMMANDS.md#roslyn-mode-for-c)). One whole `codemap --importers README.md .` run, median of three, on Linux (12 threads) with the .NET SDK 11.0.101, the helper already built and the ast-grep results already cached. Measured on 2027-01-02.
+
+| Repository | Name matching | Roslyn, from scratch | Roslyn, one method body edited | Roslyn, nothing changed |
+|---|---:|---:|---:|---:|
+| Polly | 0.18 s | 3.00 s | 0.84 s | 0.09 s |
+| jellyfin | 0.45 s | 4.89 s | 1.22 s | 0.20 s |
+| PowerShell | 0.58 s | 5.66 s | 1.45 s | 0.25 s |
+| Filee | 0.53 s | 10.17 s | 1.50 s | 0.11 s |
+
+An edit to a declaration costs a run from scratch. Of 86 recent commits that touch C# in six of the scored repositories, replayed one by one, 11 changed only method bodies or comments and kept the other links. At every one of the 86, the links equalled those of a run from scratch.

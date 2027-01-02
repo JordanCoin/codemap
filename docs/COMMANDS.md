@@ -227,6 +227,20 @@ in a `csharp-roslyn-*` folder under `~/.cache/codemap` (Linux),
 `~/Library/Caches/codemap` (macOS) or `%LocalAppData%\codemap` (Windows). You can
 delete these folders; the next run builds the helper again.
 
+**Later runs.** codemap keeps the links in its state directory (`state dir:` in
+`codemap doctor`) and asks Roslyn only for what changed:
+
+| Since the last run | What Roslyn does |
+|---|---|
+| No C# file changed | It is not started |
+| Only code inside methods, constructors, properties or comments changed | It links those files again and keeps the other links |
+| Anything else: a declaration, a `using`, a field, a top-level statement, a directive such as `#if` in a method, a syntax error, or a file added or deleted | It analyzes the whole repository again |
+
+A change to `<Using>` in a project file, another .NET SDK or another codemap also
+starts from scratch. A project that has no state directory yet, such as a small one
+codemap has not mapped before, is analyzed in full each time; `codemap .` in a git
+repository creates the directory.
+
 **Check which mode ran.** The `Coverage:` line says `resolved by Roslyn from .NET SDK
 11.0.101` in Roslyn mode, and `matched by type name` otherwise.
 
