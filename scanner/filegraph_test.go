@@ -708,6 +708,9 @@ func TestBuildFileGraphImportResolutionBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Java names a class, which Kotlin declares whatever its file is called.
+	writeWorkspaceFile(t, root, "jvm/shared/Model.kt", "package jvm.shared\n\nclass Model\n")
+	writeWorkspaceFile(t, root, "jvm/App.java", "package jvm;\n\nimport jvm.shared.Model;\n")
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/project\n\ngo 1.24.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

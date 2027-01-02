@@ -11,6 +11,7 @@ This doc answers: how does codemap decide what imports what, how much of each an
 | **JS/TS** | `package.json` `exports`/`imports` maps, npm/pnpm/Bun workspaces, Deno import maps, and `tsconfig` `rootDir`/`outDir` remapping (including `extends`) |
 | **Dart/Flutter** | `pubspec.yaml` package names and declared dependencies; `package:` URIs resolve within the owning package's `lib/`, while undeclared or duplicate package names fail closed |
 | **C#** | type names matched within visible namespaces. See [C#](#c) |
+| **Java, Kotlin, Scala, PHP** | classes and top-level functions, by name. See [below](#java-kotlin-scala-and-php) |
 | **Everything else** | ast-grep import extraction with suffix and directory matching |
 
 ## C#
@@ -20,6 +21,15 @@ A `using` names a namespace, not a file, so C# edges come from the names a file 
 No .NET is needed. A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file, except names .NET already has (`Count`, `ToString`). It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
 
 Measured accuracy and the causes of misses: [results](../bench/results/csharp-resolver.md).
+
+## Java, Kotlin, Scala and PHP
+
+An import here names a class, not a file, and a class of the file's own package needs no import. So a file links to the files declaring the classes it names, through its imports, wildcard imports, own package or namespace, and full names. Top-level functions count too. Java, Kotlin and Scala see each other's classes. Coverage is `partial`.
+
+- When several files declare the same full name, the one in the same module wins, then the one sharing the most folders.
+- No link: a member used without naming its type (`order.total()`), a Scala implicit, and a class named only in a string, a comment or a config file, such as a Spring or Laravel configuration.
+
+Measured accuracy: [results](../bench/results/names-java-kotlin-scala-php.md).
 
 ## The coverage contract
 

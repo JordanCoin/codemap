@@ -77,7 +77,7 @@ func missingEdgeSources(absRoot string, files []FileInfo, phpUnresolvedUse strin
 			sources = append(sources, ScanSourceOutcome{
 				Name:      "php-autoload",
 				Status:    ScanSourceMixed,
-				Detail:    "PHP: class references through autoloading are not resolved (" + evidence + "): search the class name before treating 0 importers as unused",
+				Detail:    "PHP: " + typeNameNote + " (" + evidence + ")",
 				Languages: []string{"php"},
 			})
 		}
