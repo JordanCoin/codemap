@@ -131,7 +131,8 @@ Recorded in each run's `truth.edges.meta.json` and in the results JSON: Go, Node
 
 Truth comes from Roslyn, built in a container: see [truth/roslyn/README.md](truth/roslyn/README.md).
 `run.sh` does not run C# yet. `results/v4.9.0-csharp.md` is the baseline before
-type-name resolution; `results/csharp-resolver.md` is the first resolver, built
+type-name resolution; `results/csharp-resolver.md` is the first resolver and
+`results/csharp-roslyn.md` the `CODEMAP_TRY_ROSLYN=true` mode, both built
 from source, with misses grouped by cause. The resolver was first tuned on the
 fixture, Polly and MediatR. The rule that standard .NET method names link no
 extension method was then chosen by comparing variants on every scored

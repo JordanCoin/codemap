@@ -36,6 +36,14 @@ type ScanOutcome struct {
 	hasFileInventory bool
 }
 
+// SortImports orders each file's imports by name. A graph keeps them in this
+// order, and so does the dependency view printed from it.
+func (o ScanOutcome) SortImports() {
+	for _, a := range o.Analyses {
+		slices.Sort(a.Imports)
+	}
+}
+
 // GraphCoverage describes graph blind spots and scanner provenance.
 type GraphCoverage struct {
 	Status  analysis.CoverageStatus `json:"status,omitempty"`

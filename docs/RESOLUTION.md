@@ -10,17 +10,35 @@ This doc answers: how does codemap decide what imports what, how much of each an
 | **Rust** | `Cargo.toml` files, read directly so cargo need not be installed (the source is still called `cargo-metadata`): workspace membership, target kinds (lib/bin/test/bench/example/build), and `dev-dependencies` reachable from `#[cfg(test)]` blocks |
 | **JS/TS** | `package.json` `exports`/`imports` maps, npm/pnpm/Bun workspaces, Deno import maps, and `tsconfig` `rootDir`/`outDir` remapping (including `extends`) |
 | **Dart/Flutter** | `pubspec.yaml` package names and declared dependencies; `package:` URIs resolve within the owning package's `lib/`, while undeclared or duplicate package names fail closed |
-| **C#** | type names matched within visible namespaces. See [C#](#c) |
+| **C#** | type names matched within visible namespaces, or Roslyn when turned on. See [C#](#c) |
 | **Java, Kotlin, Scala, PHP** | classes and top-level functions, by name. See [below](#java-kotlin-scala-and-php) |
 | **Everything else** | ast-grep import extraction with suffix and directory matching |
 
 ## C#
 
-A `using` names a namespace, not a file, so C# edges come from the names a file uses. Coverage is `partial`, and the C# source is `mixed`.
+A `using` names a namespace, not a file, so C# edges come from the names a file uses. Coverage is `partial`, and the C# source is `mixed`, in both modes.
 
-No .NET is needed. A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file, except names .NET already has (`Count`, `ToString`). It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
+**Name matching (default, no .NET needed).** A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file, except names .NET already has (`Count`, `ToString`). It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
 
-Measured accuracy and the causes of misses: [results](../bench/results/csharp-resolver.md).
+**Roslyn (opt-in).** How to use it: [Roslyn mode for C#](COMMANDS.md#roslyn-mode-for-c).
+
+```bash
+CODEMAP_TRY_ROSLYN=true codemap --deps .
+```
+
+- Uses the Roslyn already installed and downloads nothing. It needs the .NET SDK 2.1 or later, and uses the newest one, including releases that came out after codemap did. With no SDK on Windows, it uses Visual Studio or Build Tools 2015 or later.
+- The first run compiles a small helper into the user cache directory against that SDK's Roslyn.
+- With no Roslyn (a .NET runtime alone, or .NET Framework without Visual Studio), codemap says so and uses name matching.
+- An older SDK does not read newer C# syntax, so links from such code are missed. When more than a tenth of the files fail to parse, codemap says so and uses name matching.
+- CI runs it with SDK 11 on Linux, macOS and Windows, and with Visual Studio 18.13 on Windows. SDK 2.1, 3.1, 8 and 10 were tested on Linux. Visual Studio 2015 to 2022 are untested.
+- Reads the `.cs` files only: no restore or build of your repository. A name that needs a NuGet package or generated code to bind is missed.
+- `#if` is read for a .NET build with no platform symbols such as `UNIX`.
+- An ambiguous name links every candidate.
+- It stops after 2 minutes, or when codemap exits.
+- If it fails, codemap prints why and uses name matching. The `Coverage:` line says which mode ran.
+- Only the value `true` turns it on. Hooks, MCP and `watch` read the same variable; restart a running watcher after setting it.
+
+Measured accuracy and the causes of misses: [name matching](../bench/results/csharp-resolver.md), [Roslyn](../bench/results/csharp-roslyn.md).
 
 ## Java, Kotlin, Scala and PHP
 

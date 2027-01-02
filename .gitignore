@@ -43,6 +43,8 @@ bench/truth/rustsyn/target/
 # Roslyn truth generator build output
 bench/truth/roslyn/bin/
 bench/truth/roslyn/obj/
+helpers/csharp-roslyn/bin/
+helpers/csharp-roslyn/obj/
 
 # Agent benchmark (bench/agent/): clones and transcripts
 bench/agent/cache/
