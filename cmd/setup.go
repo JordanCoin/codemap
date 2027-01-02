@@ -37,7 +37,17 @@ func decodeJSONObject(data []byte) (map[string]any, error) {
 // writeFileAtomic writes data to path via a temp file + rename so a crash or
 // concurrent reader can never observe a truncated file. These files (Claude's
 // ~/.claude.json in particular) may be open in a running agent session.
+//
+// perm is for a new file. An existing one keeps its own permissions, because
+// agents store tokens there and keep it private, and a symlink to a dotfiles
+// folder stays a symlink.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	if info, err := os.Stat(path); err == nil {
+		perm = info.Mode().Perm()
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-")
 	if err != nil {
 		return err

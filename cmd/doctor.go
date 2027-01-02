@@ -18,6 +18,7 @@ import (
 	"codemap/internal/buildinfo"
 	"codemap/internal/gitexclude"
 	"codemap/internal/projectpath"
+	codemapmcp "codemap/mcp"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pelletier/go-toml/v2"
@@ -618,7 +619,9 @@ func validateClaudeMCP(path string) error {
 	if !ok {
 		return fmt.Errorf("missing codemap MCP server; repair with `codemap setup --agent claude`: %w", errScopeUndefined)
 	}
-	return validateDoctorMCPServer(server, "claude")
+	userPath, err := claudeMCPPath("", true)
+	repair := codemapmcp.RepairCommand(codemapmcp.IntegrationClaudeSetup, err != nil || path != userPath)
+	return validateDoctorMCPServerRepair(server, "claude", repair)
 }
 
 // validateClaudeLocalMCP validates the server registered for one project inside
@@ -683,7 +686,15 @@ func validateCodexMCP(path string) error {
 	if !ok {
 		return fmt.Errorf("missing codemap MCP server; repair with `codemap setup --agent codex`: %w", errScopeUndefined)
 	}
-	return validateDoctorMCPServer(server, "codex")
+	// The plugin owns its own entry; setup refreshes the others, in their scope.
+	repair := ""
+	if entry, ok := server.(map[string]any); ok {
+		if _, args, err := ParseGlobalRootOptions(mcpServerArgs(entry)); err == nil && doctorManagedIntegration(args) != codemapmcp.IntegrationCodexPlugin {
+			userPath, err := codexConfigPath("", true)
+			repair = codemapmcp.RepairCommand(codemapmcp.IntegrationCodexSetup, err == nil && path != userPath)
+		}
+	}
+	return validateDoctorMCPServerRepair(server, "codex", repair)
 }
 
 func validateCodexPluginMCP(path string) error {
