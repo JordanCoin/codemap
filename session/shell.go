@@ -20,7 +20,7 @@ var (
 // shell reads one command: the files it names, the worktrees it adds, and
 // whether it runs a script that writes files codemap cannot name.
 func (s *Session) shell(command, dir string) []Touch {
-	command = expandAssigned(command)
+	command = expandLoops(expandAssigned(command))
 	s.Added = append(s.Added, addedTrees(command, dir)...)
 	touches := shellTouches(command, dir)
 	if scriptRunner.MatchString(command) {
@@ -56,6 +56,38 @@ func expandAssigned(command string) string {
 			return value
 		}
 		return use
+	})
+}
+
+var (
+	shellLoop    = regexp.MustCompile(`(?s)\bfor[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+in[ \t]+([^;\n]*)[;\n]\s*do\b(.*?)\bdone\b`)
+	shellComplex = regexp.MustCompile("[$`*?{]")
+)
+
+// maxLoopWords bounds how far one loop is written out.
+const maxLoopWords = 200
+
+// expandLoops writes out `for f in a b; do ...; done` when its words are plain
+// names, one copy of the body for each.
+func expandLoops(command string) string {
+	return shellLoop.ReplaceAllStringFunc(command, func(loop string) string {
+		m := shellLoop.FindStringSubmatch(loop)
+		segments := shellSegments(m[2])
+		if shellComplex.MatchString(m[2]) || len(segments) != 1 || len(segments[0]) > maxLoopWords || strings.Contains(m[3], "<<") {
+			return loop
+		}
+		var out strings.Builder
+		for _, word := range segments[0] {
+			body := shellUse.ReplaceAllStringFunc(m[3], func(use string) string {
+				if name := shellUse.FindStringSubmatch(use); firstOf(name[1], name[2]) == m[1] {
+					return word.text
+				}
+				return use
+			})
+			out.WriteString(body)
+			out.WriteString("\n")
+		}
+		return out.String()
 	})
 }
 
@@ -99,7 +131,8 @@ func addedTrees(command, dir string) []AddedTree {
 			continue
 		}
 		rest, at := gitCommand(args[1:], dir)
-		if len(rest) < 3 || rest[0] != "worktree" || rest[1] != "add" {
+		// A removal names a worktree that an earlier session may have added.
+		if len(rest) < 3 || rest[0] != "worktree" || (rest[1] != "add" && rest[1] != "remove") {
 			continue
 		}
 		for rest = rest[2:]; len(rest) > 0 && strings.HasPrefix(rest[0], "-"); rest = rest[1:] {
@@ -226,6 +259,8 @@ func shellTouches(command, dir string) []Touch {
 			rest, dir = gitCommand(rest, dir)
 			if len(rest) > 0 && (rest[0] == "mv" || rest[0] == "rm") {
 				name, rest = rest[0], rest[1:]
+			} else if restored := restoredPaths(rest); restored != nil {
+				name, rest = "git checkout", restored
 			} else if len(rest) > 0 && rest[0] == "show" {
 				for _, word := range rest[1:] {
 					if _, path, ok := strings.Cut(word, ":"); ok { // git show REV:path
@@ -252,11 +287,29 @@ func shellTouches(command, dir string) []Touch {
 		if shellReaders[name] {
 			kind = Opened
 		}
-		if shellWriters[name] || ((name == "sed" || name == "perl") && hasInPlace(rest)) {
+		if name == "mv" && len(rest) > 1 {
+			to := rest[len(rest)-1]
+			for _, from := range rest[:len(rest)-1] {
+				add(filepath.Join(to, filepath.Base(from)), Edited)
+			}
+		}
+		if shellWriters[name] || name == "git checkout" || ((name == "sed" || name == "perl") && hasInPlace(rest)) {
 			kind = Edited
 		}
-		for _, word := range rest {
+		for i, word := range rest {
+			n := len(touches)
 			add(word, kind)
+			if len(touches) > n && (name == "rm" || name == "mv" && i < len(rest)-1) {
+				touches[n].Tree = true
+				if name == "mv" && len(rest) > 1 {
+					touches[n].To = rest[len(rest)-1]
+				}
+			}
+			// A glob names files only the shell knew then. Of sed's words only
+			// the last is surely a file.
+			if kind == Edited && strings.ContainsAny(word, "*?") && !strings.ContainsAny(word, "$`") && (i == len(rest)-1 || name == "rm" || name == "mv") {
+				touches = append(touches, Touch{Path: word, Dir: dir, Kind: Edited, Shell: true, Glob: true})
+			}
 		}
 		if name == "cp" && len(rest) > 1 {
 			to := rest[len(rest)-1]
@@ -271,6 +324,42 @@ func shellTouches(command, dir string) []Touch {
 		dir = here
 	}
 	return touches
+}
+
+// restoredPaths lists the files `git checkout -- FILE` or `git restore FILE`
+// puts back. nil: args is another command.
+func restoredPaths(args []string) []string {
+	if len(args) < 2 {
+		return nil
+	}
+	switch args[0] {
+	case "checkout":
+		for i, arg := range args {
+			if arg == "--" {
+				return args[i+1:]
+			}
+		}
+	case "restore":
+		var paths []string
+		staged, worktree := false, false
+		for i := 1; i < len(args); i++ {
+			switch arg := args[i]; {
+			case arg == "--staged" || arg == "-S":
+				staged = true
+			case arg == "--worktree" || arg == "-W":
+				worktree = true
+			case arg == "-s" || arg == "--source":
+				i++
+			case !strings.HasPrefix(arg, "-"):
+				paths = append(paths, arg)
+			}
+		}
+		if staged && !worktree {
+			return nil // only the index
+		}
+		return paths
+	}
+	return nil
 }
 
 func hasInPlace(args []string) bool {

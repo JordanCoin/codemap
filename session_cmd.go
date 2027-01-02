@@ -391,7 +391,7 @@ func renderSession(w io.Writer, r sessionReport, rows int) {
 		fmt.Fprintf(w, "Not seen: files used through %s\n", shown)
 	}
 	if r.Scripts > 0 {
-		fmt.Fprintf(w, "Not seen: files written by %s whose target codemap could not read, and by formatters, git apply or git merge\n", cmd.Count(r.Scripts, "inline script"))
+		fmt.Fprintf(w, "Not seen: files written by %s whose target codemap could not read, and by formatters, git apply or git merge\n", cmd.Count(r.Scripts, "command"))
 	}
 	if r.Unconfirmed {
 		fmt.Fprintln(w, "Not known: which of these edits failed, and exact times; Cursor records neither, so ~ is the time of the message the agent was working on")

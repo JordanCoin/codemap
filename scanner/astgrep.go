@@ -3,6 +3,7 @@ package scanner
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -468,6 +469,11 @@ func (s *AstGrepScanner) scanDirectory(parent context.Context, root string) (ast
 	if useCache {
 		cacheKey = analysisCacheKey(binary, inlineRules)
 		recorded = loadAnalysisCache(root, cacheKey)
+		if len(files)-len(recorded) >= analysisCacheMinFiles {
+			defer takeAnalysisTurn(parent, root)()
+			recorded = loadAnalysisCache(root, cacheKey)
+			started = time.Now()
+		}
 	}
 	for _, file := range files {
 		if useCache {
@@ -530,7 +536,41 @@ func (s *AstGrepScanner) scanDirectory(parent context.Context, root string) (ast
 		}()
 	}
 	wg.Wait()
+	record := func(parsed []FileAnalysis) {
+		if !useCache || len(jobs) == 0 {
+			return
+		}
+		byPath := make(map[string]*FileAnalysis, len(parsed))
+		for i := range parsed {
+			byPath[parsed[i].Path] = &parsed[i]
+		}
+		for i, j := range jobs {
+			if errs[i] != nil {
+				continue
+			}
+			for _, path := range j.paths {
+				key := filepath.ToSlash(path)
+				stamp, ok := stamps[key]
+				if !ok || started.UnixNano()-max(stamp.Modified, stamp.Changed) < int64(racyWindow) {
+					continue
+				}
+				current[key] = toCached(stamp, j.importsOnly, byPath[key])
+			}
+		}
+		if len(current) > 0 {
+			saveAnalysisCache(root, cacheKey, current)
+		}
+	}
 	if err := parent.Err(); err != nil {
+		// Keep the batches that finished, so that a hook with little time gets
+		// further at every start.
+		var done []ScanMatch
+		for i := range jobs {
+			if errs[i] == nil {
+				done = append(done, results[i]...)
+			}
+		}
+		record(analysesFromMatches(root, done))
 		return astGrepScan{}, err
 	}
 
@@ -564,28 +604,8 @@ func (s *AstGrepScanner) scanDirectory(parent context.Context, root string) (ast
 	}
 	parsed := analysesFromMatches(root, matches)
 	scan.analyses = append(scan.analyses, parsed...)
-	if useCache && len(jobs) > 0 {
-		byPath := make(map[string]*FileAnalysis, len(parsed))
-		for i := range parsed {
-			byPath[parsed[i].Path] = &parsed[i]
-		}
-		for i, j := range jobs {
-			if errs[i] != nil {
-				continue
-			}
-			for _, path := range j.paths {
-				key := filepath.ToSlash(path)
-				stamp, ok := stamps[key]
-				if !ok || started.UnixNano()-max(stamp.Modified, stamp.Changed) < int64(racyWindow) {
-					continue
-				}
-				current[key] = toCached(stamp, j.importsOnly, byPath[key])
-			}
-		}
-		if len(current) > 0 {
-			saveAnalysisCache(root, cacheKey, current)
-		}
-	}
+	sortAnalyses(scan.analyses)
+	record(parsed)
 	return scan, nil
 }
 
@@ -766,6 +786,19 @@ var typeOnlyImport = regexp.MustCompile(`^(?:import|export)\s+type\s*(?:[{*]|\s[
 
 // analysesFromMatches groups ast-grep matches into one analysis per file.
 func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
+	// ast-grep reports the matches of different rules in no fixed order, and
+	// what follows keeps the order it is given.
+	matches = slices.Clone(matches)
+	slices.SortStableFunc(matches, func(a, b ScanMatch) int {
+		return cmp.Or(
+			strings.Compare(a.File, b.File),
+			a.Range.ByteOffset.Start-b.Range.ByteOffset.Start,
+			b.Range.ByteOffset.End-a.Range.ByteOffset.End,
+			strings.Compare(a.RuleID, b.RuleID),
+			strings.Compare(a.Text, b.Text),
+		)
+	})
+
 	// Group matches by file
 	fileMap := make(map[string]*FileAnalysis)
 
@@ -928,16 +961,18 @@ func analysesFromMatches(root string, matches []ScanMatch) []FileAnalysis {
 	// Convert map to slice and dedupe
 	var results []FileAnalysis
 	for _, a := range fileMap {
-		// ast-grep reports the matches of different rules in no fixed order.
-		slices.SortStableFunc(a.swiftDecls, func(x, y swiftDecl) int { return x.start - y.start })
 		a.Functions = dedupe(a.Functions)
 		a.Types = dedupe(a.Types)
 		a.Imports = dedupe(a.Imports)
 		a.References = dedupeImportReferences(a.References)
 		results = append(results, *a)
 	}
-
+	sortAnalyses(results)
 	return results
+}
+
+func sortAnalyses(analyses []FileAnalysis) {
+	slices.SortFunc(analyses, func(a, b FileAnalysis) int { return strings.Compare(a.Path, b.Path) })
 }
 
 func dedupeImportReferences(refs []ImportReference) []ImportReference {

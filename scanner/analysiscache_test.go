@@ -124,3 +124,40 @@ func TestAnalysisCacheSkipsFilesStillBeingWritten(t *testing.T) {
 		t.Error("a second write in the same moment would go unseen")
 	}
 }
+
+func TestOneProcessParsesWhileOthersWait(t *testing.T) {
+	root, _ := cachedRepo(t)
+	release := takeAnalysisTurn(context.Background(), root)
+	got := make(chan func())
+	go func() { got <- takeAnalysisTurn(context.Background(), root) }()
+	select {
+	case <-got:
+		t.Fatal("two held the turn at once")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	second := <-got
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	takeAnalysisTurn(ctx, root)() // a command out of time does not wait
+	second()
+
+	// A holder that died leaves its lock behind, and nothing touches it.
+	dir, _ := projectpath.CheckedRuntimeCodemapDir(root)
+	lock := filepath.Join(dir, analysisTurnFile)
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	takeAnalysisTurn(context.Background(), root)()
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("waited %s for a dead process", took)
+	}
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Errorf("lock left behind: %v", err)
+	}
+}

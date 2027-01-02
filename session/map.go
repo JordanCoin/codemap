@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -213,49 +214,52 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 		names: map[string]*nameInfo{}, looks: map[string][]look{}, editAt: map[int64]look{},
 	}
 
-	// A removed worktree has no files left, so a word that names a file in the
-	// main checkout counts as naming the worktree's copy.
-	onDisk := map[string]bool{}
-	exists := func(tree int, rel string) bool {
-		if l.trees[tree].Gone {
-			tree = 0
-		}
-		path := filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel))
-		found, known := onDisk[path]
-		if !known {
-			found = isFile(path)
-			onDisk[path] = found
-		}
-		return found
-	}
+	d := newDisk(ctx, l, m.Start)
+	exists := d.exists
 	editors := map[editKey]map[int]*Editor{}
 	shellOnly := map[editKey]bool{}
 	whole := map[int][]string{}
 	var order []editKey
 	opened, outside := map[string]bool{}, map[string]bool{}
-	for _, touch := range s.Touches {
+	var place func(Touch)
+	place = func(touch Touch) {
 		abs, ok := touch.abs()
 		if !ok {
-			continue
+			return
 		}
 		tree, rel, ok := l.locate(abs)
 		if !ok && touch.Kind == Edited && !touch.Shell {
 			outside[abs] = true
 		}
-		if !ok || strings.HasPrefix(rel, ".git/") || (touch.MustExist && !exists(tree, rel)) {
-			continue
+		if ok {
+			if files, whole := d.files(touch, tree, rel, abs); whole {
+				for _, file := range files {
+					place(file)
+				}
+				if len(files) == 0 {
+					m.Scripts++
+				}
+				return
+			}
+		}
+		if !ok || strings.HasPrefix(rel, ".git/") || (touch.MustExist && !d.known(tree, rel)) {
+			if ok && touch.Kind == Edited && !touch.Tree {
+				d.made[editKey{tree, rel}] = true // mv DIR may have taken it along
+			}
+			return
 		}
 		m.looks[rel] = append(m.looks[rel], look{tree, touch.Agent, touch.Kind, touch.At, touch.Compactions, firstTime(touch.From, touch.At), firstTime(touch.Until, touch.At)})
 		if touch.Kind == Opened {
 			opened[rel] = true
 		}
 		if touch.Kind != Edited {
-			continue
+			return
 		}
 		if s.Unconfirmed {
 			m.editAt[touch.At.UnixNano()] = m.looks[rel][len(m.looks[rel])-1]
 		}
 		key := editKey{tree, rel}
+		d.removed[key], d.made[key] = touch.Tree, true
 		if editors[key] == nil {
 			editors[key] = map[int]*Editor{}
 			order = append(order, key)
@@ -272,9 +276,15 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 				whole[tree] = append(whole[tree], rel)
 			}
 			shellOnly[key] = true
-			continue
+			return
 		}
 		m.changed(touch.Removed, touch.Added, touch.At)
+	}
+	// Agents worked side by side, and their logs come one after the other.
+	touches := slices.Clone(s.Touches)
+	slices.SortStableFunc(touches, func(a, b Touch) int { return a.At.Compare(b.At) })
+	for _, touch := range touches {
+		place(touch)
 	}
 	var paths []string
 	for _, key := range order {
@@ -328,7 +338,7 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 
 	m.Outside = len(outside)
 	m.collectEdits(s, order, editors, exists)
-	m.collectStale(s)
+	m.collectStale(s, d)
 	m.editors = editors
 	return m
 }
@@ -390,7 +400,7 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 	sort.Slice(m.Overlaps, func(i, j int) bool { return newest[m.Overlaps[i].Path] < newest[m.Overlaps[j].Path] })
 }
 
-func (m *Map) collectStale(s *Session) {
+func (m *Map) collectStale(s *Session, d *disk) {
 	for path, looks := range m.looks {
 		type seat struct{ tree, agent int }
 		seen := map[seat]look{}
@@ -400,6 +410,9 @@ func (m *Map) collectStale(s *Session) {
 			}
 		}
 		for where, last := range seen {
+			if !d.known(where.tree, path) {
+				continue // a scratch file, made and gone within the session
+			}
 			for i := len(looks) - 1; i >= 0; i-- {
 				l := looks[i]
 				if l.kind == Edited && l.tree == where.tree && l.agent != where.agent && l.from.After(last.until) &&

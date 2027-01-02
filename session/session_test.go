@@ -177,18 +177,21 @@ func TestCodexSessionWithSpawnedAgent(t *testing.T) {
 
 func TestShellTouches(t *testing.T) {
 	for command, want := range map[string]string{
-		`cat a.go | head -5 && go test ./b.go`:                       "opened a.go, named test, named b.go",
-		`cd sub && sed -n '1,5p' "x y.go"`:                           "opened sub/1,5p, opened sub/x y.go",
-		`sed -i 's/a/b/' a.go`:                                       "edited s/a/b, edited a.go",
-		"cat > new.go <<'EOF'\npackage x // see a.go\nEOF\ncat b.go": "edited new.go, opened b.go",
-		`grep -rn foo a.go:12 2>&1 > out.txt`:                        "edited out.txt, named foo, named a.go",
-		`FOO=1 git mv a.go b.go; rm c.go`:                            "edited a.go, edited b.go, edited c.go",
-		`bash -lc "cat a.go"`:                                        "opened a.go",
-		`cat $FILE *.go`:                                             "",
+		`cat a.go | head -5 && go test ./b.go`:                                        "opened a.go, named test, named b.go",
+		`cd sub && sed -n '1,5p' "x y.go"`:                                            "opened sub/1,5p, opened sub/x y.go",
+		`sed -i 's/a/b/' a.go`:                                                        "edited s/a/b, edited a.go",
+		"cat > new.go <<'EOF'\npackage x // see a.go\nEOF\ncat b.go":                  "edited new.go, opened b.go",
+		`grep -rn foo a.go:12 2>&1 > out.txt`:                                         "edited out.txt, named foo, named a.go",
+		`FOO=1 git mv a.go b.go; rm c.go`:                                             "edited b.go/a.go, edited a.go, edited b.go, edited c.go", // b.go may be a directory
+		`bash -lc "cat a.go"`:                                                         "opened a.go",
+		`for f in a.go "b c.go"; do sed -i s/x/y/ "$f"; done`:                         "edited s/x/y, edited a.go, edited s/x/y, edited b c.go",
+		`git checkout -q HEAD~1 -- a.go; git checkout main`:                           "edited a.go, named checkout, named main",
+		`git restore a.go && git restore --staged b.go`:                               "edited a.go, named restore, named b.go",
+		`cat $FILE *.go`:                                                              "",
 		"apply_patch <<'P'\n*** Begin Patch\n*** Delete File: a.go\n*** End Patch\nP": "edited a.go",
 	} {
 		var got []string
-		for _, touch := range shellTouches(command, "") {
+		for _, touch := range shellTouches(expandLoops(command), "") {
 			got = append(got, string(touch.Kind)+" "+filepath.ToSlash(filepath.Join(touch.Dir, touch.Path)))
 		}
 		if strings.Join(got, ", ") != want {

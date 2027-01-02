@@ -213,6 +213,31 @@ func commitBefore(ctx context.Context, dir string, start time.Time) string {
 	return strings.TrimSpace(out)
 }
 
+// committedSince lists the files that differ between commit and HEAD.
+func committedSince(ctx context.Context, dir, commit string) []string {
+	if commit == "" {
+		return nil
+	}
+	out, err := git(ctx, dir, "diff", "--name-only", "--no-renames", "--relative", "-z", commit, "HEAD")
+	if err != nil {
+		return nil
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
+}
+
+// filesAt is what commit holds, or HEAD when the session is older than every
+// commit here.
+func filesAt(ctx context.Context, dir, commit string) map[string]bool {
+	out, err := git(ctx, dir, "ls-tree", "-r", "--name-only", "-z", firstOf(commit, "HEAD"))
+	files := map[string]bool{}
+	if err == nil {
+		for _, path := range strings.Split(out, "\x00") {
+			files[path] = true
+		}
+	}
+	return files
+}
+
 // uncommitted lists files that differ from the last commit, untracked included.
 func uncommitted(ctx context.Context, dir string) []string {
 	var paths []string
