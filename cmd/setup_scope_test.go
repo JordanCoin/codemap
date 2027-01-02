@@ -69,10 +69,9 @@ func TestRunDoctorFlagsCodexHooksInBothScopes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".codex", "hooks.json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	prevLook, prevCodex := doctorLookPath, runCodexPluginCommand
+	prevLook := doctorLookPath
 	doctorLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
-	runCodexPluginCommand = func(string, ...string) ([]byte, error) { return nil, os.ErrNotExist }
-	t.Cleanup(func() { doctorLookPath, runCodexPluginCommand = prevLook, prevCodex })
+	t.Cleanup(func() { doctorLookPath = prevLook })
 
 	out := captureOutput(func() { RunDoctor([]string{"--agent", "codex", root}, ".") })
 	if !strings.Contains(out, "run twice in a trusted project") {
