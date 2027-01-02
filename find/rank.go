@@ -17,23 +17,6 @@ import (
 	"codemap/scanner"
 )
 
-// Weights were set on commits of nine public repositories and checked on
-// commits of others (bench/find). A word in a file's name says the most about
-// what the file is for, then one in a directory or a symbol, then the body.
-const (
-	weightBase   = 4.0
-	weightDir    = 1.5
-	weightSymbol = 2.0
-	weightBody   = 1.0
-	saturation   = 1.2
-	lengthEffect = 0.5
-	// definesBonus is for a file that declares the very name asked for.
-	definesBonus = 12.0
-	// supportFactor scales tests, examples and the like, which repeat the
-	// words of the code they exercise.
-	supportFactor = 0.5
-)
-
 // Doc is one file to rank: its analysis, if its language has one, and its text.
 type Doc struct {
 	Analysis scanner.FileAnalysis
@@ -233,7 +216,7 @@ func (q *query) field(text []byte, weight float64, counts []float64) int {
 // The score is BM25F: a word's occurrences in the name, directory, symbols and
 // body are weighted and added before they saturate, so a word repeated in one
 // field cannot outweigh a second word of the query.
-func RankDocs(docs []Doc, text string) []Hit {
+func RankDocs(docs []Doc, text string, w Weights) []Hit {
 	q := parseQuery(text)
 	if len(q.words) == 0 || len(docs) == 0 {
 		return nil
@@ -244,15 +227,15 @@ func RankDocs(docs []Doc, text string) []Hit {
 	named := make([]bool, len(docs)) // matched by more than its body
 	_ = each(context.Background(), len(docs), func(i int) {
 		a, row := docs[i].Analysis, counts[i*n:(i+1)*n]
-		q.field([]byte(strings.TrimSuffix(path.Base(a.Path), path.Ext(a.Path))), weightBase, row)
-		q.field([]byte(path.Dir(a.Path)), weightDir, row)
+		q.field([]byte(strings.TrimSuffix(path.Base(a.Path), path.Ext(a.Path))), w.Name, row)
+		q.field([]byte(path.Dir(a.Path)), w.Dir, row)
 		for _, names := range [][]string{a.Functions, a.Types} {
 			for _, name := range names {
-				q.field([]byte(name), weightSymbol, row)
+				q.field([]byte(name), w.Symbol, row)
 			}
 		}
 		named[i] = slices.ContainsFunc(row, func(c float64) bool { return c > 0 })
-		lengths[i] = float64(q.field(docs[i].Body, weightBody, row))
+		lengths[i] = float64(q.field(docs[i].Body, w.Body, row))
 	})
 
 	average := 1.0
@@ -260,26 +243,26 @@ func RankDocs(docs []Doc, text string) []Hit {
 		average += l / float64(len(docs))
 	}
 	rarity := make([]float64, n)
-	for w := range rarity {
+	for word := range rarity {
 		df := 0.0
 		for i := range docs {
-			if counts[i*n+w] > 0 {
+			if counts[i*n+word] > 0 {
 				df++
 			}
 		}
-		rarity[w] = math.Log((float64(len(docs))-df+0.5)/(df+0.5) + 1)
+		rarity[word] = math.Log((float64(len(docs))-df+0.5)/(df+0.5) + 1)
 		if q.trust != nil {
-			rarity[w] *= q.trust[w]
+			rarity[word] *= q.trust[word]
 		}
 	}
 
 	var hits []Hit
 	for i, d := range docs {
 		score, carried := 0.0, 0
-		norm := saturation * (1 - lengthEffect + lengthEffect*lengths[i]/average)
-		for w, c := range counts[i*n : (i+1)*n] {
+		norm := w.Saturation * (1 - w.Length + w.Length*lengths[i]/average)
+		for word, c := range counts[i*n : (i+1)*n] {
 			if c > 0 {
-				score += rarity[w] * c * (saturation + 1) / (c + norm)
+				score += rarity[word] * c * (w.Saturation + 1) / (c + norm)
 				carried++
 			}
 		}
@@ -287,11 +270,16 @@ func RankDocs(docs []Doc, text string) []Hit {
 		if carried == 0 || !named[i] && carried < min(2, n) {
 			continue
 		}
+		if w.Pair > 0 && carried > 1 {
+			for _, second := range q.pairs(d.Analysis) {
+				score += w.Pair * (rarity[second-1] + rarity[second]) / 2
+			}
+		}
 		if !q.tests && (supporting(d.Analysis.Path) || generated(d)) {
-			score *= supportFactor
+			score *= w.Support
 		}
 		if q.defines(d.Analysis) {
-			score += definesBonus
+			score += w.Defines
 		}
 		hit := Hit{Path: d.Analysis.Path, Score: round(score), Matched: q.matched(d.Analysis)}
 		if len(hit.Matched) == 0 {
@@ -368,6 +356,39 @@ func clip(s string) string {
 		end--
 	}
 	return s[:end] + "…"
+}
+
+// pairs lists the words of the query that follow the one before them in a's
+// path or in one of its symbols, as "follow point" does in FollowPointLine.
+func (q *query) pairs(a scanner.FileAnalysis) []int {
+	found := make([]bool, len(q.words))
+	look := func(text string) {
+		last := -2
+		eachWord([]byte(text), func(word []byte) {
+			i, ok := q.index[stem(string(word))]
+			if !ok {
+				last = -2
+				return
+			}
+			if i == last+1 {
+				found[i] = true
+			}
+			last = i
+		})
+	}
+	look(strings.TrimSuffix(a.Path, path.Ext(a.Path)))
+	for _, names := range [][]string{a.Functions, a.Types} {
+		for _, name := range names {
+			look(name)
+		}
+	}
+	var out []int
+	for i, yes := range found {
+		if yes {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func (q *query) defines(a scanner.FileAnalysis) bool {

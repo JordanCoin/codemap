@@ -73,7 +73,12 @@ func runFindSubcommand(args []string, launchDir string) int {
 
 	cmd.EnsureAutoConfig(absRoot)
 	cfg := config.Load(absRoot)
-	report, err := find.Run(context.Background(), absRoot, scanner.Filters{Only: cfg.Only, Exclude: cfg.Exclude, MaxFiles: cfg.MaxFiles}, query, *limit)
+	weights, err := find.WeightsFrom(cfg.Find.Weights)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error in .codemap/config.json: %v\n", err)
+		return 1
+	}
+	report, err := find.Run(context.Background(), absRoot, scanner.Filters{Only: cfg.Only, Exclude: cfg.Exclude, MaxFiles: cfg.MaxFiles}, query, *limit, weights)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error scanning project: %v\n", err)
 		return 1

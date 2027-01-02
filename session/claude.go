@@ -208,12 +208,17 @@ func claudeAgent(path string) Agent {
 func (s *Session) join(part *Session) {
 	s.addAgent(part.Agents[0])
 	index := len(s.Agents) - 1
-	for _, touch := range part.Touches {
-		if touch.call == "" || !s.seen[touch.call] {
-			touch.Agent = index
-			s.Touches = append(s.Touches, touch)
+	own := func(touches []Touch) (out []Touch) {
+		for _, touch := range touches {
+			if touch.call == "" || !s.seen[touch.call] {
+				touch.Agent = index
+				out = append(out, touch)
+			}
 		}
+		return out
 	}
+	s.Touches = append(s.Touches, own(part.Touches)...)
+	s.Failed = append(s.Failed, own(part.Failed)...)
 	for id := range part.seen {
 		s.seen[id] = true
 	}
@@ -254,6 +259,7 @@ func (s *Session) readClaude(ctx context.Context, path string, agent int) error 
 	inline := map[string]int{} // sub-agents an older version wrote into the main file
 	err := eachLine(ctx, path, func(line []byte) {
 		if !bytes.Contains(line, []byte(`"tool_use"`)) && !bytes.Contains(line, []byte(`"is_error":true`)) &&
+			!bytes.Contains(line, []byte(`"is_error": true`)) &&
 			!bytes.Contains(line, []byte(`"compact_boundary"`)) {
 			return
 		}
@@ -311,6 +317,10 @@ func (s *Session) readClaude(ctx context.Context, path string, agent int) error 
 		for _, touch := range c.touches {
 			// A command that exits 1 may still have printed or written files.
 			if refused[c.id] || (failed[c.id] && !touch.Shell) {
+				if touch.Kind == Edited && !touch.Shell {
+					touch.call = c.id
+					s.Failed = append(s.Failed, touch)
+				}
 				continue
 			}
 			touch.call = c.id

@@ -45,9 +45,25 @@ Only `codemap setup`, `codemap config init` and `codemap skill init` create `.co
     "enabled": true,
     "recent_commits": 10,
     "require_docs_for": ["watching"]
-  }
+  },
+  "hooks": { "off": ["subagent-start"] },
+  "find": { "weights": { "pair": 3 } }
 }
 ```
+
+`hooks.off` switches single hooks off for this repo, by the name in `codemap hook <name>`: `session-start`, `subagent-start`, `pre-edit`, `post-edit`, `prompt-submit`, `pre-compact`, `session-stop`.
+
+`find.weights` replaces single numbers of the [`find` ranking](../find/weights.go); the rest keep their defaults. An unknown name is an error that lists the known ones.
+
+| Weight | Default | What it does |
+|---|---|---|
+| `name`, `dir`, `symbol`, `body` | 4, 1.5, 2, 1 | What a word of the question counts for in the file name, its directory, a function or type name, and the text |
+| `pair` | 2 | Added when two neighbouring words of the question are neighbours in the path or in a name, as "follow point" in `FollowPointLine` |
+| `defines` | 12 | Added when the file declares the exact name asked for |
+| `support` | 0.5 | Scales tests, examples and generated code |
+| `saturation`, `length` | 1.2, 0.5 | How slowly repeats of a word stop counting, and how much long files are held back (0 to 1) |
+
+Changing them by feel seldom helps. `bench/find/run.sh` says whether a change is bigger than chance.
 
 When `only` leaves out files of a language codemap can parse, the tree, `--deps`, `--hubs` and their MCP tools end with a `Not scanned:` line that counts them by extension. Codemap never changes the list itself.
 

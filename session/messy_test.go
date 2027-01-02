@@ -48,6 +48,7 @@ type sim struct {
 	edited  map[fact]string // what really changed -> the kind of step that did it
 	claimed map[fact]string // steps that look like a change and made none
 	looks   []simLook
+	failed  map[[2]string]time.Time // the last failed edit of each file
 }
 
 type simLook struct {
@@ -84,7 +85,7 @@ func newSim(t *testing.T, seed int64) *sim {
 		t: t, rng: rand.New(rand.NewSource(seed)), base: base, home: filepath.Join(base, "home"),
 		trees: map[string]string{"": filepath.Join(base, "repo")}, gone: map[string]bool{}, agents: []string{""},
 		logs: map[string]*strings.Builder{"": {}}, clock: time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC),
-		compact: map[string]int{}, lastWork: map[string]time.Time{}, edited: map[fact]string{}, claimed: map[fact]string{},
+		compact: map[string]int{}, lastWork: map[string]time.Time{}, edited: map[fact]string{}, claimed: map[fact]string{}, failed: map[[2]string]time.Time{},
 	}
 	root := s.trees[""]
 	for name, body := range messyFiles {
@@ -211,6 +212,7 @@ func (s *sim) step() {
 		s.call(agent, root, "Edit", map[string]any{"file_path": abs, "old_string": first, "new_string": first + " " + mark}, "")
 	case 9:
 		kind, tries = "failed Edit", file
+		s.failed[[2]string{tree, file}] = s.clock
 		s.call(agent, root, "Edit", map[string]any{"file_path": abs, "old_string": "not there", "new_string": "x"}, "String to replace not found in file.")
 	case 10:
 		kind = "MultiEdit"
@@ -421,9 +423,29 @@ func TestMessySessions(t *testing.T) {
 		}
 		got := map[fact]bool{}
 		for _, edit := range m.Edits {
+			if body, there := runs[seed].last[[2]string{edit.Worktree, edit.Path}]; !s.gone[edit.Worktree] && edit.Undone != (there && body == messyFiles[edit.Path]) {
+				t.Errorf("seed %d: %s%s undone = %v; truth %v", seed, edit.Worktree, edit.Path, edit.Undone, s.history(fact{edit.Worktree, edit.Path, ""}))
+			}
 			for _, by := range edit.By {
 				got[fact{edit.Worktree, edit.Path, name(by.Agent)}] = true
 			}
+		}
+		wantFailed, gotFailed := map[[2]string]bool{}, map[[2]string]bool{}
+		for key, at := range s.failed {
+			wantFailed[key] = !s.gone[key[0]] && !slices.ContainsFunc(s.looks, func(l simLook) bool {
+				return l.wrote && l.tree == key[0] && l.path == key[1] && l.at.After(at)
+			})
+		}
+		for _, f := range m.Failed {
+			gotFailed[[2]string{f.Worktree, f.Path}] = true
+		}
+		for key := range s.failed {
+			if gotFailed[key] != wantFailed[key] {
+				t.Errorf("seed %d: %v failed = %v; truth %v", seed, key, gotFailed[key], s.history(fact{key[0], key[1], ""}))
+			}
+		}
+		if len(gotFailed) > len(s.failed) {
+			t.Errorf("seed %d: %d failed edits for %d", seed, len(gotFailed), len(s.failed))
 		}
 		// A scratch file made and removed along the way is not worth a row.
 		start, now := messyFiles, runs[seed].last

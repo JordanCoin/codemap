@@ -22,9 +22,21 @@ It compares forms of a word (`parse` finds `parser`), weighs rare words more, pu
 | | First file is right | A right file in the top 10 |
 |---|---|---|
 | 63 written questions, also used for tuning | 35% → 75% | 89% → 97% |
-| 125 commit titles from 5 repos not used for tuning | 25% → 29% | 58% → 75% |
+| 217 commit titles from 9 repos kept aside and scored once | 25% → 35% | 58% → 74% |
 
-It still matches words, not meaning. When you know the exact name, grep does as well. The scorer is in `bench/find`.
+Chance can explain part of a gain on so few repos: with 95% confidence the gain on the second row is between 3 and 16 points for the first file, and between 6 and 26 for the top 10. In Svelte and the Nextcloud Android app fewer questions had a right file in the top 10 than before.
+
+It still matches words, not meaning. When you know the exact name, grep does as well. The questions and the scorer are in `bench/find`.
+
+## Same question, same answer
+
+The same command on the same files could answer differently from run to run:
+
+- **Rust:** codemap asked `cargo` about the workspace and gave up after 3 seconds, without saying so. On uv one file had 22 importers in one run and 38 in the next. It now reads `Cargo.toml` itself, so cargo need not be installed.
+- **Several commands at once** each parsed the whole repo, and some ran out of time. Now one parses and the others wait for it. Eight at once on zellij took 38 seconds and now take 16.
+- Examples and lists could come in a different order.
+
+Checked on 25 public repos: other order, no language tools installed, eight at once, a copy elsewhere. The answers were the same each time.
 
 ## Start hooks no longer come back empty
 
@@ -51,10 +63,13 @@ On six repos that were not used to tune it, it found 88% of the real links, and 
 - **After a compaction in Claude Code or Codex**, the session-start hook lists the files the session and its sub-agents edited, and the files another agent changed since this one last opened them. (#340)
 - **`codemap session`** shows this on demand, and also works for Cursor sessions. It reads transcripts on your machine and sends nothing. (#340, #341)
 
+It also says when an edit was undone since, and when an edit failed and no edit of the file came after it. It follows shell loops, moved and deleted folders, `git checkout -- FILE` and `git restore`.
+
 Expect gaps and changes. It was tested with real transcripts and with real compactions against a stand-in model, not yet with a live model. The transcript formats are not documented as stable, and files written by scripts can be missed.
 
 ## Changed
 
+- **New settings in `.codemap/config.json`:** `hooks.off` switches single hooks off, and `find.weights` changes the numbers behind `find`. See [CONFIG.md](https://github.com/JordanCoin/codemap/blob/main/docs/CONFIG.md).
 - **The start hook no longer tells an agent to set up a config before your task.** It says once that the config is missing or untuned, and that this does not block the task.
 - In a folder that holds more repos than fit, the start hook names them all instead of mapping the first few.
 - The hub list says when it leaves out the repo's main language because codemap cannot follow its imports.

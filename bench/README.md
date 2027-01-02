@@ -80,6 +80,16 @@ The **tuned** group (`sindresorhus/ky`, `excalidraw/excalidraw`, `trpc/trpc`, `e
 
 `bench/find` scores `codemap find` against questions whose right files are known: `go run ./bench/find QUESTIONS.json REPOS_DIR`. `bench/find/mine.py` makes questions from a repository's own commits: the title is the question, and the source files the commit changed are right. A commit can touch files its title says nothing about, so 100% is not reachable. Tune on some repositories and report on others.
 
+`bench/find/run.sh SET CLONES OUT [-try pair=3]...` does that on 797 fixed questions from 32 repositories, pinned in `bench/find/repos.tsv`. `tuning` is for choosing weights, `open` for checking a choice, `sealed` for one run at the end. It prints 95% intervals, drawn over whole repositories, and for every `-try` whether the difference from the default is bigger than chance.
+
+`sealed` was first run on 2027-01-02, for the ranking with `pair` 2. Its results are known from then on, so a later change needs new repositories to be judged the same way.
+
+## Same question, same answer
+
+`bench/stable/stable.py BINARY SCRATCH REPO...` runs the main commands again in ways that must not matter: other order, no language tools installed, eight at once, a copy elsewhere. It prints every difference.
+
+`go test ./session -run TestMessySessions -v -messy 300 -messy-from 5000` plays made-up agent sessions in a sandbox repository, with sub-agents, worktrees, compactions, failed edits and damaged logs, and compares the session map with what really changed on disk. A few run with the normal tests.
+
 ## Spot check
 
 `bench/score.py` draws five disagreeing edges per language (seed 20261103, mixing false negatives and false positives) from the held-out pool and lists them at the end of `results/v<version>.md`. Each is classified by hand in `results/v<version>-spotcheck.md` (with `bench/spotcheck.py` printing the evidence for one edge: the import line, universe membership, codemap's auto config and codemap's own `--importers` answer) as **codemap wrong**, **truth wrong** or **scope ambiguity**, with the reason, so a reader can judge whether the truth generators are themselves trustworthy. When a spot check shows a generator is wrong, the generator is fixed and the run is repeated; codemap is never changed to improve its score.

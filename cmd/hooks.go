@@ -193,6 +193,9 @@ func RunHookWithTimeout(hookName, root string, timeout time.Duration) error {
 		if err != nil {
 			return err
 		}
+		if config.Load(root).HookOff(hookName) {
+			return nil
+		}
 		out := io.Writer(os.Stdout)
 		if os.Getenv("CODEX") == "1" {
 			out = io.Discard
@@ -356,6 +359,9 @@ func runHook(ctx context.Context, hookName, root string) error {
 		fn = func() error { return hookSessionStop(root) }
 	default:
 		return fmt.Errorf("unknown hook: %s\nAvailable: session-start, subagent-start, pre-edit, post-edit, prompt-submit, pre-compact, session-stop", hookName)
+	}
+	if config.Load(root).HookOff(hookName) {
+		fn = func() error { return nil } // Codex still gets its envelope
 	}
 	err = runHookOutput(hookName, fn)
 	// No safe place for state degrades features; it never fails the agent.
@@ -672,6 +678,9 @@ func hookSubagentStart(root string, budget time.Duration) error {
 	}
 	if root, err = ValidateProjectPath(resolved); err != nil {
 		return err
+	}
+	if config.Load(root).HookOff("subagent-start") {
+		return nil
 	}
 	fmt.Print(subagentStartBlock(root, budget-time.Since(started)))
 	return nil

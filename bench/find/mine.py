@@ -2,10 +2,12 @@
 
     python3 mine.py OUT.json CLONES BASES REPO...
 
-CLONES/REPO is a clone with a few hundred commits of history. The oldest of
-them is checked out in BASES/REPO, where the later commits have not happened
-yet. Each later commit that changed 1 to 8 existing source files is a question:
-its title is what was asked, and those files are the right answer.
+CLONES/REPO is a clone with a few hundred commits of history. A commit up to
+HISTORY back is checked out in BASES/REPO, where the later ones have not
+happened yet. Each later commit that changed 1 to 8 existing source files is a
+question: its title is what was asked, and those files are the right answer.
+Every question carries the commit its repository was at, so the set can be
+scored again on the same files.
 """
 import json
 import os
@@ -15,6 +17,7 @@ import sys
 
 OUT, CLONES, BASES, REPOS = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 PER_REPO = 25
+HISTORY = 300
 
 
 def g(n, *a):
@@ -32,10 +35,11 @@ for n in REPOS:
     base = f'{BASES}/{n}'
     if not os.path.exists(base):
         # A commit at the edge of a shallow clone has no parent to compare with.
-        g(n, 'worktree', 'add', '--detach', os.path.abspath(base), hist[-2] if len(hist) > 1 else hist[0])
+        g(n, 'worktree', 'add', '--detach', os.path.abspath(base), hist[max(0, min(HISTORY, len(hist) - 2))])
+    at = subprocess.run(['git', '-C', base, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
     have = set(subprocess.run(['git', '-C', base, 'ls-files'], capture_output=True, text=True, check=True).stdout.splitlines())
     kept = 0
-    log = g(n, 'log', '--first-parent', '--no-merges', '--no-renames', '--name-status', '--format=%x01%h%x02%s%x02%b%x03')
+    log = g(n, 'log', '--reverse', '--no-merges', '--no-renames', '--name-status', '--format=%x01%h%x02%s%x02%b%x03', f'{at}..HEAD')
     for block in log.split('\x01')[1:]:
         sha, subject, rest = block.split('\x02', 2)
         body, _, files = rest.partition('\x03')
@@ -50,7 +54,7 @@ for n in REPOS:
         para = body.strip().split('\n\n')[0].replace('\n', ' ')[:400]
         if re.match(r'(Co-auth|Signed|\*|http)', para):
             para = ''
-        out.append({'repo': n, 'sha': sha, 'q': title, 'long': f'{title}. {para}'.strip(), 'right': right})
+        out.append({'repo': n, 'at': at, 'sha': sha, 'q': title, 'long': f'{title}. {para}'.strip(), 'right': right})
         kept += 1
         if kept >= PER_REPO:
             break

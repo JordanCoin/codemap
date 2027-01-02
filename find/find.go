@@ -52,7 +52,7 @@ type Report struct {
 	Coverage analysis.Coverage `json:"coverage"`
 }
 
-func search(ctx context.Context, root string, filters scanner.Filters, query string, limit int) ([]Hit, scanner.ScanOutcome, error) {
+func search(ctx context.Context, root string, filters scanner.Filters, query string, limit int, weights Weights) ([]Hit, scanner.ScanOutcome, error) {
 	outcome, err := scanner.ScanForDeps(ctx, root, filters)
 	if err != nil {
 		return nil, outcome, err
@@ -61,16 +61,16 @@ func search(ctx context.Context, root string, filters scanner.Filters, query str
 	if err != nil {
 		return nil, outcome, err
 	}
-	hits := truncate(RankDocs(docs, query), limit)
+	hits := truncate(RankDocs(docs, query, weights), limit)
 	locate(hits, docs, query)
 	return hits, outcome, nil
 }
 
 // Run scans root, ranks files against query, and annotates hits with importer
 // counts from the same graph every other codemap command uses.
-func Run(ctx context.Context, root string, filters scanner.Filters, query string, limit int) (Report, error) {
+func Run(ctx context.Context, root string, filters scanner.Filters, query string, limit int, weights Weights) (Report, error) {
 	ctx = scanner.ShareWalks(ctx)
-	hits, outcome, err := search(ctx, root, filters, query, limit)
+	hits, outcome, err := search(ctx, root, filters, query, limit, weights)
 	if err != nil {
 		return Report{}, err
 	}

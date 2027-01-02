@@ -1017,7 +1017,11 @@ func handleFind(ctx context.Context, req *mcp.CallToolRequest, input FindQueryIn
 	if strings.TrimSpace(input.Query) == "" {
 		return errorResult("find needs a query"), nil, nil
 	}
-	report, err := find.Run(ctx, absRoot, scanner.ConfiguredFilters(absRoot), input.Query, input.Limit)
+	weights, err := find.WeightsFrom(config.Load(absRoot).Find.Weights)
+	if err != nil {
+		return errorResult("Error in .codemap/config.json: " + err.Error()), nil, nil
+	}
+	report, err := find.Run(ctx, absRoot, scanner.ConfiguredFilters(absRoot), input.Query, input.Limit, weights)
 	if err != nil {
 		if cancelled := cancellationResult(ctx, "Find"); cancelled != nil {
 			return cancelled, nil, nil

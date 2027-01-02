@@ -17,6 +17,7 @@ type disk struct {
 	now     map[string]bool
 	atStart map[int]map[string]bool
 	changes map[int][]string
+	differs map[int]map[string]bool // from the start; nil when git cannot tell
 	// What the session's commands did so far, in time order: files it took
 	// away, and files it put somewhere new.
 	removed map[editKey]bool
@@ -24,7 +25,7 @@ type disk struct {
 }
 
 func newDisk(ctx context.Context, l *locator, start time.Time) *disk {
-	return &disk{ctx, l, start, map[string]bool{}, map[int]map[string]bool{}, map[int][]string{}, map[editKey]bool{}, map[editKey]bool{}}
+	return &disk{ctx, l, start, map[string]bool{}, map[int]map[string]bool{}, map[int][]string{}, map[int]map[string]bool{}, map[editKey]bool{}, map[editKey]bool{}}
 }
 
 // standIn is the checkout to ask about tree. A removed worktree has no files
@@ -94,6 +95,27 @@ func (d *disk) within(tree int, dir string) []string {
 	}
 	slices.Sort(found)
 	return found
+}
+
+// unchanged says whether rel, in a checkout, is as it was before the session:
+// what the session did to it was undone. It says no when git cannot tell.
+func (d *disk) unchanged(tree int, rel string) bool {
+	if d.l.trees[tree].Gone || !d.startFiles(tree)[rel] {
+		return false
+	}
+	if _, asked := d.differs[tree]; !asked {
+		d.differs[tree] = nil
+		dir := d.l.trees[tree].Path
+		if base := commitBefore(d.ctx, dir, d.start); base != "" {
+			if out, err := git(d.ctx, dir, "diff", "--name-only", "--no-renames", "--relative", "-z", base); err == nil {
+				d.differs[tree] = map[string]bool{}
+				for _, path := range strings.Split(out, "\x00") {
+					d.differs[tree][path] = true
+				}
+			}
+		}
+	}
+	return d.differs[tree] != nil && !d.differs[tree][rel]
 }
 
 // files names the files behind a directory that was moved or removed whole,

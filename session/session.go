@@ -88,6 +88,8 @@ type Session struct {
 	Path    string
 	Agents  []Agent
 	Touches []Touch
+	// Failed are the edits that an error or the person stopped (Claude Code only).
+	Failed []Touch
 	// Unread counts tool calls, by tool, whose file use codemap cannot see.
 	Unread map[string]int
 	// Scripts counts commands (python -c, node <<EOF, sed -i *.go) that write files

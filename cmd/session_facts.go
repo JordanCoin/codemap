@@ -120,7 +120,7 @@ func compactFacts(ctx context.Context, limit time.Duration, start sessionStartPa
 				continue // main's edits would read as this sub-agent's own
 			}
 		}
-		if len(m.Edits) == 0 && len(m.Stale) == 0 {
+		if len(m.Edits) == 0 && len(m.Stale) == 0 && len(m.Failed) == 0 {
 			continue
 		}
 		if shown++; shown > compactFactsRepos {
@@ -212,6 +212,9 @@ func WriteSessionFacts(w io.Writer, m *session.Map, rows, staleRows int) {
 		if edit.Gone {
 			line += " · no longer on disk"
 		}
+		if edit.Undone {
+			line += " · no edit left: the file is as it was before this session"
+		}
 		if edit.BeforeCompaction {
 			line += " · main has not opened it since its context was compacted"
 		}
@@ -229,6 +232,13 @@ func WriteSessionFacts(w io.Writer, m *session.Map, rows, staleRows int) {
 				printable(s.Agent), SessionClock(m, s.Seen), printable(s.ChangedBy), SessionClock(m, s.Changed))
 		}
 		more(len(m.Stale), staleRows)
+	}
+	if len(m.Failed) > 0 {
+		fmt.Fprintln(w, "Edit failed, and no edit of the file is recorded after it")
+		for _, f := range m.Failed[:min(len(m.Failed), staleRows)] {
+			fmt.Fprintf(w, "  %s%s  %s %s\n", printable(f.Path), inTree(f.Worktree), printable(f.Agent), SessionClock(m, f.At))
+		}
+		more(len(m.Failed), staleRows)
 	}
 	if len(m.Overlaps) > 0 {
 		fmt.Fprintln(w, "Edited in more than one worktree, and the copies differ now")

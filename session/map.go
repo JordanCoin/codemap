@@ -25,6 +25,17 @@ type Edit struct {
 	// compaction, so its context holds at most a summary of them.
 	BeforeCompaction bool `json:"before_compaction,omitempty"`
 	Gone             bool `json:"gone,omitempty"`
+	// Undone: the file is as it was before the session, so none of these edits
+	// is left in it.
+	Undone bool `json:"undone,omitempty"`
+}
+
+// Failure is an edit that did not happen, of a file nobody changed since.
+type Failure struct {
+	Path     string    `json:"path"`
+	Worktree string    `json:"worktree,omitempty"`
+	Agent    string    `json:"agent"`
+	At       time.Time `json:"at"`
 }
 
 // Editor is one agent's edits to one file.
@@ -98,6 +109,7 @@ type Map struct {
 	Edits     []Edit     `json:"edits"`
 	Opened    int        `json:"opened"`
 	Stale     []Stale    `json:"stale"`
+	Failed    []Failure  `json:"failed,omitempty"`
 	Overlaps  []Overlap  `json:"overlaps"`
 	// Unattributed files changed on disk since the start with no edit recorded.
 	Unattributed []string       `json:"unattributed"`
@@ -215,7 +227,6 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 	}
 
 	d := newDisk(ctx, l, m.Start)
-	exists := d.exists
 	editors := map[editKey]map[int]*Editor{}
 	shellOnly := map[editKey]bool{}
 	whole := map[int][]string{}
@@ -337,13 +348,14 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 	}
 
 	m.Outside = len(outside)
-	m.collectEdits(s, order, editors, exists)
+	m.collectEdits(s, order, editors, d)
 	m.collectStale(s, d)
+	m.collectFailed(s, d)
 	m.editors = editors
 	return m
 }
 
-func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[int]*Editor, exists func(int, string) bool) {
+func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[int]*Editor, d *disk) {
 	inTrees := map[string][]Worktree{}
 	for _, key := range order {
 		edit := Edit{Path: key.path, Worktree: m.Worktrees[key.tree].Name}
@@ -364,7 +376,8 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 				}
 			}
 		}
-		edit.Gone = !m.Worktrees[key.tree].Gone && !exists(key.tree, key.path)
+		edit.Gone = !m.Worktrees[key.tree].Gone && !d.exists(key.tree, key.path)
+		edit.Undone = d.unchanged(key.tree, key.path)
 		m.Edits = append(m.Edits, edit)
 	}
 	last := func(e Edit) (at time.Time) {
@@ -398,6 +411,39 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 		}
 	}
 	sort.Slice(m.Overlaps, func(i, j int) bool { return newest[m.Overlaps[i].Path] < newest[m.Overlaps[j].Path] })
+}
+
+// collectFailed lists the last failed edit of each file that no edit followed.
+// An agent's summary of its work can count such an edit as done.
+func (m *Map) collectFailed(s *Session, d *disk) {
+	last := map[editKey]Touch{}
+	for _, touch := range s.Failed {
+		abs, ok := touch.abs()
+		if !ok {
+			continue
+		}
+		tree, rel, ok := d.l.locate(abs)
+		if !ok || d.l.trees[tree].Gone || !d.exists(tree, rel) {
+			continue
+		}
+		if key := (editKey{tree, rel}); touch.At.After(last[key].At) {
+			last[key] = touch
+		}
+	}
+	for key, touch := range last {
+		if slices.ContainsFunc(m.looks[key.path], func(l look) bool {
+			return l.kind == Edited && l.tree == key.tree && !l.at.Before(touch.At)
+		}) {
+			continue
+		}
+		m.Failed = append(m.Failed, Failure{key.path, m.Worktrees[key.tree].Name, s.Agents[touch.Agent].Name, touch.At})
+	}
+	slices.SortFunc(m.Failed, func(a, b Failure) int {
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Worktree+a.Path, b.Worktree+b.Path)
+	})
 }
 
 func (m *Map) collectStale(s *Session, d *disk) {

@@ -211,6 +211,7 @@ codemap session --ref main      # no transcript: map the git changes instead, fo
 It reads the transcripts Claude Code, Codex and Cursor keep on this machine, sub-agents included, and sends nothing. It prints:
 
 - the files each agent edited, when, and in which worktree
+- edits that were undone since, and edits that failed with no edit of the file after them (failures: Claude Code only)
 - files one agent looked at and another changed while the first was still working
 - files edited in more than one worktree whose copies differ now
 - files changed on disk that no recorded edit explains

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"codemap/internal/projectpath"
@@ -24,6 +25,25 @@ type ProjectConfig struct {
 	Routing  RoutingConfig  `json:"routing,omitempty"`
 	Drift    DriftConfig    `json:"drift,omitempty"`
 	Guidance GuidanceConfig `json:"guidance,omitempty"`
+	Find     FindConfig     `json:"find,omitempty"`
+	Hooks    HooksConfig    `json:"hooks,omitempty"`
+}
+
+// HooksConfig switches hooks off by name, such as "subagent-start", without
+// editing the agent's own settings.
+type HooksConfig struct {
+	Off []string `json:"off,omitempty"`
+}
+
+// HookOff reports whether the config switches the named hook off.
+func (c ProjectConfig) HookOff(name string) bool {
+	return slices.Contains(c.Hooks.Off, name)
+}
+
+// FindConfig tunes the ranking of codemap find. Weights replaces single
+// numbers of find.Weights by name; the rest keep their defaults.
+type FindConfig struct {
+	Weights map[string]float64 `json:"weights,omitempty"`
 }
 
 // GuidanceConfig controls optional suggestions without changing project config.
@@ -156,6 +176,9 @@ func (c ProjectConfig) IsZero() bool {
 	if c.Drift.Enabled || c.Drift.RecentCommits > 0 || len(c.Drift.RequireDocsFor) > 0 {
 		return false
 	}
+	if len(c.Find.Weights) > 0 || len(c.Hooks.Off) > 0 {
+		return false
+	}
 	if c.Guidance.MissingExtensionHints != nil || len(c.Guidance.IgnoredExtensions) > 0 {
 		return false
 	}
@@ -182,6 +205,9 @@ func (c ProjectConfig) LooksBoilerplate() bool {
 		return false
 	}
 	if c.Drift.Enabled || c.Drift.RecentCommits > 0 || len(c.Drift.RequireDocsFor) > 0 {
+		return false
+	}
+	if len(c.Find.Weights) > 0 || len(c.Hooks.Off) > 0 {
 		return false
 	}
 	return len(c.Only) > 0
