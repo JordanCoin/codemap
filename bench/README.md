@@ -49,6 +49,18 @@ The same edge definition applies: `source file -> target file`, both in the repo
 
 Target extensions for scope: C and C++ any of `.c .cc .cpp .cxx .h .hh .hpp .hxx .inc .inl .ipp .tcc`; Rust `.rs`. Both endpoints must be in the universe.
 
+## Java, Kotlin, Scala and PHP
+
+These name classes, not files, so an edge goes to the file that declares what is named. `run.sh` does not run them yet; each generator says how to call it.
+
+| language | truth generator |
+|---|---|
+| Java | `bench/truth/JavaRefs.java`: javac's own attribution of every `.java` file, without third-party jars, annotation processors or a build |
+| Kotlin and Scala | `bench/truth/ClassRefs.java`: the class references in the jars the project published for that commit |
+| PHP | `bench/truth/php.php`: nikic/php-parser's name resolver over every `.php` file |
+
+`go run ./bench/edges REPO` prints the links of the code in this checkout, without the daemon. Results: [results/names-java-kotlin-scala-php.md](results/names-java-kotlin-scala-php.md).
+
 ## How codemap's edges are collected
 
 codemap v4.6.4's `--deps --json` carries raw import strings, not resolved targets, so it cannot be scored. The resolved graph is exposed on two public surfaces, and `bench/codemap_edges.py` supports both:
@@ -75,6 +87,8 @@ There is **no substitution**: a held-out repo whose toolchain truth cannot be bu
 **C, C++ and Rust held-out set (pre-registered 2026-11-04, no tuned group).** Three GitHub searches (one per language, spaced, no `--search` flags), `language:<L> stars:>5000 archived:false fork:false pushed:>2025-11-04`, sorted by stars, top 40, raw results committed in `bench/selection/search-c-cpp-rust.json`. `bench/select_ccrust.py` walks each list in star order and takes the first three that pass: not already picked for another language; no collection topic (same list as above); tree listable; root `CMakeLists.txt` for C and C++ (the truth needs cmake's `compile_commands.json`; `bear` is not available here) or root `Cargo.toml` for Rust; 100 to 3000 files with the language's extensions outside vendor, third_party, thirdparty, external, deps, node_modules, dist, build. SHA = default branch head at selection time. Every candidate's decision is in the manifest's screen log. No alternates, no substitution: a repository whose truth cannot be built (a cmake configure that needs libraries this environment lacks, a `cargo check` that fails) is reported as truth unavailable.
 
 The **tuned** group (`sindresorhus/ky`, `excalidraw/excalidraw`, `trpc/trpc`, `expressjs/express`, `eslint/eslint`, `NodeBB/NodeBB`, `pytest-dev/pytest`, `pallets/werkzeug`) is the set of repositories earlier codemap fixes were developed against, pinned to their default branch heads at selection time. It is scored the same way but reported separately and never pooled into the held-out numbers. There is no tuned Go repository.
+
+The **fresh** group was added on 2027-01-02: 14 well-known repositories picked by hand, none used to tune the file links. It is reported on its own, never pooled with the held-out set. Its results so far are in the same results file as Java and PHP.
 
 ## Finding files
 

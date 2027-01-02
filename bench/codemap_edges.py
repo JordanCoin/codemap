@@ -120,9 +120,9 @@ def collect_daemon(binary, root, timeout_s=3600):
             except (json.JSONDecodeError, OSError):
                 continue
             status = (st.get("graph") or {}).get("status")
-            if status == "failed":
-                # The daemon reports a failed dependency-graph build as a
-                # terminal state; waiting longer cannot change it.
+            if status in ("failed", "skipped_size"):
+                # A failed build, or a repository past the daemon's size limit,
+                # is a terminal state; waiting longer cannot change it.
                 failed_state = st
                 break
             # An available graph with no edges is a valid, finished graph
@@ -147,7 +147,7 @@ def collect_daemon(binary, root, timeout_s=3600):
         except OSError:
             pass
     if state is None and failed_state is not None:
-        raise RuntimeError("codemap's dependency graph build failed in the daemon (graph.status=failed, coverage=%s)" % json.dumps(failed_state.get("coverage"))[:300])
+        raise RuntimeError("codemap's dependency graph build ended in the daemon (graph.status=%s, coverage=%s)" % ((failed_state.get("graph") or {}).get("status"), json.dumps(failed_state.get("coverage"))[:300]))
     if state is None:
         raise RuntimeError("daemon never published a dependency graph (exit %s)" % proc.returncode)
     edges = set()

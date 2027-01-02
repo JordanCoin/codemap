@@ -529,6 +529,108 @@
      "solution": "MediatR.slnx"
     }
    ]
+  },
+  "fresh": {
+   "go": [
+    {
+     "repo": "caddyserver/caddy",
+     "url": "https://github.com/caddyserver/caddy",
+     "sha": "2b47a1849f86389825623d6d36ee528da8b9e5fb",
+     "slug": "caddyserver__caddy"
+    },
+    {
+     "repo": "gohugoio/hugo",
+     "url": "https://github.com/gohugoio/hugo",
+     "sha": "7ec3a3661ff4203593001c94ffa0116a0dea19f5",
+     "slug": "gohugoio__hugo"
+    },
+    {
+     "repo": "grafana/grafana",
+     "url": "https://github.com/grafana/grafana",
+     "sha": "cdef3ce5feafe23df579e6a6f86852f2dce87a92",
+     "slug": "grafana__grafana"
+    }
+   ],
+   "typescript": [
+    {
+     "repo": "immich-app/immich",
+     "url": "https://github.com/immich-app/immich",
+     "sha": "f1cd87e37be8a47f463cb53241a651407a0eebf2",
+     "slug": "immich-app__immich"
+    },
+    {
+     "repo": "directus/directus",
+     "url": "https://github.com/directus/directus",
+     "sha": "90f73de3d16eeb3bf33e53de846054400436c326",
+     "slug": "directus__directus"
+    },
+    {
+     "repo": "vitejs/vite",
+     "url": "https://github.com/vitejs/vite",
+     "sha": "611668983d4b717f5e5e66cf9f7125bd94f92bf7",
+     "slug": "vitejs__vite"
+    }
+   ],
+   "javascript": [
+    {
+     "repo": "TryGhost/Ghost",
+     "url": "https://github.com/TryGhost/Ghost",
+     "sha": "992d565a8fb931799bd47ab4e7da216339ad5d84",
+     "slug": "TryGhost__Ghost"
+    },
+    {
+     "repo": "sveltejs/svelte",
+     "url": "https://github.com/sveltejs/svelte",
+     "sha": "43ae2ffc586edf2860f18894e7703a4acccb97ab",
+     "slug": "sveltejs__svelte"
+    }
+   ],
+   "python": [
+    {
+     "repo": "django/django",
+     "url": "https://github.com/django/django",
+     "sha": "8cbdd4a814397f81adf0129288f32b615bd1f94f",
+     "slug": "django__django"
+    },
+    {
+     "repo": "celery/celery",
+     "url": "https://github.com/celery/celery",
+     "sha": "55e23e8b52af9cf75334668b07a304c92dc1bdeb",
+     "slug": "celery__celery"
+    },
+    {
+     "repo": "scrapy/scrapy",
+     "url": "https://github.com/scrapy/scrapy",
+     "sha": "708bc4c3a22b17b1abe00e20bdb573aa227e9795",
+     "slug": "scrapy__scrapy"
+    },
+    {
+     "repo": "paperless-ngx/paperless-ngx",
+     "url": "https://github.com/paperless-ngx/paperless-ngx",
+     "sha": "b904881472c34b9be55f4675ededa526a2c6f258",
+     "slug": "paperless-ngx__paperless-ngx"
+    },
+    {
+     "repo": "home-assistant/core",
+     "url": "https://github.com/home-assistant/core",
+     "sha": "8851d0ad4a028810b5e63a72bbb0b3dcf91396b1",
+     "slug": "home-assistant__core"
+    }
+   ],
+   "rust": [
+    {
+     "repo": "helix-editor/helix",
+     "url": "https://github.com/helix-editor/helix",
+     "sha": "57d864129eb54e1d4890a938e692ca465adaee3f",
+     "slug": "helix-editor__helix"
+    },
+    {
+     "repo": "zellij-org/zellij",
+     "url": "https://github.com/zellij-org/zellij",
+     "sha": "a28f3ca9c2734cbb495ef5e2fb1dd34a02edf7b1",
+     "slug": "zellij-org__zellij"
+    }
+   ]
   }
  },
  "tuned_pinned_at": "2026-11-03T12:46:45Z",

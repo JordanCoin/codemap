@@ -147,7 +147,7 @@ def main(manifest_path, results_dir, out_json, out_md, version, only_lang=None):
               "95% intervals are Wilson score intervals on the full census (no sampling).")
     md.append("")
     disagreements = {}
-    for group in ("held_out", "tuned"):
+    for group in ("held_out", "fresh", "tuned"):
         rows = []
         pooled = {}
         for lang in langs:
@@ -173,7 +173,11 @@ def main(manifest_path, results_dir, out_json, out_md, version, only_lang=None):
         held_out = "Held-out (pre-registered, never used to tune codemap)"
         if only_lang == "csharp":
             held_out = "Held-out (not fully pre-registered; see bench/README.md)"
-        title = held_out if group == "held_out" else "Tuned (repos earlier fixes were tuned on; reported separately, never in headline numbers)"
+        title = {
+            "held_out": held_out,
+            "fresh": "Fresh (added 2027-01-02, never tuned on)",
+            "tuned": "Tuned (repos earlier fixes were tuned on; reported separately, never in headline numbers)",
+        }[group]
         md += [f"## {title}", "", "| lang | repo | sha | sources | n truth | n codemap | tp | fn | fp | recall [95% CI] | precision [95% CI] | fp via workspace package | codemap edges to out-of-universe targets |", "|---|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|"]
         for row in rows:
             if row["status"].get("status") not in ("ok", "codemap_failed"):

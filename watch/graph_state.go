@@ -31,7 +31,7 @@ const (
 
 	// v4: daemons before it could leave their graph "stale" for good, so the
 	// first start after an update replaces them.
-	graphBuilderRevision        = "filegraph-v4"
+	graphBuilderRevision        = "filegraph-v5"
 	graphCacheLegacy            = "legacy"
 	graphCacheRootMismatch      = "root_mismatch"
 	graphCacheFilterMismatch    = "filter_mismatch"
