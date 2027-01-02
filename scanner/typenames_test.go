@@ -116,23 +116,32 @@ func TestTypeNameEdges(t *testing.T) {
 // A scanned repo is untrusted: unfinished and repetitive source must neither
 // panic nor take time that grows with the square of its size.
 func TestNameLexerSurvivesHostileSource(t *testing.T) {
-	const n = 200_000
 	pieces := []string{"\"", "'", "`", "\"\"\"", "${", "\"${", "/*", "<<<A\n", "<?php ", "?>", "<?", "{", "}", "(", "<", "fun <", "a.", "import a.{b,", "package a{", "class ", "\\", "use A\\{", "\xff", "$", "#[", "\\a"}
-	start := time.Now()
+	parse := func(language, piece string, size int) time.Duration {
+		src := strings.Repeat(piece, size/len(piece))
+		if language == "php" {
+			src = "<?php " + src
+		}
+		f := &nameFile{path: "a", language: language}
+		start := time.Now()
+		if tokens := nameTokens([]byte(src), nameDialects[language]); language == "php" {
+			f.parsePHP(tokens)
+		} else {
+			f.parseJVM(tokens)
+		}
+		return time.Since(start)
+	}
 	for _, piece := range pieces {
-		for language, dialect := range nameDialects {
-			src := strings.Repeat(piece, n/len(piece))
-			if language == "php" {
-				src = "<?php " + src
+		for language := range nameDialects {
+			// 16 times the source takes about 16 times as long, or 256 if the
+			// time grows with the square. Comparing the two keeps a slow
+			// machine from failing the test.
+			large := parse(language, piece, 80_000)
+			if large < 200*time.Millisecond {
+				continue
 			}
-			f := &nameFile{path: "a", language: language}
-			if tokens := nameTokens([]byte(src), dialect); language == "php" {
-				f.parsePHP(tokens)
-			} else {
-				f.parseJVM(tokens)
-			}
-			if took := time.Since(start); took > 30*time.Second {
-				t.Fatalf("%s: %q repeated took %s", language, piece, took)
+			if small := parse(language, piece, 5_000); large > 80*small {
+				t.Errorf("%s: %q repeated: 5 kB took %s, 80 kB %s", language, piece, small, large)
 			}
 		}
 	}
