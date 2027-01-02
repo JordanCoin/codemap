@@ -197,6 +197,52 @@ files. Either cut states how many affected files it left out.
 In `--json`, `impacted_outside_diff` holds one entry per affected and changed
 file pair.
 
+### Roslyn mode for C#
+
+By default codemap links C# files by matching type names. With Roslyn, the C#
+compiler, it finds more of the real links and reports fewer false ones, but takes
+longer and uses more memory: see the [measurements](../bench/results/csharp-roslyn.md).
+It is off unless `CODEMAP_TRY_ROSLYN` is exactly `true`:
+
+```bash
+CODEMAP_TRY_ROSLYN=true codemap --deps .        # one command
+export CODEMAP_TRY_ROSLYN=true                  # this shell
+```
+
+```powershell
+$env:CODEMAP_TRY_ROSLYN = "true"                # PowerShell
+```
+
+It works with every command that uses C# links, such as `--deps`, `--importers`,
+`--hubs` and `blast-radius`. Other languages are not affected. Hooks, the MCP server
+and `codemap watch` read the variable from the environment they start in, so restart
+them after changing it.
+
+**What you need.** The .NET SDK 2.1 or later or, on Windows, Visual Studio or Build
+Tools 2015 or later. `dotnet --list-sdks` shows your SDKs; codemap uses the newest.
+It downloads nothing, and does not restore or build your repository.
+
+**First run.** codemap compiles a small helper and keeps it in your cache directory,
+in a `csharp-roslyn-*` folder under `~/.cache/codemap` (Linux),
+`~/Library/Caches/codemap` (macOS) or `%LocalAppData%\codemap` (Windows). You can
+delete these folders; the next run builds the helper again.
+
+**Check which mode ran.** The `Coverage:` line says `resolved by Roslyn from .NET SDK
+11.0.101` in Roslyn mode, and `matched by type name` otherwise.
+
+If Roslyn cannot be used, codemap prints one of these lines to stderr and uses name
+matching instead:
+
+| Message | What to do |
+|---|---|
+| `no Roslyn found` | Install the .NET SDK. A .NET runtime alone is not enough |
+| `N of M C# files use syntax this Roslyn cannot read` | Install a newer .NET SDK |
+| `Roslyn failed (context deadline exceeded)` | It took over 2 minutes. Exclude folders you do not need in [the config](CONFIG.md), or unset the variable |
+| `Roslyn failed (building the helper: ...)` | The rest of the line is the compiler's error |
+
+A hook has its own, shorter time limit, which a large repository can exceed in this
+mode. What Roslyn mode cannot see is listed in [RESOLUTION.md](RESOLUTION.md#c).
+
 ### Session map (prototype)
 
 What one agent session did to this repository, for an agent that lost the thread or a person checking on several:
