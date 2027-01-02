@@ -39,6 +39,10 @@ func findRoslyn(ctx context.Context) (roslynToolchain, error) {
 	if t, ok := findVisualStudio(ctx); ok {
 		return t, nil
 	}
+	// A search cut short did not show that there is no Roslyn.
+	if err := ctx.Err(); err != nil {
+		return roslynToolchain{}, err
+	}
 	return roslynToolchain{}, errNoRoslyn
 }
 

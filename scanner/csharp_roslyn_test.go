@@ -151,6 +151,43 @@ func TestCSharpRoslynIndirectNames(t *testing.T) {
 	}
 }
 
+// Nobody reads the result of a cancelled call, but the time limit is worth a line.
+func TestCSharpRoslynSaysWhyItStopped(t *testing.T) {
+	t.Setenv("CODEMAP_TRY_ROSLYN", "true")
+	stderrOf := func(ctx context.Context) string {
+		path := filepath.Join(t.TempDir(), "stderr")
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := os.Stderr
+		os.Stderr = file
+		defer func() { os.Stderr = old }()
+		if _, ok := addCSharpRoslynEdges(ctx, t.TempDir(), []FileInfo{{Path: "A.cs", Ext: ".cs"}}, &FileGraph{}); ok {
+			t.Error("a stopped run returned a graph")
+		}
+		file.Close()
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := stderrOf(cancelled); got != "" {
+		t.Errorf("a cancelled call printed %q", got)
+	}
+
+	old := csharpRoslynTimeout
+	csharpRoslynTimeout = time.Nanosecond
+	defer func() { csharpRoslynTimeout = old }()
+	if got := stderrOf(context.Background()); !strings.Contains(got, "Roslyn failed (context deadline exceeded)") {
+		t.Errorf("the time limit printed %q", got)
+	}
+}
+
 func TestCSharpRoslynNotFound(t *testing.T) {
 	empty := t.TempDir()
 	t.Setenv("PATH", empty)

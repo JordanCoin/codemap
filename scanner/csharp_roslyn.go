@@ -29,7 +29,8 @@ func csharpRoslynNote(t roslynToolchain) string {
 	return "intra-project edges resolved by Roslyn from " + t.String() + " over source files alone; names that need a NuGet package or generated code to bind are missed, syntax newer than that Roslyn is not read, #if is read for a .NET build with no platform symbols such as UNIX, and an ambiguous name links every candidate"
 }
 
-// Many commands set no deadline of their own. jellyfin takes 31 seconds.
+// Many commands set no deadline of their own. The slowest benchmark repository,
+// Filee, takes 11 seconds.
 var csharpRoslynTimeout = 2 * time.Minute
 
 // A <Using> value that can go into C# source; $(Property) cannot.
@@ -74,6 +75,9 @@ func addCSharpRoslynEdges(ctx context.Context, absRoot string, files []FileInfo,
 		out, err = runCSharpRoslyn(limited, toolchain, absRoot, input.String()+"\n")
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", false // the caller gave up, so nobody reads the result
+		}
 		if limited.Err() != nil {
 			err = limited.Err()
 		}

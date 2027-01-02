@@ -133,6 +133,9 @@ type DepsProject struct {
 	DiffRef       string              `json:"diff_ref,omitempty"`
 	// EffectiveFilters are the filters already applied by the caller.
 	EffectiveFilters *Filters `json:"-"`
+	// Graph is the file graph the caller already built for Root, over at least
+	// Files. The renderer builds its own when it is nil.
+	Graph *FileGraph `json:"-"`
 }
 
 // newDepsProject builds a DepsProject with default coverage derived from the

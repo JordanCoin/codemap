@@ -580,9 +580,12 @@ func main() {
 		return
 	}
 	if *hubsMode || *fileMode != "" {
-		text, err := codemapmcp.HubsText(context.Background(), absRoot, filters)
+		var text string
+		var err error
 		if *fileMode != "" {
 			text, err = codemapmcp.FileContextText(context.Background(), absRoot, *fileMode, filters)
+		} else {
+			text, err = codemapmcp.HubsText(context.Background(), absRoot, filters)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error building file graph: %v\n", err)
@@ -890,6 +893,7 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 		if err != nil {
 			externalDeps = make(map[string][]string)
 		}
+		outcome.SortImports()
 		// Build the graph from the scan outcome. The graph is best-effort: a
 		// fail-closed scan or a non-fatal graph build problem must not turn
 		// --deps into a hard error. Coverage falls back to the scan outcome's
@@ -912,6 +916,11 @@ func runDepsMode(absRoot, root string, jsonMode bool, diffRef string, changedFil
 		coverage = graph.Coverage.Contract()
 	}
 	depsProject := scanner.NewDepsProjectWithCoverageAndFilters(absRoot, outcome.Analyses, externalDeps, diffRef, coverage, filters)
+	if !stdinMode {
+		// The stdin graph covers only the manifest, which can lack go.mod and
+		// other files the project at absRoot has.
+		depsProject.Graph = graph
+	}
 
 	// Render or output JSON
 	if jsonMode {

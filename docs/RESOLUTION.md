@@ -19,7 +19,7 @@ A `using` names a namespace, not a file, so C# edges come from the names a file 
 
 **Name matching (default, no .NET needed).** A file links to every file declaring a type it names in a namespace it can see: its own and enclosing namespaces, `using`, `global using` and MSBuild `<Using>`. Generic arity counts, and extension method calls link to the declaring file, except names .NET already has (`Count`, `ToString`). It gets no edge for a member used without naming its type (`order.Total()` on a `var`) or through `using static`.
 
-**Roslyn (opt-in).**
+**Roslyn (opt-in).** How to use it: [Roslyn mode for C#](COMMANDS.md#roslyn-mode-for-c).
 
 ```bash
 CODEMAP_TRY_ROSLYN=true codemap --deps .
@@ -29,7 +29,7 @@ CODEMAP_TRY_ROSLYN=true codemap --deps .
 - The first run compiles a small helper into the user cache directory against that SDK's Roslyn.
 - With no Roslyn (a .NET runtime alone, or .NET Framework without Visual Studio), codemap says so and uses name matching.
 - An older SDK does not read newer C# syntax, so links from such code are missed. When more than a tenth of the files fail to parse, codemap says so and uses name matching.
-- Tested on Linux with SDK 2.1, 3.1, 8, 10 and 11. Visual Studio, Windows and macOS are untested.
+- CI runs it with SDK 11 on Linux, macOS and Windows, and with Visual Studio 18.13 on Windows. SDK 2.1, 3.1, 8 and 10 were tested on Linux. Visual Studio 2015 to 2022 are untested.
 - Reads the `.cs` files only: no restore or build of your repository. A name that needs a NuGet package or generated code to bind is missed.
 - `#if` is read for a .NET build with no platform symbols such as `UNIX`.
 - An ambiguous name links every candidate.

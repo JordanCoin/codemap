@@ -53,10 +53,10 @@ func getSystemName(dirPath string) string {
 
 var depgraphExtPattern = regexp.MustCompile(`\.[^.]+$`)
 
-// Depgraph renders the dependency flow visualization. The file graph is built
-// from the caller's analyses (BuildFileGraphFromAnalyses) rather than by
-// re-running the ast-grep scan, and ctx propagates cancellation through that
-// build so MCP and CLI callers are not left with an unobservable second scan.
+// Depgraph renders the dependency flow visualization from the caller's graph.
+// Without one it builds the graph from the caller's analyses
+// (BuildFileGraphFromAnalyses) rather than by re-running the ast-grep scan, and
+// ctx propagates cancellation through that build.
 func Depgraph(ctx context.Context, w io.Writer, project scanner.DepsProject) {
 	files := project.Files
 	externalDeps := project.ExternalDeps
@@ -83,13 +83,15 @@ func Depgraph(ctx context.Context, w io.Writer, project scanner.DepsProject) {
 		internalNames[name] = true
 	}
 
-	// Build the graph from the analyses the caller already produced instead of
-	// re-scanning with BuildFileGraph, which would double the ast-grep work.
-	graphFilters := scanner.ConfiguredFilters(project.Root)
-	if project.EffectiveFilters != nil {
-		graphFilters = *project.EffectiveFilters
+	fg := project.Graph
+	var err error
+	if fg == nil {
+		graphFilters := scanner.ConfiguredFilters(project.Root)
+		if project.EffectiveFilters != nil {
+			graphFilters = *project.EffectiveFilters
+		}
+		fg, err = scanner.BuildFileGraphFromAnalyses(ctx, project.Root, files, graphFilters)
 	}
-	fg, err := scanner.BuildFileGraphFromAnalyses(ctx, project.Root, files, graphFilters)
 	var internalDeps map[string][]string
 	var depCounts map[string]int
 	depImporters := make(map[string][]string)

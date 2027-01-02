@@ -582,6 +582,7 @@ func handleGetDependencies(ctx context.Context, req *mcp.CallToolRequest, input 
 		return errorResult("External dependency scan error: " + err.Error()), nil, nil
 	}
 
+	outcome.SortImports()
 	graph, graphErr := scanner.BuildFileGraphFromOutcome(ctx, absRoot, outcome, filters)
 	if graphErr != nil {
 		if cancelled := cancellationResult(ctx, "Dependency graph"); cancelled != nil {
@@ -591,6 +592,7 @@ func handleGetDependencies(ctx context.Context, req *mcp.CallToolRequest, input 
 	}
 	coverage := graph.Coverage.Contract()
 	depsProject := scanner.NewDepsProjectWithCoverage(absRoot, outcome.Analyses, externalDeps, "", coverage)
+	depsProject.Graph = graph
 
 	var buf bytes.Buffer
 	render.Depgraph(ctx, &buf, depsProject)
