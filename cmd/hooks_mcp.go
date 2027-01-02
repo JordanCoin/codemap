@@ -133,9 +133,6 @@ func integrationDriftLine(entries []hostMCPEntry) string {
 		if entry.ConfiguredVersion == "" || repair == "" || buildinfo.Equal(entry.ConfiguredVersion, buildinfo.Current()) {
 			continue
 		}
-		if entry.Global && strings.HasPrefix(repair, "codemap setup ") {
-			repair += " --global"
-		}
 		return fmt.Sprintf("⚠️  Codemap integration is stale: %s was configured for %s, running %s. Run `%s` to refresh it.", entry.Path, entry.ConfiguredVersion, buildinfo.Current(), repair)
 	}
 	return ""

@@ -148,11 +148,15 @@ func (options RuntimeOptions) upgradeGuidance() string {
 }
 
 // RepairCommand names the command that rewrites a managed integration entry,
-// or "" for an unknown integration. Setup writes Codex at user scope unless
-// told --project, so a project-scope Codex entry needs that flag to refresh.
+// or "" for an unknown integration. Setup writes Claude at project scope unless
+// told --global and Codex at user scope unless told --project, so an entry in
+// the other scope needs that flag to refresh.
 func RepairCommand(integration string, projectScoped bool) string {
 	switch integration {
 	case IntegrationClaudeSetup:
+		if !projectScoped {
+			return "codemap setup --agent claude --global"
+		}
 		return "codemap setup --agent claude"
 	case IntegrationCodexSetup:
 		if projectScoped {

@@ -1,19 +1,7 @@
-codemap now follows file links in Java, PHP, Kotlin and Scala. Before, `--importers`, `--deps` and `blast-radius` found almost none of them in Java and PHP.
+## Fixed
 
-## File links in Java, PHP, Kotlin and Scala
-
-These languages name classes, not files. codemap now links a file to the files that declare the classes and top-level functions it names.
-
-| | Repositories checked | Real links found, before | Now | Reported links that are real |
-|---|---|---|---|---|
-| PHP | 5 | 0% | 99 to 100% | 99 to 100% |
-| Java | 4 | 0% | 79 to 93% | 98 to 100% |
-| Kotlin | 4 | 0 to 64% | 65 to 88% | at least 70 to 89% |
-| Scala | 3 | 3 to 13% | 47 to 79% | at least 85 to 98% |
-
-Ten of the 16 repositories were kept aside until the code was written. The real links come from each language's own tools. [Every repository and its numbers](https://github.com/JordanCoin/codemap/blob/main/bench/results/names-java-kotlin-scala-php.md).
-
-**What it still misses:** a member used without naming its type, such as `order.total()`, Scala implicits, and classes named only in a string or a config file. The coverage line says so next to each answer, so "no files import this" is not proof that a class is unused.
+- **`codemap setup` could make private agent settings readable by other accounts on the computer.** It gave `~/.claude.json`, `~/.codex/config.toml` and the hook files it edits standard permissions (644), even when they were private (600). It now keeps the permissions a file has, and a symlink to a dotfiles folder stays a symlink. If an earlier version edited your files, run `chmod 600 ~/.claude.json ~/.codex/config.toml`.
+- **`codemap doctor` and the upgrade message named a repair command that left the outdated entry as it was** when it was a Claude entry in your user settings or a Codex entry in a project. They now add `--global` or `--project`.
 
 ## Upgrade
 
