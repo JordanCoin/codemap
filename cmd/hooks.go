@@ -205,7 +205,7 @@ func RunHookWithTimeout(hookName, root string, timeout time.Duration) error {
 			return &HookTimeoutError{Hook: hookName, Timeout: timeout}
 		}
 		// Same rule as RunHook: no safe place for state never fails the agent.
-		if errors.Is(err, projectpath.ErrNoStateDir) || errors.Is(err, runtimefile.ErrUnsafe) {
+		if hookStateUnavailable(err) {
 			return nil
 		}
 		return err
@@ -365,10 +365,14 @@ func runHook(ctx context.Context, hookName, root string) error {
 	}
 	err = runHookOutput(hookName, fn)
 	// No safe place for state degrades features; it never fails the agent.
-	if errors.Is(err, projectpath.ErrNoStateDir) || errors.Is(err, runtimefile.ErrUnsafe) {
+	if hookStateUnavailable(err) {
 		return nil
 	}
 	return err
+}
+
+func hookStateUnavailable(err error) bool {
+	return errors.Is(err, projectpath.ErrNoStateDir) || errors.Is(err, runtimefile.ErrUnsafe)
 }
 
 func runHookOutput(hookName string, fn func() error) error {
@@ -1743,13 +1747,22 @@ func hookSessionStopContext(ctx context.Context, root string, out io.Writer) err
 		return err
 	}
 
-	if err := finishSessionDaemonContext(ctx, root, sessionID); err != nil {
-		return err
-	}
+	// The snapshot predates cleanup. Keep the summary and handoff even if
+	// the stop failed, but still signal that failure to the caller.
+	stopErr := finishSessionDaemonContext(ctx, root, sessionID)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	summaryErr := writeSessionSummaryContext(ctx, root, out, state)
+	// The entry points ignore unavailable state. Don't let an unwritable
+	// handoff hide a separate failure to stop the daemon.
+	if stopErr != nil && hookStateUnavailable(summaryErr) {
+		return stopErr
+	}
+	return errors.Join(stopErr, summaryErr)
+}
 
+func writeSessionSummaryContext(ctx context.Context, root string, out io.Writer, state *watch.State) error {
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "📊 Session Summary")
 	fmt.Fprintln(out, "==================")
@@ -2277,14 +2290,33 @@ func stopDaemonContext(ctx context.Context, root string) error {
 	}
 	args := projectpath.PrependSetupRootArgs("watch", "stop", root)
 	cmd := hookExecCommand(exe, args...)
+	const stderrLimit = 4096
+	stderr := newCappedStringWriter(stderrLimit)
+	cmd.Stderr = stderr
+	cmd.WaitDelay = killedRenderWait
 	if err := cmd.Start(); err != nil {
-		return err
+		return fmt.Errorf("codemap watch stop: %w", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
-		return err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		// ErrWaitDelay alone means the command succeeded but a descendant
+		// kept the stderr pipe open.
+		if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+			return nil
+		}
+		detail := strings.TrimSpace(stderr.String())
+		if stderr.Truncated() {
+			return fmt.Errorf("codemap watch stop: %w: %q (stderr truncated at %d bytes)", err, detail, stderrLimit)
+		}
+		if detail == "" {
+			return fmt.Errorf("codemap watch stop: %w", err)
+		}
+		return fmt.Errorf("codemap watch stop: %w: %q", err, detail)
 	case <-ctx.Done():
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()

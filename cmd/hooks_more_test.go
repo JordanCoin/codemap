@@ -868,6 +868,81 @@ func TestFinishSessionDaemonContextPropagatesStopFailure(t *testing.T) {
 	}
 }
 
+func stubWatchStop(t *testing.T, mode string) {
+	t.Helper()
+	withHookRuntimeStubs(t, nil, func(string, ...string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestWatchStopChild$")
+		cmd.Env = append(os.Environ(), "CODEMAP_TEST_WATCH_STOP="+mode)
+		return cmd
+	}, func(string) bool { return true }, nil)
+}
+
+func TestWatchStopChild(t *testing.T) {
+	switch os.Getenv("CODEMAP_TEST_WATCH_STOP") {
+	case "failure":
+		fmt.Fprintln(os.Stdout, "unrelated stdout")
+		fmt.Fprintln(os.Stderr, "Error: stopping daemon: lock held")
+	case "large":
+		fmt.Fprint(os.Stderr, "lock held\n", strings.Repeat("x", 1<<20), "end of stderr")
+	case "silent":
+	case "success":
+		fmt.Fprintln(os.Stderr, "benign warning")
+		return
+	default:
+		return
+	}
+	os.Exit(7)
+}
+
+func TestHookSessionStopKeepsSummaryOnStopFailure(t *testing.T) {
+	root := makeRepoOnBranch(t, "feature/stop-failure")
+	writeStateOnly(t, root, watch.State{UpdatedAt: time.Now(), RecentEvents: []watch.Event{
+		{Time: time.Now(), Op: "WRITE", Path: "main.go"},
+	}})
+	stubWatchStop(t, "failure")
+	var out bytes.Buffer
+	err := hookSessionStopContext(context.Background(), root, &out)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 {
+		t.Fatalf("lost watch stop exit status: %v", err)
+	}
+	if !strings.Contains(err.Error(), "codemap watch stop") || !strings.Contains(err.Error(), "stopping daemon: lock held") ||
+		strings.Contains(err.Error(), "unrelated stdout") {
+		t.Errorf("unexpected diagnostic: %v", err)
+	}
+	if !strings.Contains(out.String(), "Session Summary") || !strings.Contains(out.String(), "main.go") ||
+		strings.Contains(out.String(), "lock held") {
+		t.Errorf("unexpected summary: %q", out.String())
+	}
+	if _, err := os.Stat(handoff.LatestPath(root)); err != nil {
+		t.Errorf("missing handoff: %v", err)
+	}
+}
+
+func TestStopDaemonStderr(t *testing.T) {
+	t.Run("bounded", func(t *testing.T) {
+		stubWatchStop(t, "large")
+		err := stopDaemonContext(context.Background(), t.TempDir())
+		if err == nil || !strings.Contains(err.Error(), "lock held") || !strings.Contains(err.Error(), "truncated at 4096 bytes") ||
+			strings.Contains(err.Error(), strings.Repeat("x", 4096)) || strings.Contains(err.Error(), "\n") {
+			t.Fatalf("expected a bounded, single-line diagnostic, got %.100v", err)
+		}
+	})
+	t.Run("no stderr", func(t *testing.T) {
+		stubWatchStop(t, "silent")
+		err := stopDaemonContext(context.Background(), t.TempDir())
+		if err == nil || err.Error() != "codemap watch stop: exit status 7" {
+			t.Fatalf("unexpected stop error: %v", err)
+		}
+	})
+	t.Run("success", func(t *testing.T) {
+		stubWatchStop(t, "success")
+		if err := stopDaemonContext(context.Background(), t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestHookSessionStopContextPropagatesHandoffFailure(t *testing.T) {
 	root := makeRepoOnBranch(t, "feature/handoff-failure")
 	writeStateOnly(t, root, watch.State{UpdatedAt: time.Now(), RecentEvents: []watch.Event{{Time: time.Now(), Op: "WRITE", Path: "main.go"}}})
