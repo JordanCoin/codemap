@@ -50,7 +50,7 @@ func buildFileGraphWithFallbackWithFilters(ctx context.Context, root string, fil
 	if err != nil {
 		return nil, err
 	}
-	graphLoader := loadCargoMetadata
+	graphLoader := loadCargoManifest
 	if usedFallback {
 		graphLoader = nil
 	}

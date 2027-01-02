@@ -43,7 +43,7 @@ Hubs (top 10 of 15, by importers):
   ←48  internal/projectpath/
   ←45  analysis/contracts.go
   ...
-Next: codemap --deps · codemap --importers scanner/astgrep.go
+Next: codemap find "<what it does>" · codemap --importers scanner/astgrep.go
 ```
 
 **Who depends on this.** `codemap --importers config/config.go`
@@ -63,23 +63,18 @@ Next: codemap --deps · codemap --importers scanner/astgrep.go
 Coverage: complete
 ```
 
-**Where is X defined.** `codemap find "hub importers"` ranks files by path and function/type names, then by body text; hits that matched only in a body are tagged `(body)`. For an exact bug symptom, grep too.
+**Where is X handled.** `codemap find "hub importers"` ranks files by their path, the names they define and their text. It shows the line that matches best and how many files import each one.
 
 ```
-importers_go_package_test.go
-  matched: importers_go_package_test.go, TestImportersCLIReportsGoPackageGranularity, TestImportersCLIGoPackageHubIsNotAFileHub, TestImportersCommandListsMultiFilePackageImporter
-  importers: 0 (of package codemap)
-cmd/hooks_test.go
-  matched: TestHubInfoIsHub, TestCheckFileImportersOutput, formatFileImportersOutput, TestHubInfoWithMultipleHubs, TestGetHubInfoNoDeps
-  importers: 0 (of package codemap/cmd)
-main.go
-  matched: resolveImportersInvocation, buildImportersReport, runImportersMode, isGitHubURL
-  importers: 0 (of package codemap)
+cmd/tree_hubs.go ←11 (its package) · TreeHubs, rankHubs
+  :48  hubs := scanner.CollapseGoPackageHubs(fg.HubFiles(), fg.Importers)
+mcp/analysis_output.go ←3 (its package) · newImportersOutput
+  :38  HubImports    []string `json:"hub_imports"`
 ...
 Coverage: complete
 ```
 
-Ranked by path and symbol match, each hit tagged with its importer count. Lexical only, and it says so.
+It matches words, not meaning, in any form of the word (`parse` finds `parser`). When you already know the exact name or message, grep does as well.
 
 **And the one line every answer carries.** Every dependency answer reports a coverage status: `complete`, `partial`, or `unavailable`, with the source that could not be trusted. A partial graph never reads as a complete one, so "nothing imports this" and "I couldn't tell" are different answers. The full contract is in [docs/RESOLUTION.md](docs/RESOLUTION.md#the-coverage-contract).
 
@@ -142,7 +137,7 @@ codemap blast-radius        # review bundle: diff + deps + importers
 codemap check               # fail on forbidden imports and functions, with file and line
 codemap layers              # layers the paths encode, and the imports between them
 codemap comments --diff     # comments this branch added, and which excuse a banned function
-codemap find "<query>"      # where is X defined
+codemap find "<query>"      # where is X handled
 codemap handoff .           # save a handoff for the next agent
 codemap doctor              # validate agent integrations
 ```

@@ -25,14 +25,14 @@ import (
 // paths against all applicable rules from root to leaf.
 type GitIgnoreCache struct {
 	root     string
-	cache    map[string]*ignore.GitIgnore // abs dir path -> compiled gitignore (only dirs WITH gitignores)
-	patterns map[string][]string          // abs dir path -> raw pattern lines
-	visited  map[string]struct{}          // tracks visited dirs to avoid re-checking for .gitignore
-	combined map[string]*ignore.GitIgnore // abs dir path -> root-to-leaf matcher, reset when a file loads
+	cache    map[string]*ignoreMatcher // abs dir path -> compiled gitignore (only dirs WITH gitignores)
+	patterns map[string][]string       // abs dir path -> raw pattern lines
+	visited  map[string]struct{}       // tracks visited dirs to avoid re-checking for .gitignore
+	combined map[string]*ignoreMatcher // abs dir path -> root-to-leaf matcher, reset when a file loads
 
 	// repoExcludes holds core.excludesFile and .git/info/exclude, matched
 	// relative to repoTop like git does.
-	repoExcludes *ignore.GitIgnore
+	repoExcludes *ignoreMatcher
 	repoTop      string
 }
 
@@ -42,26 +42,14 @@ func NewGitIgnoreCache(root string) *GitIgnoreCache {
 	absRoot := projectpath.CanonicalPath(root)
 	c := &GitIgnoreCache{
 		root:     absRoot,
-		cache:    make(map[string]*ignore.GitIgnore),
+		cache:    make(map[string]*ignoreMatcher),
 		patterns: make(map[string][]string),
 		visited:  make(map[string]struct{}),
-		combined: make(map[string]*ignore.GitIgnore),
+		combined: make(map[string]*ignoreMatcher),
 	}
 	c.repoTop, c.repoExcludes = loadRepoExcludes(absRoot)
 	c.tryLoadGitignore(absRoot)
 	return c
-}
-
-// compileIgnoreLines compiles gitignore patterns after escaping the regular
-// expression characters that git reads literally. go-gitignore pastes them
-// into its expression as they are, so "*+" and "*$", which hide editor and
-// Jython leftovers, matched every path in the repo.
-func compileIgnoreLines(lines ...string) *ignore.GitIgnore {
-	escaped := make([]string, len(lines))
-	for i, line := range lines {
-		escaped[i] = escapeIgnoreLine(line)
-	}
-	return ignore.CompileIgnoreLines(escaped...)
 }
 
 // escapeIgnoreLine leaves bracket expressions and already escaped characters
@@ -97,7 +85,7 @@ func escapeIgnoreLine(line string) string {
 //
 // ponytail: matched apart from .gitignore, so a .gitignore "!pattern" cannot
 // re-include a path these exclude; merge into one ordered list if that bites.
-func loadRepoExcludes(root string) (string, *ignore.GitIgnore) {
+func loadRepoExcludes(root string) (string, *ignoreMatcher) {
 	top, commonDir := findGitDirs(root)
 	if top == "" {
 		return "", nil
@@ -275,14 +263,14 @@ func (c *GitIgnoreCache) ShouldIgnore(absPath string) bool {
 // from root to dir combined, so a child's negation can override a parent rule.
 // A directory without its own ignore file shares its parent's matcher, because
 // compiling one per directory was most of a large repository's walk time.
-func (c *GitIgnoreCache) matcherFor(dir string) *ignore.GitIgnore {
+func (c *GitIgnoreCache) matcherFor(dir string) *ignoreMatcher {
 	if matcher, ok := c.combined[dir]; ok {
 		return matcher
 	}
 	parent := filepath.Dir(dir)
 	top := dir == c.root || dir == parent
 
-	var matcher *ignore.GitIgnore
+	var matcher *ignoreMatcher
 	if _, own := c.patterns[dir]; own {
 		var patterns []string
 		for d := dir; ; d = filepath.Dir(d) {
@@ -555,13 +543,15 @@ func ScanFiles(ctx context.Context, root string, cache *GitIgnoreCache, only []s
 // is skipped rather than fatal (#302).
 var walkDuringTest func(path string)
 
-// ScanFilesBounded walks like ScanFiles but keeps at most the configured
-// number of files (limits.ScanFileBound) and reports how many matched in
-// total, so a caller can say "scanned N of M" instead of presenting the
-// prefix as the repository. The walk continues past the bound to count,
-// which is a stat per file and no allocation; a repo that is too large to
-// graph is still cheap to measure.
-func ScanFilesBounded(ctx context.Context, root string, cache *GitIgnoreCache, filters Filters) ([]FileInfo, int, error) {
+// excludesDir reports whether an exclude pattern keeps a walk out of a
+// directory, given relative to the root.
+func excludesDir(relPath, pattern string) bool {
+	pattern = strings.TrimSpace(pattern)
+	return pattern != "" && matchesPatternPath(relPath, true, pattern)
+}
+
+// walkFiles is one walk of the tree. Past the bound it only counts.
+func walkFiles(ctx context.Context, root string, cache *GitIgnoreCache, filters Filters) ([]FileInfo, int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -625,8 +615,7 @@ func ScanFilesBounded(ctx context.Context, root string, cache *GitIgnoreCache, f
 			relPath, _ := filepath.Rel(absRoot, path)
 			if relPath != "." {
 				for _, pattern := range exclude {
-					pattern = strings.TrimSpace(pattern)
-					if pattern != "" && matchesPatternPath(relPath, true, pattern) {
+					if excludesDir(relPath, pattern) {
 						return filepath.SkipDir
 					}
 				}
@@ -756,9 +745,10 @@ func filterConfiguredAnalyses(root string, analyses []FileAnalysis) []FileAnalys
 // ScanForDeps runs dependency analysis with explicit filters and cancellation,
 // falling back to the Go parser when ast-grep fails.
 func ScanForDeps(ctx context.Context, root string, filters Filters) (ScanOutcome, error) {
+	ctx = ShareWalks(ctx)
 	outcome, _, err := scanForGraphOutcomeWithFilters(ctx, root, filters, func(r string) (ScanOutcome, error) {
 		return scanForDepsPrimaryOutcome(ctx, r)
-	}, loadCargoFallbackMetadata, false)
+	}, loadCargoManifest, false)
 	if err != nil {
 		return outcome, err
 	}

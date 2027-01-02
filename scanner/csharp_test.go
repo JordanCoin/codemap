@@ -3,6 +3,8 @@ package scanner
 import (
 	"context"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -69,7 +71,7 @@ delegate Task<T> Run<T>(T x);`
 		t.Fatalf("blanked source = %q", got)
 	}
 	ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
-	ix.parse("A.cs", []byte(src))
+	ix.parse("A.cs", csharpTokens([]byte(src)))
 	if len(ix.types["Run"]) != 1 || ix.types["Run"][0].arity != 1 || len(ix.types["Task"]) != 0 {
 		t.Fatalf("delegate declarations = %v", ix.types)
 	}
@@ -81,13 +83,13 @@ delegate Task<T> Run<T>(T x);`
 func TestCSharpSearchesStopAtLookahead(t *testing.T) {
 	parse := func(src string) *csharpIndex {
 		ix := &csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
-		ix.parse("A.cs", []byte(src))
+		ix.parse("A.cs", csharpTokens([]byte(src)))
 		return ix
 	}
 	list := func(n int) string { return "<" + strings.Repeat("T,", n-1) + "T>" }
 	for name, found := range map[string]func(n int) bool{
 		"type arguments": func(n int) bool {
-			return csharpArity(csharpToken.FindAllString(list(n), -1), 0) == n
+			return csharpArity(csharpTokens([]byte(list(n))), 0) == n
 		},
 		"delegate name": func(n int) bool {
 			return len(parse("delegate " + strings.Repeat("a ", n) + "Run(int x);").types["Run"]) == 1
@@ -98,7 +100,7 @@ func TestCSharpSearchesStopAtLookahead(t *testing.T) {
 		"qualified name": func(n int) bool {
 			namespace := strings.Repeat("N.", n-1) + "N"
 			ix := csharpIndex{types: map[string][]csharpType{"T": {{namespace: namespace, path: "T.cs"}}}}
-			return ix.references(ix.parse("A.cs", []byte("class A : "+namespace+".T {}")), nil)["T.cs"]
+			return ix.references(ix.parse("A.cs", csharpTokens([]byte("class A : "+namespace+".T {}"))), nil)["T.cs"]
 		},
 	} {
 		if !found(10) {
@@ -113,11 +115,24 @@ func TestCSharpSearchesStopAtLookahead(t *testing.T) {
 // A .NET call such as Count() must not link a same-named extension method.
 func TestCSharpStandardMethodNamesLinkNoExtension(t *testing.T) {
 	ix := csharpIndex{types: map[string][]csharpType{}, extensions: map[string][]csharpType{}}
-	ix.parse("Ext.cs", []byte("namespace A; static class Ext { public static int Count(this int x) => x; public static int Twice(this int x) => x; }"))
+	ix.parse("Ext.cs", csharpTokens([]byte("namespace A; static class Ext { public static int Count(this int x) => x; public static int Twice(this int x) => x; }")))
 	for call, linked := range map[string]bool{"Count": false, "Twice": true} {
-		caller := ix.parse("B.cs", []byte("namespace A; class B { int M(int y) => y."+call+"(); }"))
+		caller := ix.parse("B.cs", csharpTokens([]byte("namespace A; class B { int M(int y) => y."+call+"(); }")))
 		if got := ix.references(caller, nil)["Ext.cs"]; got != linked {
 			t.Errorf("%s: linked = %v, want %v", call, got, linked)
+		}
+	}
+}
+
+// The splitter replaced this expression, which took a third of a graph build.
+func TestCSharpTokensMatchTheExpressionTheyReplaced(t *testing.T) {
+	pattern := regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_]*|\S`)
+	for _, src := range []string{
+		"", " ", "a", "a1_b é2 ²x ٣", "class A<T> : B.C, D { int x = 1; }", "x\v\f\u0085\u00a0y", "bad \xff\xfe byte", "日本 = ñ?.a[0]",
+	} {
+		want := pattern.FindAllString(string(blankCSharp([]byte(src))), -1)
+		if got := csharpTokens([]byte(src)); !slices.Equal(got, want) {
+			t.Errorf("csharpTokens(%q) = %q, want %q", src, got, want)
 		}
 	}
 }

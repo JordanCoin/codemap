@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"codemap/scanner"
 )
@@ -622,9 +623,29 @@ func printHubTrailer(w io.Writer, project scanner.Project) {
 		width = max(width, len(fmt.Sprint(h.Importers)))
 	}
 	for _, h := range shown {
-		fmt.Fprintf(w, "  ←%*d  %s%s\n", width, h.Importers, displayPath(h.Path), strings.Replace(locLabel(project.LineCounts, h.Path), " ", "  ", 1))
+		fmt.Fprintf(w, "  ←%*d  %s%s\n", width, h.Importers, hubPath(h.Path), strings.Replace(locLabel(project.LineCounts, h.Path), " ", "  ", 1))
 	}
-	fmt.Fprintf(w, "Next: codemap --deps · codemap --importers %s\n", displayPath(project.Hubs[0].Files[0]))
+	fmt.Fprintf(w, "Next: codemap find \"<what it does>\" · codemap --importers %s\n", shellArg(displayPath(project.Hubs[0].Files[0])))
 }
 
 const maxTrailerHubs = 10
+
+// hubPath is a hub's path as printed. The package at the root of a Go module
+// has the path "/", which reads like the file system's root.
+func hubPath(p string) string {
+	if p == "/" {
+		return "./ (root package)"
+	}
+	return displayPath(p)
+}
+
+// shellArg quotes s when a shell would split or expand it, so that a printed
+// command can be run as it is.
+func shellArg(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-+:@%,=\\", r)
+	}) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

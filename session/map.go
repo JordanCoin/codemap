@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +25,17 @@ type Edit struct {
 	// compaction, so its context holds at most a summary of them.
 	BeforeCompaction bool `json:"before_compaction,omitempty"`
 	Gone             bool `json:"gone,omitempty"`
+	// Undone: the file is as it was before the session, so none of these edits
+	// is left in it.
+	Undone bool `json:"undone,omitempty"`
+}
+
+// Failure is an edit that did not happen, of a file nobody changed since.
+type Failure struct {
+	Path     string    `json:"path"`
+	Worktree string    `json:"worktree,omitempty"`
+	Agent    string    `json:"agent"`
+	At       time.Time `json:"at"`
 }
 
 // Editor is one agent's edits to one file.
@@ -97,6 +109,7 @@ type Map struct {
 	Edits     []Edit     `json:"edits"`
 	Opened    int        `json:"opened"`
 	Stale     []Stale    `json:"stale"`
+	Failed    []Failure  `json:"failed,omitempty"`
 	Overlaps  []Overlap  `json:"overlaps"`
 	// Unattributed files changed on disk since the start with no edit recorded.
 	Unattributed []string       `json:"unattributed"`
@@ -213,49 +226,51 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 		names: map[string]*nameInfo{}, looks: map[string][]look{}, editAt: map[int64]look{},
 	}
 
-	// A removed worktree has no files left, so a word that names a file in the
-	// main checkout counts as naming the worktree's copy.
-	onDisk := map[string]bool{}
-	exists := func(tree int, rel string) bool {
-		if l.trees[tree].Gone {
-			tree = 0
-		}
-		path := filepath.Join(l.trees[tree].Path, filepath.FromSlash(rel))
-		found, known := onDisk[path]
-		if !known {
-			found = isFile(path)
-			onDisk[path] = found
-		}
-		return found
-	}
+	d := newDisk(ctx, l, m.Start)
 	editors := map[editKey]map[int]*Editor{}
 	shellOnly := map[editKey]bool{}
 	whole := map[int][]string{}
 	var order []editKey
 	opened, outside := map[string]bool{}, map[string]bool{}
-	for _, touch := range s.Touches {
+	var place func(Touch)
+	place = func(touch Touch) {
 		abs, ok := touch.abs()
 		if !ok {
-			continue
+			return
 		}
 		tree, rel, ok := l.locate(abs)
 		if !ok && touch.Kind == Edited && !touch.Shell {
 			outside[abs] = true
 		}
-		if !ok || strings.HasPrefix(rel, ".git/") || (touch.MustExist && !exists(tree, rel)) {
-			continue
+		if ok {
+			if files, whole := d.files(touch, tree, rel, abs); whole {
+				for _, file := range files {
+					place(file)
+				}
+				if len(files) == 0 {
+					m.Scripts++
+				}
+				return
+			}
+		}
+		if !ok || strings.HasPrefix(rel, ".git/") || (touch.MustExist && !d.known(tree, rel)) {
+			if ok && touch.Kind == Edited && !touch.Tree {
+				d.made[editKey{tree, rel}] = true // mv DIR may have taken it along
+			}
+			return
 		}
 		m.looks[rel] = append(m.looks[rel], look{tree, touch.Agent, touch.Kind, touch.At, touch.Compactions, firstTime(touch.From, touch.At), firstTime(touch.Until, touch.At)})
 		if touch.Kind == Opened {
 			opened[rel] = true
 		}
 		if touch.Kind != Edited {
-			continue
+			return
 		}
 		if s.Unconfirmed {
 			m.editAt[touch.At.UnixNano()] = m.looks[rel][len(m.looks[rel])-1]
 		}
 		key := editKey{tree, rel}
+		d.removed[key], d.made[key] = touch.Tree, true
 		if editors[key] == nil {
 			editors[key] = map[int]*Editor{}
 			order = append(order, key)
@@ -272,9 +287,15 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 				whole[tree] = append(whole[tree], rel)
 			}
 			shellOnly[key] = true
-			continue
+			return
 		}
 		m.changed(touch.Removed, touch.Added, touch.At)
+	}
+	// Agents worked side by side, and their logs come one after the other.
+	touches := slices.Clone(s.Touches)
+	slices.SortStableFunc(touches, func(a, b Touch) int { return a.At.Compare(b.At) })
+	for _, touch := range touches {
+		place(touch)
 	}
 	var paths []string
 	for _, key := range order {
@@ -327,13 +348,14 @@ func Build(ctx context.Context, s *Session, trees []Worktree) *Map {
 	}
 
 	m.Outside = len(outside)
-	m.collectEdits(s, order, editors, exists)
-	m.collectStale(s)
+	m.collectEdits(s, order, editors, d)
+	m.collectStale(s, d)
+	m.collectFailed(s, d)
 	m.editors = editors
 	return m
 }
 
-func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[int]*Editor, exists func(int, string) bool) {
+func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[int]*Editor, d *disk) {
 	inTrees := map[string][]Worktree{}
 	for _, key := range order {
 		edit := Edit{Path: key.path, Worktree: m.Worktrees[key.tree].Name}
@@ -354,7 +376,8 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 				}
 			}
 		}
-		edit.Gone = !m.Worktrees[key.tree].Gone && !exists(key.tree, key.path)
+		edit.Gone = !m.Worktrees[key.tree].Gone && !d.exists(key.tree, key.path)
+		edit.Undone = d.unchanged(key.tree, key.path)
 		m.Edits = append(m.Edits, edit)
 	}
 	last := func(e Edit) (at time.Time) {
@@ -390,7 +413,40 @@ func (m *Map) collectEdits(s *Session, order []editKey, editors map[editKey]map[
 	sort.Slice(m.Overlaps, func(i, j int) bool { return newest[m.Overlaps[i].Path] < newest[m.Overlaps[j].Path] })
 }
 
-func (m *Map) collectStale(s *Session) {
+// collectFailed lists the last failed edit of each file that no edit followed.
+// An agent's summary of its work can count such an edit as done.
+func (m *Map) collectFailed(s *Session, d *disk) {
+	last := map[editKey]Touch{}
+	for _, touch := range s.Failed {
+		abs, ok := touch.abs()
+		if !ok {
+			continue
+		}
+		tree, rel, ok := d.l.locate(abs)
+		if !ok || d.l.trees[tree].Gone || !d.exists(tree, rel) {
+			continue
+		}
+		if key := (editKey{tree, rel}); touch.At.After(last[key].At) {
+			last[key] = touch
+		}
+	}
+	for key, touch := range last {
+		if slices.ContainsFunc(m.looks[key.path], func(l look) bool {
+			return l.kind == Edited && l.tree == key.tree && !l.at.Before(touch.At)
+		}) {
+			continue
+		}
+		m.Failed = append(m.Failed, Failure{key.path, m.Worktrees[key.tree].Name, s.Agents[touch.Agent].Name, touch.At})
+	}
+	slices.SortFunc(m.Failed, func(a, b Failure) int {
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Worktree+a.Path, b.Worktree+b.Path)
+	})
+}
+
+func (m *Map) collectStale(s *Session, d *disk) {
 	for path, looks := range m.looks {
 		type seat struct{ tree, agent int }
 		seen := map[seat]look{}
@@ -400,6 +456,9 @@ func (m *Map) collectStale(s *Session) {
 			}
 		}
 		for where, last := range seen {
+			if !d.known(where.tree, path) {
+				continue // a scratch file, made and gone within the session
+			}
 			for i := len(looks) - 1; i >= 0; i-- {
 				l := looks[i]
 				if l.kind == Edited && l.tree == where.tree && l.agent != where.agent && l.from.After(last.until) &&
@@ -540,6 +599,10 @@ func (m *Map) changed(removed, added string, at time.Time) {
 // maxNameFiles: a name in more files than this ties a file to nothing.
 const maxNameFiles = 50
 
+// maxPlainDefiners: a plain word, such as Create, that more files than this
+// define is part of the repository's vocabulary and not one thing's name.
+const maxPlainDefiners = 2
+
 // focusFiles is how many recently edited files a long session is judged by.
 const focusFiles = 20
 
@@ -600,14 +663,20 @@ func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func
 			}
 		}
 	}
-	defined := map[string]bool{} // plain capitalised words the repository defines
+	defined := map[string]map[string]bool{} // plain capitalised word -> files that define it
+	define := func(w, path string) {
+		if defined[w] == nil {
+			defined[w] = map[string]bool{}
+		}
+		defined[w][path] = true
+	}
 	for path := range edited {
 		if data, ok := readSmall(filepath.Join(m.Root, filepath.FromSlash(path))); ok {
 			for _, line := range strings.Split(string(data), "\n") {
 				line = uncomment(line)
 				for _, w := range word.FindAllString(line, -1) {
 					if inHand(w) && plainWord.MatchString(w) && defines(line, w) {
-						defined[w] = true
+						define(w, path)
 					}
 				}
 			}
@@ -633,7 +702,7 @@ func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func
 					continue
 				}
 				if plainWord.MatchString(w) && defines(line, w) {
-					defined[w] = true
+					define(w, path)
 				}
 				if found[w] == 0 {
 					found[w] = i + 1
@@ -658,7 +727,7 @@ func (m *Map) FindChecks(ctx context.Context, inventory []string, importers func
 		var found []use
 		var changed time.Time
 		for name, line := range uses[path] {
-			if files[name] > maxNameFiles || (plainWord.MatchString(name) && !defined[name]) {
+			if files[name] > maxNameFiles || (plainWord.MatchString(name) && (len(defined[name]) == 0 || len(defined[name]) > maxPlainDefiners)) {
 				continue
 			}
 			weight := math.Log(float64(total+1) / float64(files[name]))

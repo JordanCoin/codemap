@@ -70,8 +70,8 @@ func inTestTree(path string) bool {
 }
 
 func buildHotspots(root string, filters scanner.Filters) (hotspotsReport, error) {
-	ctx := context.Background()
-	outcome, err := scanForDepsOutcomeWithHint(root, filters)
+	ctx := scanner.ShareWalks(context.Background())
+	outcome, err := scanForDepsOutcomeWithHint(ctx, root, filters)
 	if err != nil {
 		return hotspotsReport{}, err
 	}

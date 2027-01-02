@@ -82,7 +82,7 @@ func TestTreeStarsHubsWithCountsAndLegend(t *testing.T) {
 		"⭐️ types.ts ←41",
 		"⭐️ ←N = imported by N files, 3+ of them non-test",
 		"Hubs (2, by importers):\n  ←73  scanner/\n  ←41  web/types.ts\n",
-		"Next: codemap --deps · codemap --importers scanner/a.go",
+		"Next: codemap find \"<what it does>\" · codemap --importers scanner/a.go",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
@@ -169,7 +169,7 @@ func TestDetailTreeShowsLinesAndHubRows(t *testing.T) {
 		},
 		LineCounts: map[string]int{"cmd/hooks.go": 2535, "cmd/hooks_test.go": 900, "cmd/x.go": 12},
 	})
-	want := "Hubs (2, by importers):\n  ←73  scanner/\n  ← 5  cmd/hooks.go  2535L\nNext: codemap --deps · codemap --importers scanner/a.go\n"
+	want := "Hubs (2, by importers):\n  ←73  scanner/\n  ← 5  cmd/hooks.go  2535L\nNext: codemap find \"<what it does>\" · codemap --importers scanner/a.go\n"
 	for _, w := range []string{"⭐️ hooks.go 2535L ←5 (+1 test)", "shown at 100+", want} {
 		if !strings.Contains(out, w) {
 			t.Fatalf("missing %q in:\n%s", w, out)
@@ -232,5 +232,11 @@ func TestDiffTreeKeepsTestsAndStars(t *testing.T) {
 	}})
 	if !strings.Contains(out, "a_test.go") || strings.Contains(out, "+1 test") || strings.Contains(out, "Hubs (") {
 		t.Fatalf("diff render changed:\n%s", out)
+	}
+}
+
+func TestRootPackageHubHasAName(t *testing.T) {
+	if got := hubPath("/"); got != "./ (root package)" {
+		t.Errorf("got %q", got)
 	}
 }

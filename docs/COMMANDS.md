@@ -9,7 +9,7 @@ codemap --deps .       # dependency flow
 codemap --importers f  # who imports a file
 codemap blast-radius   # review bundle: diff + deps + importers
 codemap collide        # rank open PRs by shared-file merge-order hazard
-codemap find "<query>" # where is X defined: rank by path, symbol names, then body text ("(body)" tag), with importer counts
+codemap find "<query>" # where is X handled: files ranked by path, names and text, with the best line and importer counts
 codemap layers         # layers the paths encode, and the imports between them (docs/BOUNDARIES.md)
 codemap session        # prototype: map one agent session onto the repository
 codemap check          # enforce .codemap/boundaries.json; exit 1 names each forbidden import or symbol
@@ -211,6 +211,7 @@ codemap session --ref main      # no transcript: map the git changes instead, fo
 It reads the transcripts Claude Code, Codex and Cursor keep on this machine, sub-agents included, and sends nothing. It prints:
 
 - the files each agent edited, when, and in which worktree
+- edits that were undone since, and edits that failed with no edit of the file after them (failures: Claude Code only)
 - files one agent looked at and another changed while the first was still working
 - files edited in more than one worktree whose copies differ now
 - files changed on disk that no recorded edit explains

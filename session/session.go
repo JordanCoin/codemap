@@ -58,7 +58,13 @@ type Touch struct {
 	// MustExist drops the touch unless the path is a file: shell words are
 	// only candidates.
 	MustExist bool
-	call      string // tool call id
+	// Tree: the command takes directories whole, as rm -r and mv do.
+	Tree bool
+	// To is where mv put Path, when that is known.
+	To string
+	// Glob: Path is a pattern whose files only the shell knew.
+	Glob bool
+	call string // tool call id
 }
 
 // AddedTree is a git worktree add the session ran in Dir.
@@ -82,9 +88,11 @@ type Session struct {
 	Path    string
 	Agents  []Agent
 	Touches []Touch
+	// Failed are the edits that an error or the person stopped (Claude Code only).
+	Failed []Touch
 	// Unread counts tool calls, by tool, whose file use codemap cannot see.
 	Unread map[string]int
-	// Scripts counts inline scripts (python -c, node <<EOF) that write files
+	// Scripts counts commands (python -c, node <<EOF, sed -i *.go) that write files
 	// codemap could not name.
 	Scripts int
 	// Missing counts sub-agents the transcript says were started and whose own

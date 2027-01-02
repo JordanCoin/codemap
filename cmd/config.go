@@ -504,6 +504,15 @@ func configShow(root string) {
 			fmt.Printf("    max_hubs:            %d\n", cfg.Budgets.MaxHubs)
 		}
 	}
+	if len(cfg.Hooks.Off) > 0 {
+		fmt.Printf("  hooks off: %s\n", strings.Join(cfg.Hooks.Off, ", "))
+	}
+	if len(cfg.Find.Weights) > 0 {
+		fmt.Println("  find weights:")
+		for _, name := range slices.Sorted(maps.Keys(cfg.Find.Weights)) {
+			fmt.Printf("    %s: %g\n", name, cfg.Find.Weights[name])
+		}
+	}
 	if strings.TrimSpace(cfg.Routing.Retrieval.Strategy) != "" || cfg.Routing.Retrieval.TopK > 0 || len(cfg.Routing.Subsystems) > 0 {
 		fmt.Println("  routing:")
 		if strings.TrimSpace(cfg.Routing.Retrieval.Strategy) != "" || cfg.Routing.Retrieval.TopK > 0 {

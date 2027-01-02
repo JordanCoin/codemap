@@ -2,7 +2,7 @@
 
 This doc answers: how do I install codemap outside Homebrew or Scoop, what does `codemap setup` change, and how do I check it worked?
 
-Homebrew and Scoop one-liners are in the [README](../README.md#install). Other options: [Releases](https://github.com/JordanCoin/codemap/releases) | `go install` | build from source.
+Homebrew and Scoop one-liners are in the [README](../README.md#install). Other options: [Releases](https://github.com/JordanCoin/codemap/releases) | build from source: `git clone https://github.com/JordanCoin/codemap && cd codemap && go build .` (`go install` does not work: the module is named `codemap`).
 
 ## CI / tarball install
 
