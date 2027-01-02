@@ -748,7 +748,7 @@ func ScanForDeps(ctx context.Context, root string, filters Filters) (ScanOutcome
 	ctx = ShareWalks(ctx)
 	outcome, _, err := scanForGraphOutcomeWithFilters(ctx, root, filters, func(r string) (ScanOutcome, error) {
 		return scanForDepsPrimaryOutcome(ctx, r)
-	}, loadCargoFallbackMetadata, false)
+	}, loadCargoManifest, false)
 	if err != nil {
 		return outcome, err
 	}

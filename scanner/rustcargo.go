@@ -5,16 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	pathpkg "path"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 )
 
-const cargoMetadataTimeout = 3 * time.Second
-
+// cargoMetadataLoader returns what `cargo metadata --no-deps` would print for a
+// manifest. Only tests use another one than loadCargoManifest.
 type cargoMetadataLoader func(context.Context, string) ([]byte, error)
 
 type cargoMetadata struct {
@@ -49,45 +47,6 @@ type pendingRustDependency struct {
 	kind        string
 }
 
-func loadCargoMetadata(ctx context.Context, manifestPath string) ([]byte, error) {
-	return runCargoMetadata(ctx, manifestPath, cargoMetadataArgs(manifestPath))
-}
-
-func loadCargoFallbackMetadata(ctx context.Context, manifestPath string) ([]byte, error) {
-	return runCargoMetadata(ctx, manifestPath, cargoFallbackMetadataArgs(manifestPath))
-}
-
-func runCargoMetadata(ctx context.Context, manifestPath string, args []string) ([]byte, error) {
-	cargo, err := exec.LookPath("cargo")
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, cargoMetadataTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, cargo, args...)
-	cmd.Dir = filepath.Dir(manifestPath)
-	// A rust-toolchain file naming a version that is not installed makes
-	// rustup download it, which reading a project must not do, and which
-	// used up the whole timeout.
-	cmd.Env = append(cmd.Environ(), "RUSTUP_AUTO_INSTALL=0")
-	output, err := cmd.Output()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	return output, err
-}
-
-func cargoMetadataArgs(manifestPath string) []string {
-	return []string{
-		"metadata", "--no-deps", "--format-version", "1", "--offline",
-		"--manifest-path", manifestPath,
-	}
-}
-
-func cargoFallbackMetadataArgs(manifestPath string) []string {
-	return append(cargoMetadataArgs(manifestPath), "--locked")
-}
-
 func parseCargoMetadata(data []byte) (cargoMetadata, error) {
 	var metadata cargoMetadata
 	if err := json.Unmarshal(data, &metadata); err != nil {
@@ -105,10 +64,6 @@ func parseCargoMetadata(data []byte) (cargoMetadata, error) {
 }
 
 func buildRustWorkspaceIndex(ctx context.Context, root string, analyses []FileAnalysis, files []FileInfo, loader cargoMetadataLoader) (*rustWorkspaceIndex, *ScanSourceOutcome, error) {
-	return buildRustWorkspaceIndexWithTimeout(ctx, root, analyses, files, loader, cargoMetadataTimeout)
-}
-
-func buildRustWorkspaceIndexWithTimeout(ctx context.Context, root string, analyses []FileAnalysis, files []FileInfo, loader cargoMetadataLoader, metadataTimeout time.Duration) (*rustWorkspaceIndex, *ScanSourceOutcome, error) {
 	index := buildRustFallbackWorkspaceIndex(root, analyses)
 	manifestPaths, err := discoverCargoManifests(ctx, root, files)
 	if err != nil {
@@ -124,9 +79,6 @@ func buildRustWorkspaceIndexWithTimeout(ctx context.Context, root string, analys
 		outcome := cargoMetadataOutcome(0, len(manifestPaths))
 		return index, &outcome, nil
 	}
-	metadataCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
-	defer cancel()
-
 	packagesByRoot := make(map[string]rustPackage, len(index.packages))
 	for _, pkg := range index.packages {
 		packagesByRoot[pkg.root] = pkg
@@ -138,14 +90,11 @@ func buildRustWorkspaceIndexWithTimeout(ctx context.Context, root string, analys
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if metadataCtx.Err() != nil {
-			break
-		}
 		manifestPath = filepath.Clean(manifestPath)
 		if handledManifests[manifestPath] {
 			continue
 		}
-		data, err := loader(metadataCtx, manifestPath)
+		data, err := loader(ctx, manifestPath)
 		if err != nil {
 			continue
 		}

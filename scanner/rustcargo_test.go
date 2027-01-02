@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"sort"
 	"testing"
-	"time"
 )
 
 func writeRustCargoFixture(t *testing.T, root string, files map[string]string) {
@@ -80,84 +79,6 @@ func scriptedCargoMetadataLoader(responses map[string]cargoMetadataResponse, cal
 			return nil, errors.New("unexpected manifest: " + manifestPath)
 		}
 		return response.data, response.err
-	}
-}
-
-func TestCargoMetadataArgsAreOfflineAndTopologyOnly(t *testing.T) {
-	manifestPath := filepath.Join(t.TempDir(), "Cargo.toml")
-	got := cargoMetadataArgs(manifestPath)
-	want := []string{
-		"metadata", "--no-deps", "--format-version", "1", "--offline",
-		"--manifest-path", manifestPath,
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("cargo metadata args = %#v, want %#v", got, want)
-	}
-}
-
-func TestCargoMetadataSharesOneScanDeadline(t *testing.T) {
-	root := t.TempDir()
-	writeRustCargoFixture(t, root, map[string]string{
-		"one/Cargo.toml": cargoTestManifest("one"),
-		"one/src/lib.rs": "",
-		"two/Cargo.toml": cargoTestManifest("two"),
-		"two/src/lib.rs": "",
-	})
-	files := []FileInfo{{Path: "one/src/lib.rs"}, {Path: "two/src/lib.rs"}}
-	var deadlines []time.Time
-	buildRustWorkspaceIndex(context.Background(), root, nil, files, func(ctx context.Context, _ string) ([]byte, error) {
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			t.Fatal("metadata loader context has no deadline")
-		}
-		deadlines = append(deadlines, deadline)
-		return nil, errors.New("metadata unavailable")
-	})
-	if len(deadlines) != 2 || !deadlines[0].Equal(deadlines[1]) {
-		t.Fatalf("metadata deadlines = %v, want one shared deadline", deadlines)
-	}
-}
-
-func TestCargoMetadataDeadlinePreservesFallbackTopology(t *testing.T) {
-	root := t.TempDir()
-	writeRustCargoFixture(t, root, map[string]string{
-		"Cargo.toml":       "[workspace]\nmembers = [\"one\", \"two\"]\n",
-		"one/Cargo.toml":   cargoTestManifest("one"),
-		"one/src/lib.rs":   "mod local;\n",
-		"one/src/local.rs": "",
-		"two/Cargo.toml":   cargoTestManifest("two"),
-		"two/src/lib.rs":   "",
-	})
-	analyses := []FileAnalysis{
-		{Path: "one/src/lib.rs", Language: "rust", Imports: []string{"local"}},
-		{Path: "one/src/local.rs", Language: "rust"},
-		{Path: "two/src/lib.rs", Language: "rust"},
-	}
-	files := []FileInfo{
-		{Path: "one/src/lib.rs"},
-		{Path: "one/src/local.rs"},
-		{Path: "two/src/lib.rs"},
-	}
-
-	index, outcome, err := buildRustWorkspaceIndexWithTimeout(
-		context.Background(), root, analyses, files,
-		func(ctx context.Context, _ string) ([]byte, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		},
-		time.Millisecond,
-	)
-	if err != nil {
-		t.Fatalf("buildRustWorkspaceIndexWithTimeout() error: %v", err)
-	}
-	if outcome == nil || outcome.Status != ScanSourceFallback {
-		t.Fatalf("metadata outcome = %#v, want fallback", outcome)
-	}
-	if pkg, ok := index.packageForFile("one/src/local.rs"); !ok || pkg.root != "one" {
-		t.Fatalf("fallback package = %#v, ok %v, want one", pkg, ok)
-	}
-	if pkg, ok := index.packageForFile("two/src/lib.rs"); !ok || pkg.root != "two" {
-		t.Fatalf("fallback package = %#v, ok %v, want two", pkg, ok)
 	}
 }
 

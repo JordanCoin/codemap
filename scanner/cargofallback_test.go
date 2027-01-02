@@ -588,14 +588,6 @@ func TestCargoFallbackAttemptsMetadataOnlyOnce(t *testing.T) {
 	}
 }
 
-func TestCargoFallbackMetadataArgsAreLocked(t *testing.T) {
-	manifest := filepath.Join(t.TempDir(), "Cargo.toml")
-	got := cargoFallbackMetadataArgs(manifest)
-	if !reflect.DeepEqual(got, append(cargoMetadataArgs(manifest), "--locked")) {
-		t.Fatalf("fallback args = %#v", got)
-	}
-}
-
 func TestCargoFallbackPropagatesCanceledDiscovery(t *testing.T) {
 	root := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())

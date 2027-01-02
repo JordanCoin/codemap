@@ -154,13 +154,13 @@ func BuildFileGraph(ctx context.Context, root string, filters Filters) (*FileGra
 	ctx = ShareWalks(ctx)
 	return buildFileGraphWithFallbackWithFilters(ctx, root, filters, func(r string) (ScanOutcome, error) {
 		return scanForDepsPrimaryOutcome(ctx, r)
-	}, loadCargoFallbackMetadata)
+	}, loadCargoManifest)
 }
 
 // BuildFileGraphFromOutcome builds a file graph from a scan outcome, reusing
-// the Cargo dedup guard so a fallback outcome doesn't re-run cargo metadata.
+// the Cargo dedup guard so a fallback outcome doesn't read the manifests again.
 func BuildFileGraphFromOutcome(ctx context.Context, root string, outcome ScanOutcome, filters Filters) (*FileGraph, error) {
-	return buildFileGraphFromOutcomeWithCargoMetadataAndFilters(ctx, root, outcome, filters, loadCargoMetadata)
+	return buildFileGraphFromOutcomeWithCargoMetadataAndFilters(ctx, root, outcome, filters, loadCargoManifest)
 }
 
 // BuildFileGraphFromAnalyses builds a file graph from pre-computed analyses
@@ -173,7 +173,7 @@ func BuildFileGraphFromAnalyses(ctx context.Context, root string, analyses []Fil
 	if err != nil {
 		return nil, err
 	}
-	return buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx, root, filtered, filters, loadCargoMetadata, nil, nil, false)
+	return buildFileGraphFromAnalysesWithCargoMetadataAndFilters(ctx, root, filtered, filters, loadCargoManifest, nil, nil, false)
 }
 
 func buildFileGraphFromAnalysesWithCargoMetadata(ctx context.Context, root string, analyses []FileAnalysis, loader cargoMetadataLoader) (*FileGraph, error) {
